@@ -18,6 +18,9 @@ export const vehiclePlanGoalSchema = z.object({
   maxHeadwayMinutes: z.number().int().min(1).nullable().default(null),
   // lines with no demand data enter only after the ones with demand run out
   useLinesWithoutDemand: z.boolean().default(true),
+  // FEWEST_LINES: concentrate the cuts on as few lines as possible (each line cut diverges from
+  // its OSO); LEAST_IMPACT: the smallest cut per line, spread over more lines
+  strategy: z.enum(['FEWEST_LINES', 'LEAST_IMPACT']).default('FEWEST_LINES'),
 })
 export type VehiclePlanGoal      = z.infer<typeof vehiclePlanGoalSchema>
 export type VehiclePlanGoalInput = z.input<typeof vehiclePlanGoalSchema>

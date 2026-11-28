@@ -50,11 +50,12 @@ interface FormState {
   maxCutPerBand:         string
   maxHeadwayMinutes:     string
   useLinesWithoutDemand: boolean
+  fewestLines:           boolean
 }
 
 const EMPTY_FORM: FormState = {
   amount: 5, branchIds: [], lineIds: [], lockedLineIds: [],
-  maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true,
+  maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true, fewestLines: true,
 }
 
 const LINE_ALERT: Record<GoalLineAlert, string> = {
@@ -79,6 +80,7 @@ function toGoalInput(f: FormState): VehiclePlanGoalInput {
     maxCutPerBand:         f.maxCutPerBand ? Number(f.maxCutPerBand) : null,
     maxHeadwayMinutes:     f.maxHeadwayMinutes ? Number(f.maxHeadwayMinutes) : null,
     useLinesWithoutDemand: f.useLinesWithoutDemand,
+    strategy:              f.fewestLines ? 'FEWEST_LINES' : 'LEAST_IMPACT',
   }
 }
 
@@ -223,7 +225,7 @@ export default function VehiclePlanGoalPage() {
 
       {analysis && evaluation && (
         <>
-          <GoalSummary evaluation={evaluation} amount={analysis.goal.amount} />
+          <GoalSummary evaluation={evaluation} amount={analysis.goal.amount} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
           <LeverList
             context={analysis.context}
             evaluation={evaluation}
@@ -266,7 +268,7 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => onChange({ ...form, [key]: value })
   return (
     <form id={FORM_ID} onSubmit={onSubmit} className="flex flex-col gap-4 rounded-lg border border-border p-4">
-      <div className="grid gap-4 md:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-5">
         <Field label="Meta" hint="Etapa 1: redução de frota">
           <Select value="FLEET_REDUCE" disabled onChange={() => undefined}>
             <option value="FLEET_REDUCE">Reduzir frota</option>
@@ -281,6 +283,16 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
         <Field label="Usar linhas sem demanda" hint="Só depois das linhas com demanda">
           <div className="h-9 flex items-center">
             <Switch checked={form.useLinesWithoutDemand} onToggle={() => set('useLinesWithoutDemand', !form.useLinesWithoutDemand)} />
+          </div>
+        </Field>
+        <Field
+          label="Concentrar em menos linhas"
+          hint={form.fewestLines
+            ? 'Cortes mais fundos em poucas linhas: menos linhas fora da OSO'
+            : 'Menor impacto por linha: cortes rasos espalhados em mais linhas'}
+        >
+          <div className="h-9 flex items-center">
+            <Switch checked={form.fewestLines} onToggle={() => set('fewestLines', !form.fewestLines)} />
           </div>
         </Field>
       </div>
@@ -304,12 +316,12 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
 
 // ── step 2: suggestion ───────────────────────────────────────────────────────
 
-function GoalSummary({ evaluation, amount }: { evaluation: GoalEvaluation; amount: number }) {
+function GoalSummary({ evaluation, amount, lineCount }: { evaluation: GoalEvaluation; amount: number; lineCount: number }) {
   const ev = evaluation
   const missing = ev.maxAfter - ev.ceiling
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-5">
         <Stat label="Pico atual" value={`${ev.reference} carros`} />
         <Stat label="Teto da meta" value={`${ev.ceiling} carros`} sub={`−${amount}`} />
         <Stat label="Pico depois" value={`${ev.maxAfter} carros`} />
@@ -319,6 +331,7 @@ function GoalSummary({ evaluation, amount }: { evaluation: GoalEvaluation; amoun
           tone={ev.reached ? 'success' : 'warning'}
           sub={ev.reached ? undefined : `${ev.excessSlots.length} meia(s) hora(s) acima do teto`}
         />
+        <Stat label="Linhas afetadas" value={String(lineCount)} sub="Cada uma diverge da OSO" />
       </div>
       <CurveTable evaluation={ev} />
     </div>
@@ -411,14 +424,13 @@ function LeverList({
     .filter(l => !shownIds.includes(l.lineId) && runsFiltered(l) && l.bands.some(b => b.fleet > 1 && b.cycleMinutes > 0))
     .sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true }))
   const details  = new Map(evaluation.levers.map(d => [`${d.lineId}#${d.bandIndex}`, d]))
-  const totalCut = levers.filter(l => !excludedLines.includes(l.lineId)).reduce((s, l) => s + l.cut, 0)
   const counted  = shown.filter(l => !excludedLines.includes(l.lineId)).length
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-4">
         <h2 className="text-sm font-semibold">
-          Sugestão · {counted} linha(s), {totalCut} carro(s) a menos em faixas
+          Sugestão · {counted} linha(s)
           {excludedLines.length > 0 && <span className="font-normal text-muted-foreground"> · {excludedLines.length} desconsiderada(s)</span>}
         </h2>
         {!evaluation.reached && (
@@ -502,7 +514,7 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
         <thead>
           <tr className="text-xs text-muted-foreground">
             <th className="px-4 py-1.5 text-left font-medium">Faixa</th>
-            <th className="px-2 py-1.5 text-left font-medium">Carros a menos</th>
+            <th className="px-2 py-1.5 text-left font-medium" title="Carros a menos na frequência da faixa (ciclo ÷ intervalo). Não se somam entre faixas: o mesmo carro roda em várias">Carros a menos</th>
             <th className="px-2 py-1.5 text-left font-medium">Frota</th>
             <th className="px-2 py-1.5 text-left font-medium">Intervalo</th>
             <th className="px-2 py-1.5 text-left font-medium">Ocupação</th>

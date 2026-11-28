@@ -8,6 +8,8 @@ const L1 = '00000000-0000-4000-8000-000000000001'
 const L2 = '00000000-0000-4000-8000-000000000002'
 const A  = '00000000-0000-4000-8000-00000000000a'
 const B  = '00000000-0000-4000-8000-00000000000b'
+const L3 = '00000000-0000-4000-8000-000000000003'
+const L4 = '00000000-0000-4000-8000-000000000004'
 
 const criteria: GoalCriteria = {
   demandMatch: { active: true, modifier: 25, floor: 0, idealMin: 50, idealMax: 90,  ceiling: 130 },
@@ -116,5 +118,21 @@ describe('goal analysis — fleet by frequency', () => {
     expect(next.length).toBeGreaterThan(0)
     expect(next.every(l => l.lineId === L2)).toBe(true)
     expect(evaluateGoal(ctx, g, next).reached).toBe(true)
+  })
+  it('FEWEST_LINES concentrates the cuts on fewer lines than LEAST_IMPACT', () => {
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 150]))
+    const ids = [L1, L2, L3, L4]
+    const blocks = ids.flatMap(id => shuttle(id, 8))
+    const ctx = buildGoalContext(blocks, ids.map(id => line(id, metrics(demand))), criteria)
+
+    const spread = goal(4, { strategy: 'LEAST_IMPACT' })
+    const fewest = goal(4, { strategy: 'FEWEST_LINES' })
+    const spreadLevers = suggestGoalLevers(ctx, spread)
+    const fewestLevers = suggestGoalLevers(ctx, fewest)
+    expect(evaluateGoal(ctx, spread, spreadLevers).reached).toBe(true)
+    expect(evaluateGoal(ctx, fewest, fewestLevers).reached).toBe(true)
+
+    const lines = (ls: { lineId: string }[]) => new Set(ls.map(l => l.lineId)).size
+    expect(lines(fewestLevers)).toBeLessThan(lines(spreadLevers))
   })
 })

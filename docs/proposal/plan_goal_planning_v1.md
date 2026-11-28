@@ -31,6 +31,7 @@ posterior, que o usuário roda se quiser.
 | Tema | Decisão |
 |---|---|
 | Meta | Exclusiva: frota **ou** km, nunca as duas na mesma geração |
+| Estratégia | Dois modos: **menos linhas** (padrão; cada linha cortada diverge da OSO) ou **menor impacto por linha** (cortes rasos espalhados). Conta linhas, não faixas (seção 3.3) |
 | Frota da linha | Medida pela frequência, sem olhar blocos: `ciclo ÷ headway` em cada faixa; no instante, as viagens iniciadas no último ciclo (seção 2) |
 | Frota do plano | Soma das frotas das linhas em cada momento. A meta é um teto sobre essa curva |
 | Empresas | A geração é sobre o plano, mas a sugestão pode ser limitada a uma ou mais empresas. A frota e a km de referência passam a ser só as dessas empresas (seção 3.4) |
@@ -164,6 +165,36 @@ completa o controle.
 As linhas sem demanda formam um segundo grupo: só entram quando as alavancas com demanda acabam
 ou passam do teto de custo (seção 5.3).
 
+**Estratégia.** No modo **menor impacto**, a seleção acima espalha os cortes por natureza: o segundo
+carro da mesma faixa custa mais que o primeiro de outra linha. No modo **menos linhas** (padrão):
+
+1. um corte numa linha já escolhida vai antes de qualquer outro do mesmo tier **enquanto fica dentro
+   do ideal**: ocupação até o ideal máximo do `demandMatch` (90%) e intervalo no máximo 1,5× o
+   original da faixa. Passando disso, a linha concorre com as outras pelo custo normal;
+2. depois de atingir a meta, uma passada de consolidação tenta tirar as linhas com menos carros
+   cortados, cobrindo o que elas davam só com as outras linhas já escolhidas e só com cortes dentro
+   do ideal. A troca fica quando a meta continua atingida.
+
+A primeira versão usava um custo de entrada fixo (1,5) para linha nova. No teste com o banco, −5
+carros caíram todos na 410, com ocupação de 123% a 147% e intervalo de 8 para 23 min, e a
+consolidação aceitou um corte acima do teto de ocupação. A regra do ideal resolve as duas coisas.
+
+As regras rígidas valem igual nos dois modos (intervalo máximo, máximo por faixa, ordem dos tiers,
+frota mínima de 1). Quando as linhas escolhidas não têm mais folga, o modo menos linhas também abre
+outras. O que conta é o número de linhas, não de faixas: a linha é regenerada inteira de qualquer
+forma. A tela mostra "Linhas afetadas" para comparar os modos.
+
+Plano de dia útil do banco de teste:
+
+| Meta | Menor impacto | Menos linhas |
+|---|---|---|
+| −5 carros | 9 linhas, ocupação máx. 84% | 2 linhas (313, 410), ocupação máx. 85%, intervalo 9 → 14 min no pior caso |
+| −10 carros | 16 linhas, ocupação máx. 91% | 5 linhas, ocupação máx. 85%, intervalo 18 → 27 min no pior caso |
+
+Os "carros a menos" de cada faixa são da frequência da faixa (ciclo ÷ intervalo) e não se somam
+entre faixas: o mesmo carro roda em várias. Para tirar 1 carro do pico das 07:00 de uma linha de
+ciclo longo, é preciso baixar a frequência das faixas desde as 05:00.
+
 ### 3.4 Filtro de empresas
 
 Com uma ou mais empresas selecionadas, a análise trabalha só com o que é delas:
@@ -263,6 +294,7 @@ entender a sugestão antes de aceitar.
 | Headway máximo | Teto absoluto de headway depois do ajuste (padrão: `maxGap.ceiling`) |
 | Linhas travadas | Linhas que a análise não toca |
 | Usar linhas sem demanda | Automático (só quando faltar) \| nunca |
+| Concentrar em menos linhas | Sim (padrão) \| não (menor impacto por linha) |
 
 ---
 

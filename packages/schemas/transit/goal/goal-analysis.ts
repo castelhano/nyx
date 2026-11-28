@@ -368,30 +368,51 @@ const maxHeadwayOf = (goal: VehiclePlanGoal, criteria: GoalCriteria) => goal.max
 
 // ── suggestion ───────────────────────────────────────────────────────────────
 
+// FEWEST_LINES deepens a line already taken only while the cut stays "within ideal": occupancy up
+// to the demandMatch idealMax and the headway at most this much longer than the band's original
+const WITHIN_IDEAL_HEADWAY_GROWTH = 1.5
+
+interface GreedyOptions {
+  ceiling:    number
+  filter:     Set<string> | null
+  // lines a cut may go to — null: any line in the goal's scope
+  allowed:    Set<string> | null
+  // FEWEST_LINES: a within-ideal cut on a line already taken goes before any other cut of its tier
+  preferTaken: boolean
+  // consolidation: only within-ideal cuts
+  onlyWithinIdeal: boolean
+}
+
+/** The band with `fleetAfter` vehicles still has slack: occupancy (when known) up to idealMax and a
+ *  headway at most WITHIN_IDEAL_HEADWAY_GROWTH × the band's original. */
+function withinIdeal(line: GoalLine, band: GoalBand, fleetAfter: number, criteria: GoalCriteria): boolean {
+  const occupancy = bandOccupancy(line, band, fleetAfter)
+  if (occupancy != null && occupancy > criteria.demandMatch.idealMax) return false
+  return bandHeadway(band, fleetAfter) <= bandHeadway(band, band.fleet) * WITHIN_IDEAL_HEADWAY_GROWTH + 1e-9
+}
+
 /** Greedy: while a half hour is above the ceiling, take the cheapest car (per excess it relieves)
- *  out of a band touching one, tier by tier. Each pick recalculates the curve and the next cut
- *  of that band — cutting the same band again costs more by itself (occupancy and headway grow).
- *  `fixed` cuts are kept and only completed — the screen's "complete the goal" after the user
- *  drops a line (that line goes in goal.lockedLineIds). */
-export function suggestGoalLevers(context: GoalContext, goal: VehiclePlanGoal, fixed: GoalLever[] = []): GoalLever[] {
-  const filter     = branchFilterOf(goal)
+ *  out of a band whose trips are on the road then, tier by tier. Each pick recalculates the curve
+ *  and the next cut of that band — cutting the same band again costs more by itself (occupancy and
+ *  headway grow). Returns whether the ceiling was met. */
+function greedyCuts(context: GoalContext, goal: VehiclePlanGoal, start: CutMap, opts: GreedyOptions): { cuts: CutMap; reached: boolean } {
   const maxHeadway = maxHeadwayOf(goal, context.criteria)
   const inScope    = new Set(goal.lineIds)
   const locked     = new Set(goal.lockedLineIds)
-
-  // the ceiling always comes from the plan as it is, not from the fixed cuts
-  const ceiling = Math.max(...roundCurve(planCurve(context, new Map(), filter))) - goal.amount
-  const cuts: CutMap = cutMapOf(fixed)
+  const cuts: CutMap = new Map(start)
+  const touched    = () => new Set([...cuts.keys()].map(k => k.split('#')[0]))
 
   for (let guard = 0; guard < 10_000; guard++) {
-    const curve  = planCurve(context, cuts, filter)
-    const excess = curve.map(v => excessOf(v, ceiling))
-    if (excess.every(e => e === 0)) break
+    const curve  = planCurve(context, cuts, opts.filter)
+    const excess = curve.map(v => excessOf(v, opts.ceiling))
+    if (excess.every(e => e === 0)) return { cuts, reached: true }
+    const taken = touched()
 
-    let best: { key: string; tier: GoalLeverTier; ratio: number } | null = null
+    let best: { key: string; tier: GoalLeverTier; rank: number; ratio: number } | null = null
     for (const line of context.lines) {
       if (locked.has(line.lineId) || (inScope.size > 0 && !inScope.has(line.lineId))) continue
-      const base = lineCurve(line, cuts, filter)
+      if (opts.allowed && !opts.allowed.has(line.lineId)) continue
+      const base  = lineCurve(line, cuts, opts.filter)
       line.bands.forEach((band, i) => {
         if (!measurable(band)) return
         const key = leverKey(line.lineId, i)
@@ -399,21 +420,75 @@ export function suggestGoalLevers(context: GoalContext, goal: VehiclePlanGoal, f
         if (goal.maxCutPerBand != null && cut >= goal.maxCutPerBand) return
         const step = cutCost(line, band, band.fleet - cut - 1, context.criteria, maxHeadway)
         if (step.blocked || (step.tier === 2 && !goal.useLinesWithoutDemand)) return
+        const ideal = withinIdeal(line, band, band.fleet - cut - 1, context.criteria)
+        if (opts.onlyWithinIdeal && !ideal) return
+        // 0 = deepen a line already taken while it has slack (FEWEST_LINES), 1 = any other cut
+        const rank = opts.preferTaken && ideal && taken.has(line.lineId) ? 0 : 1
 
         // a car out of the band lowers the curve wherever the band's trips are still on the road
-        const after = lineCurve(line, new Map(cuts).set(key, cut + 1), filter)
+        const after = lineCurve(line, new Map(cuts).set(key, cut + 1), opts.filter)
         let relief = 0
         for (let s = 0; s < GOAL_SLOTS; s++) relief += Math.min(base[s] - after[s], excess[s])
         if (relief <= 1e-9) return
 
         const ratio = step.cost / relief
-        if (!best || step.tier < best.tier || (step.tier === best.tier && ratio < best.ratio)) best = { key, tier: step.tier, ratio }
+        if (!best || step.tier < best.tier
+          || (step.tier === best.tier && (rank < best.rank || (rank === best.rank && ratio < best.ratio)))) {
+          best = { key, tier: step.tier, rank, ratio }
+        }
       })
     }
-    if (!best) break
+    if (!best) return { cuts, reached: false }
     const { key } = best as { key: string }
     cuts.set(key, (cuts.get(key) ?? 0) + 1)
   }
+  return { cuts, reached: false }
+}
+
+/** FEWEST_LINES, after the greedy: the greedy may open a line early for a small cut that later
+ *  isn't needed. Tries to drop the lines with the fewest cars cut, covering what they gave by
+ *  deepening the other lines already taken — within ideal only, so consolidating never pushes a
+ *  line past its slack; keeps a drop only when the ceiling is still met. `keep` lines (the user's
+ *  fixed cuts) are never dropped. */
+function consolidateLines(context: GoalContext, goal: VehiclePlanGoal, cuts: CutMap, opts: GreedyOptions, keep: Set<string>): CutMap {
+  let current = cuts
+  for (let guard = 0; guard < 200; guard++) {
+    const byLine = new Map<string, number>()
+    for (const [key, cut] of current) {
+      const lineId = key.split('#')[0]
+      byLine.set(lineId, (byLine.get(lineId) ?? 0) + cut)
+    }
+    const candidates = [...byLine.entries()].filter(([lineId]) => !keep.has(lineId)).sort((a, b) => a[1] - b[1])
+
+    let dropped = false
+    for (const [lineId] of candidates) {
+      const without = new Map([...current].filter(([key]) => key.split('#')[0] !== lineId))
+      const others  = new Set([...byLine.keys()].filter(id => id !== lineId))
+      const result  = greedyCuts(context, goal, without, { ...opts, allowed: others, onlyWithinIdeal: true })
+      if (result.reached) { current = result.cuts; dropped = true; break }
+    }
+    if (!dropped) break
+  }
+  return current
+}
+
+/** The suggested cuts for the goal. `fixed` cuts are kept and only completed — the screen's
+ *  "complete the goal" after the user drops a line (that line goes in goal.lockedLineIds). */
+export function suggestGoalLevers(context: GoalContext, goal: VehiclePlanGoal, fixed: GoalLever[] = []): GoalLever[] {
+  const filter = branchFilterOf(goal)
+  const fewest = goal.strategy === 'FEWEST_LINES'
+  const opts: GreedyOptions = {
+    // the ceiling always comes from the plan as it is, not from the fixed cuts
+    ceiling:   Math.max(...roundCurve(planCurve(context, new Map(), filter))) - goal.amount,
+    filter,
+    allowed:         null,
+    preferTaken:     fewest,
+    onlyWithinIdeal: false,
+  }
+  const first = greedyCuts(context, goal, cutMapOf(fixed), opts)
+  const cuts  = fewest && first.reached
+    ? consolidateLines(context, goal, first.cuts, opts, new Set(fixed.map(l => l.lineId)))
+    : first.cuts
 
   return [...cuts.entries()].map(([key, cut]) => {
     const [lineId, bandIndex] = key.split('#')
