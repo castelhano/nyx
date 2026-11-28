@@ -1,7 +1,7 @@
 # Plano — Planejamento por meta (frota ou km)
 
-**Status: etapas 0, 1 e 2 feitas (2026-11-28); próxima, etapa 3 (meta de km e aumentos).** A
-fórmula do custo foi validada só no banco de teste (ver seção 13).
+**Status: etapas 0 a 3 feitas (2026-11-28); próxima, etapa 4 (frequência combinada por tronco e
+modo desbaste).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
 
 Convenções: comentários em snippets TS em inglês; texto em pt-BR; minutos do dia operacional
 (`> 1440` = madrugada seguinte); "faixa" = intervalo do dia com frota constante numa linha
@@ -37,7 +37,8 @@ posterior, que o usuário roda se quiser.
 | Empresas | A geração é sobre o plano, mas a sugestão pode ser limitada a uma ou mais empresas. A frota e a km de referência passam a ser só as dessas empresas (seção 3.4) |
 | Linha compartilhada | Sempre ajustada por inteiro. A frota nova é dividida entre as empresas na proporção que tinham, com alerta do efeito nas empresas fora do filtro (seção 3.4) |
 | Km | Só a produtiva. A ociosa fica com o solver |
-| Faixas da meta de km | Dia todo, só fora do pico, ou entre x–y. A faixa da linha é recortada nos limites do filtro |
+| Faixas da meta de km | Dia todo, fora do pico (antes das 05:30, 08:00–15:30 e depois das 18:00), ou entre x–y. As faixas são sempre recortadas nos limites dos picos, em qualquer meta, e nos limites de x–y |
+| Aumentos | Aumentar frota põe até X carros no pico, só onde a oferta está curta. Aumentar km acrescenta viagens na faixa escolhida sem subir o pico |
 | OSO | Cortar sempre diverge da OSO. A linha fica `isDrifted`, e o usuário gera a nova OSO depois |
 | Linhas sem demanda | Candidatas de última opção. Entram só quando as linhas com demanda não bastam, sempre com alerta |
 | Marcos | Garantidos pelo gerador, que ancora uma partida em cada janela. A análise avisa quando o intervalo novo fica maior que a janela do marco (pode deslocar partidas ou pedir reforço) |
@@ -223,22 +224,43 @@ enquanto houver opções melhores.
 
 ---
 
-## 4. Meta de km produtiva
+## 4. Metas de km e aumentos
 
-1. Filtro de faixas: dia todo, fora do pico (entre `PEAK_HOURS`), ou x–y informado pelo usuário.
-   A faixa da linha que cruza um limite do filtro é recortada nele.
-2. Alavancas: todas as linha × faixa dentro do filtro.
-3. Seleção gulosa pelo menor custo por km de ganho, até atingir Y% da km produtiva de referência.
-4. Restrição: a curva de frota nunca pode passar do pico atual.
+A alavanca tem sinal: `cut > 0` tira carros da faixa e `cut < 0` acrescenta. A km de uma alteração
+vem da mesma frequência da curva: voltas por minuto da faixa × minutos × km de uma volta completa
+(ida + volta: `metrics.extensionKm`, senão a distância da matriz da rota principal). A km de
+referência é a km produtiva real do plano, das empresas do filtro. Uma linha sem km não entra nas
+metas de km (alerta "Sem km cadastrada").
 
-Para reduzir km, as faixas fora do pico costumam ser as mais baratas, porque o headway já é longo e
-a ocupação baixa. Com o filtro "fora do pico", o pico de frota fica igual por construção.
+**Faixas.** Toda meta recorta as faixas nos limites dos dois picos (05:30–08:00 e 15:30–18:00), e a
+meta de km também nos limites de x–y. Assim o pico do plano mede o mesmo em qualquer meta, e uma
+faixa nunca fica metade dentro e metade fora da janela de km. A geração recorta igual
+(`goalBandSplits`).
 
-### Aumentos
+| Meta | O que a seleção faz | Restrição |
+|---|---|---|
+| Reduzir frota | tira carros das faixas cujas viagens estão na rua nas meias horas acima do teto, pelo custo por excesso aliviado | intervalo máximo, máximo por faixa |
+| Reduzir km | tira carros das faixas da janela, pelo custo por km retirado | o pico não sobe |
+| Aumentar frota | põe carros onde a oferta está curta (ocupação acima do ideal máximo; ou intervalo acima do ideal do Maior Vão), nas faixas que rodam enquanto o plano está no pico; primeiro onde mais alivia o custo | nenhuma meia hora acima do pico + X |
+| Aumentar km | põe carros nas faixas da janela, primeiro onde a oferta está curta, depois onde mais alivia o custo por km | o pico não sobe |
 
-É a mesma seleção ao contrário: +1 carro onde a ocupação mais passa do `idealMax` do
-`demandMatch`, ou onde o headway mais passa do `maxGap`. Para aumentar a frota, o teto vira um
-piso no pico; para aumentar a km, entram as faixas do filtro.
+Aumentar frota só usa carro no pico: um carro a mais fora do pico não gasta o saldo de X, só km. Na
+primeira versão, ele colocou carro em 28 linhas fora do pico, porque o intervalo passava de 60 min, e
+somou 13% de km. Para mais oferta fora do pico, a meta certa é aumentar km.
+
+Nas metas de km, o custo conta por **km por hora da faixa**. O custo é o estado da faixa, que vale
+para todas as suas horas. Sem isso, a faixa longa (08:00–11:00, por exemplo) parece barata só porque
+um carro nela roda mais km. Antes da correção, a meta de −15% fora do pico da RC Jd Vitória cortou o
+206 das 08:00–11:00 de 8 para 3 carros (ocupação de 46% para 125%). Faixas curtas ficaram sem corte.
+
+Em toda redução, um corte que deixa a faixa curta só entra depois de acabarem os cortes que mantêm
+folga. Faixa curta é ocupação acima do ideal máximo ou intervalo acima do ideal do Maior Vão. Na mesma
+meta, o resultado passou a ser este: a mesma km, 12 linhas, nenhuma faixa acima de 90% de ocupação
+nem de 60′ de intervalo. −15% do total equivale a 23% da km fora do pico, então o corte segue fundo,
+só que distribuído. Com −25% (39% da km da janela), a folga acaba e os cortes passam do ideal.
+
+A consolidação do modo menos linhas vale para as reduções. Nos aumentos, o modo menos linhas só dá
+preferência às linhas já escolhidas.
 
 ---
 
@@ -290,7 +312,9 @@ entender a sugestão antes de aceitar.
 | Sentido | Reduzir \| Aumentar |
 | Valor | Carros (frota) \| % (km) |
 | Escopo | Plano todo \| linhas escolhidas |
-| Faixas (só km) | Dia todo \| fora do pico \| entre x–y |
+| Meta | Reduzir frota \| aumentar frota \| reduzir km produtiva \| aumentar km produtiva |
+| Valor | Carros (frota, inteiro) \| % da km produtiva (km, de 0,5 em 0,5) |
+| Faixa da meta de km | Dia todo \| fora do pico \| entre x–y (meia em meia hora) |
 | Máximo por linha | Carros que uma linha pode perder ou ganhar (opcional) |
 | Headway máximo | Teto absoluto de headway depois do ajuste (padrão: `maxGap.ceiling`) |
 | Linhas travadas | Linhas que a análise não toca |
@@ -482,7 +506,7 @@ primeira versão: a meta fica registrada no log de geração de cada linha.
 | 0 | Mover a lógica do gerador para `packages/schemas`; capacidade por tipo nas configurações | Modal atual funcionando igual, importando do pacote e começando com a capacidade configurada |
 | 1 | Análise da meta de frota (frota por frequência, curva, alavancas, custo, seleção, filtro de empresas) e passos 1–2 da tela | Feita: `GET :id/goal/options`, `POST :id/goal/analyze`, tela `/transit/vehicle-plan/[id]/goal` |
 | 2 | Geração no plano rascunho (blocos com empresa e garagem) + verificação + "otimizar após" | Feita: `POST :id/goal/generate`, `goal-generation.ts`, passo 3 da tela |
-| 3 | Meta de km (filtros de faixa) e aumentos | Os quatro tipos de meta |
+| 3 | Meta de km (filtros de faixa) e aumentos | Feita: os quatro tipos de meta na análise, na geração e na tela |
 | 4 | Frequência combinada por tronco no custo; modo desbaste | Sugestão mais fina, menos divergência da OSO |
 
 Testes: a análise é pura e cabe em spec com planos sintéticos (frota por frequência, curva,
@@ -551,3 +575,58 @@ Duas correções saíram desse teste:
   idas, meio ciclo depois, e o sentido mais movimentado da faixa não correspondia ao corte;
 - o alerta **Fluxo assimétrico** (idas e voltas do dia diferindo mais de 15%) marca as linhas que
   perdem o padrão de um sentido só no pico, porque a geração recria ida e volta pareadas.
+
+## 15. Resultado da etapa 3 no banco de teste
+
+Plano de dia útil (pico de 178 carros com as faixas recortadas nos picos; 40.388 km produtivos):
+
+| Meta | Análise | Geração (cópia rascunho) |
+|---|---|---|
+| Reduzir frota −5 | 4 linhas, pico 178 → 173 | — |
+| Reduzir km −3% fora do pico | 6 linhas, 40.388 → 39.170 km, pico igual | 38.885 km (meta 39.177), pico 177, pendências 13 → 12 |
+| Reduzir km −2% das 09:00 às 15:00 | 6 linhas, 39.579 km | — |
+| Aumentar frota +5 | 5 linhas, todas no pico da manhã, nas mais lotadas (ocupação de 131% a 185% → 62% a 97%), +214 km | pico 184 (limite 183), +221 km, pendências 13 → 8 |
+| Aumentar km +2% no dia todo | 14 linhas, 41.294 km, pico igual | — |
+
+A geração erra por pouco em relação à análise: −3,7% de km contra −3% previstos, e 1 carro acima do
+limite no aumento de frota. Isso vem das voltas que o gerador redistribui nas faixas sem alteração
+(arredondamento e defasagem entre ida e volta).
+
+### Redução de 15% da km fora do pico, no plano inteiro
+
+Este teste mostrou dois problemas:
+
+- **A geração estourava o tempo da transação (30 s).** Foram 33 linhas, com 2.556 viagens apagadas
+  e 2.159 incluídas. O passo de remoção do `applyDiff` apagava uma viagem por vez. Para cada viagem,
+  recalculava a divergência da OSO da linha inteira, e o passo 9 já faz esse recálculo no fim. A
+  remoção passou a ser em lote (`applyTripRemovals`), com o mesmo tratamento de recolhimentos,
+  intervalos, grupos e carros vazios. A mesma geração passou a levar 12 s.
+- **Linha de sentido único.** De manhã o 308B só tem ida (Cpa 3 → Alencastro) e volta vazio; à
+  tarde só tem volta (Bispo A → Cpa 3). Gerado em ida e volta, ganhou viagens inexistentes e 8
+  pendências LOCATION_JUMP. Agora, 3 horas seguidas com viagens num sentido e nenhuma no outro
+  levantam o alerta **Sentido único**. A linha fica fora da sugestão e da geração. No plano de dia
+  útil, isso marca 308B, 390, 206B e F01. Linhas de baixa frequência que alternam o sentido a cada
+  hora (A06, R01, 105) não são marcadas.
+
+Resultado final: 31 linhas, 40.388 → 33.840 km (meta 34.330), pico sem subir, pendências de 13
+para 2.
+
+### Frequência medida pela taxa
+
+No teste seguinte, o 105 (2 carros, intervalo de 50′ nos picos e 100′ no entrepico) mostrou que
+contar as partidas dentro de cada faixa não funciona em linha de baixa frequência:
+
+- A faixa 08:00–11:00 tem só a partida das 09:25, porque as vizinhas caem nas bordas (07:45 e
+  11:05). A geração leu isso como 1 partida em 3 h e abriu um vão de 175′.
+- A faixa 15:00–15:30 tem a partida das 15:15 e virou 1 partida em 30 min: intervalo de 30′ e frota
+  3. A análise sugeriu cortar para 2 carros (30′ → 45′), mas a linha já roda com 2.
+
+Agora cada partida vale 1, espalhada do meio do intervalo anterior ao meio do seguinte
+(`bandDepartures`). A faixa recebe a fração que cai nela e a taxa conta só o trecho com serviço
+(`serviceFrom`/`serviceTo`). Assim, a faixa 19h–24h não dilui as partidas até a meia-noite. A
+análise e a geração usam a mesma medida. Com isso:
+
+- o 105 sai da sugestão (não tem folga) e, gerado, fica quase igual ao original;
+- nenhum vão gerado passa do intervalo previsto para a faixa;
+- a meta de −15% fora do pico gerou −14,7% (antes −16,2%). O pico medido do plano de dia útil foi
+  de 178 para 175.

@@ -22,7 +22,7 @@ import { attributeIdleKmByLine, type IdleTripInput, type IdleDeadrunInput } from
 import { applyAddAccess, applyAddReturn, applyMoveTrip, type DeadrunWindow } from './block-mutation.utils'
 import { renumberBlocks } from './block-renumber.utils'
 import { blockIssues, defaultIntervalMaxMinutes, planBundleSizes, planLineOperators, travelMinutesOf, vehicleStandRule } from './block-issues.utils'
-import { beforeTripUpdate, afterTripUpdate, applyTripRemoval, dissolveBundlesOf, recomputeLineDrift, recomputeDriftForSchedules } from '../trip/trip-mutation.utils'
+import { beforeTripUpdate, afterTripUpdate, applyTripRemovals, dissolveBundlesOf, recomputeLineDrift, recomputeDriftForSchedules } from '../trip/trip-mutation.utils'
 import { findIntervalIdsAnchoredToTrips } from './block-interval.utils'
 import { findDeadrunIdsAnchoredToTrips } from './block-deadrun.utils'
 import { validateNewBundles } from './trip-bundle.utils'
@@ -1105,10 +1105,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         await tx.vehicleBlock.update({ where: { id: bi.vehicleBlockId }, data: { isStale: true } })
       }
 
-      // 4. trip deletes
-      for (const tripId of diff.tripDeletes) {
-        await applyTripRemoval(tx, tripId)
-      }
+      // 4. trip deletes — in one batch; their lines' drift is recomputed in step 9
+      await applyTripRemovals(tx, diff.tripDeletes)
 
       // 5. deadrun deletes
       if (diff.deadrunDeletes.length > 0) {

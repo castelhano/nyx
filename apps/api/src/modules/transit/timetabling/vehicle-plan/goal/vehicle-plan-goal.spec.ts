@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildGoalContext, suggestGoalLevers, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema,
+  buildGoalContext, suggestGoalLevers, bandDepartures, serviceSpan, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema, goalBandSplits, bandInKmWindow,
   type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction,
 } from '@nyx/schemas'
 
@@ -27,16 +27,16 @@ const metrics = (demand?: Record<string, number>): LineGenMetrics => ({
 
 const line = (lineId: string, m: LineGenMetrics, extra: Partial<GoalLineInput> = {}): GoalLineInput => ({
   lineId, code: lineId, metrics: m, dayTypeCode: 'U', capacity: 80,
-  requirements: [], lockedTrips: 0, bundledTrips: 0, isDrifted: false, ...extra,
+  requirements: [], lockedTrips: 0, bundledTrips: 0, isDrifted: false, kmByDirection: { OUTBOUND: 10, INBOUND: 10 }, ...extra,
 })
 
 /** `fleet` vehicles shuttling the line from 04:00 to 24:00 every `cycle` minutes, staggered so
  *  departures are evenly spaced — one block per vehicle. */
-function shuttle(lineId: string, fleet: number, branchOf: (i: number) => string | null = () => A): GoalBlockInput[] {
+function shuttle(lineId: string, fleet: number, branchOf: (i: number) => string | null = () => A, from = 240, to = 1440): GoalBlockInput[] {
   const cycle = 60
   return Array.from({ length: fleet }, (_, i) => {
     const trips = []
-    for (let start = 240 + i * cycle / fleet; start + cycle <= 1440; start += cycle) {
+    for (let start = from + i * cycle / fleet; start + cycle <= to; start += cycle) {
       trips.push({ lineId, direction: 'OUTBOUND' as Direction, departureMinutes: Math.round(start),      arrivalMinutes: Math.round(start + 25) })
       trips.push({ lineId, direction: 'INBOUND'  as Direction, departureMinutes: Math.round(start + 30), arrivalMinutes: Math.round(start + 55) })
     }
@@ -49,11 +49,24 @@ const goal = (amount: number, extra: object = {}) => vehiclePlanGoalSchema.parse
 describe('goal analysis — fleet by frequency', () => {
   it('measures a line by cycle ÷ headway', () => {
     const ctx = buildGoalContext(shuttle(L1, 5), [line(L1, metrics())], criteria)
-    const busy = ctx.lines[0].bands.filter(b => b.departures > 0)
+    const busy = ctx.lines[0].bands.filter(b => b.departures > 0 && b.cycleMinutes > 0)
     expect(busy.length).toBeGreaterThan(0)
     for (const b of busy) expect(b.fleet).toBe(5)
     const ev = evaluateGoal(ctx, goal(1), [])
     expect(ev.reference).toBe(5)
+  })
+
+  it('measures a low-frequency line by its rate, not by the departures that fall inside a band', () => {
+    // 105: 50-min headway at the peaks, 100 off them — 07:45, 09:25, 11:05 around a 08:00–11:00 band
+    const deps = [315, 365, 415, 465, 565, 665, 765, 865, 915, 965, 1015, 1070, 1180, 1300]
+    // one departure inside it, but the band runs at about a 100-min headway: 07:45 spreads over
+    // 07:20–08:35 (35 of 75 min in it), 09:25 whole, 11:05 over 10:15–11:55 (45 of 100)
+    expect(bandDepartures(deps, 480, 660)).toBeCloseTo(35 / 75 + 1 + 45 / 100)
+    // a half hour at a 50-min headway is 0.6 of a departure, not 1 (headway 30) nor 0
+    expect(bandDepartures(deps, 900, 930)).toBeCloseTo(0.6)
+    expect(bandDepartures(deps, 0, 1440)).toBeCloseTo(deps.length)
+    // the service ends half the last gap after the last departure — a band past it isn't diluted
+    expect(serviceSpan(deps)).toEqual([290, 1360])
   })
 
   it('cuts where occupancy has slack before where it is tight', () => {
@@ -134,5 +147,73 @@ describe('goal analysis — fleet by frequency', () => {
 
     const lines = (ls: { lineId: string }[]) => new Set(ls.map(l => l.lineId)).size
     expect(lines(fewestLevers)).toBeLessThan(lines(spreadLevers))
+  })
+  it('KM_REDUCE outside the peaks cuts only off-peak bands and keeps the peak', () => {
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 100]))
+    const ctx0 = buildGoalContext([...shuttle(L1, 8), ...shuttle(L2, 8)], [line(L1, metrics(demand)), line(L2, metrics(demand))], criteria)
+    const g = goal(5, { kind: 'KM_REDUCE', kmWindow: { mode: 'OFF_PEAK' } })
+    const ctx = buildGoalContext([...shuttle(L1, 8), ...shuttle(L2, 8)], [line(L1, metrics(demand)), line(L2, metrics(demand))], criteria, goalBandSplits(g))
+    expect(ctx.lines[0].bands.length).toBeGreaterThan(ctx0.lines[0].bands.length)
+
+    const levers = suggestGoalLevers(ctx, g)
+    const ev = evaluateGoal(ctx, g, levers)
+    expect(ev.reached).toBe(true)
+    expect(ev.kmAfter).toBeLessThanOrEqual(ev.kmTarget! + 0.5)
+    expect(ev.maxAfter).toBeLessThanOrEqual(ev.reference)
+    for (const l of levers) expect(bandInKmWindow(ctx.lines.find(x => x.lineId === l.lineId)!.bands[l.bandIndex], g.kmWindow)).toBe(true)
+  })
+
+  it('KM_REDUCE spreads the cut over the bands with slack instead of deepening the longest one', () => {
+    // the 08:00–15:30 band runs 7.5 h: a car there gives far more km than one in a 1–2 h band,
+    // which must not make it cheaper to push its occupancy past the ideal
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 250]))
+    const g   = goal(10, { kind: 'KM_REDUCE', kmWindow: { mode: 'OFF_PEAK' } })
+    const ctx = buildGoalContext(shuttle(L1, 8), [line(L1, metrics(demand))], criteria, goalBandSplits(g))
+    const ev  = evaluateGoal(ctx, g, suggestGoalLevers(ctx, g))
+    expect(ev.reached).toBe(true)
+    expect(ev.levers.length).toBeGreaterThan(1)
+    for (const l of ev.levers) expect(l.after.occupancy!).toBeLessThanOrEqual(criteria.demandMatch.idealMax)
+  })
+
+  it('flags a line that runs one way for hours (outbound mornings, inbound afternoons) and leaves it out', () => {
+    // L2: outbound only 06–09, inbound only 15–18 — the car goes back empty, no round trips
+    const oneWay: GoalBlockInput[] = Array.from({ length: 3 }, (_, i) => ({
+      id: `ow-${i}`, branchId: A,
+      trips: [
+        ...[360, 420, 480].map(d => ({ lineId: L2, direction: 'OUTBOUND' as const, departureMinutes: d + i * 20, arrivalMinutes: d + i * 20 + 30 })),
+        ...[900, 960, 1020].map(d => ({ lineId: L2, direction: 'INBOUND'  as const, departureMinutes: d + i * 20, arrivalMinutes: d + i * 20 + 30 })),
+      ],
+    }))
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 100]))
+    const g   = goal(5, { kind: 'KM_REDUCE' })
+    const ctx = buildGoalContext([...shuttle(L1, 6), ...oneWay], [line(L1, metrics(demand)), line(L2, metrics(demand))], criteria, goalBandSplits(g))
+    expect(ctx.lines[0].alerts).not.toContain('ONE_WAY')
+    expect(ctx.lines[1].alerts).toContain('ONE_WAY')
+    expect(suggestGoalLevers(ctx, g).every(l => l.lineId === L1)).toBe(true)
+  })
+
+  it('FLEET_INCREASE adds cars only where the supply is short, up to the ceiling', () => {
+    const crowded = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 600]))
+    const light   = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 50]))
+    const ctx = buildGoalContext([...shuttle(L1, 6), ...shuttle(L2, 6)], [line(L1, metrics(crowded)), line(L2, metrics(light))], criteria)
+    const g = goal(3, { kind: 'FLEET_INCREASE' })
+    const levers = suggestGoalLevers(ctx, g)
+    expect(levers.length).toBeGreaterThan(0)
+    expect(levers.every(l => l.lineId === L1 && l.cut < 0)).toBe(true)
+    const ev = evaluateGoal(ctx, g, levers)
+    expect(ev.maxAfter).toBeLessThanOrEqual(ev.ceiling)
+  })
+
+  it('KM_INCREASE adds trips without raising the peak', () => {
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 300]))
+    const g = goal(5, { kind: 'KM_INCREASE', kmWindow: { mode: 'RANGE', from: 10, to: 14 } })
+    // L3 runs only the morning peak, so midday has room below the plan's peak
+    const blocks = [...shuttle(L1, 4), ...shuttle(L2, 8), ...shuttle(L3, 6, () => A, 360, 480)]
+    const ctx = buildGoalContext(blocks, [line(L1, metrics(demand)), line(L2, metrics(demand)), line(L3, metrics(demand))], criteria, goalBandSplits(g))
+    const levers = suggestGoalLevers(ctx, g)
+    const ev = evaluateGoal(ctx, g, levers)
+    expect(levers.every(l => l.cut < 0)).toBe(true)
+    expect(ev.kmAfter).toBeGreaterThan(ev.kmBefore)
+    expect(ev.maxAfter).toBeLessThanOrEqual(ev.reference)
   })
 })

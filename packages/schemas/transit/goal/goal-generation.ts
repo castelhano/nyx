@@ -6,7 +6,7 @@ import type { Direction, GenWindow, GeneratedBlock } from '../line-generator/lin
 import { totalCycleMinutes } from '../line-generator/line-generator'
 import type { PendingAddEntryDto, VehiclePlanDiff } from '../vehicle-plan-diff.schema'
 import type { GoalBand } from './goal-analysis'
-import { splitBandFleet, integerHeadwayCycle, GOAL_NO_BRANCH } from './goal-analysis'
+import { splitBandFleet, integerHeadwayCycle, bandMinutes, GOAL_NO_BRANCH } from './goal-analysis'
 
 /** The window with its round trip moved to `cycle` minutes — the difference goes to the stops at
  *  the two terminals (the travel times stay), split between them; null when shortening would take
@@ -35,10 +35,10 @@ export interface GoalWindowChange {
   cycleAfter:  number
 }
 
-/** The line's generation windows (goalSeedWindows, index for index with its GoalBands) with the
- *  cuts applied: a band without a cut keeps the plan's own frequency (cycle × departures / minutes,
- *  fractional), a cut band runs `fleet − cut` vehicles with the cycle made whole for them, a band
- *  the plan doesn't run stays empty. */
+/** The line's generation windows (goalSeedWindows with the goal's splits, index for index with its
+ *  GoalBands) with the changes applied: a band without one keeps the plan's own frequency (cycle ×
+ *  departures / minutes, fractional), a changed band runs `fleet − cut` vehicles (cut < 0: more) with
+ *  the cycle made whole for them, a band the plan doesn't run stays empty. */
 export function goalGenerationWindows(
   seed:  GenWindow[],
   bands: GoalBand[],
@@ -47,9 +47,9 @@ export function goalGenerationWindows(
   const changes: GoalWindowChange[] = []
   const windows = seed.map((w, i) => {
     const band = bands[i]
-    if (!band || band.cycleMinutes === 0 || band.departures === 0) return { ...w, fleetCount: 0 }
+    if (!band || band.cycleMinutes === 0 || band.fleet === 0) return { ...w, fleetCount: 0 }
     const cut = cuts.get(i) ?? 0
-    if (cut <= 0) return { ...w, fleetCount: band.cycleMinutes * band.departures / ((band.to - band.from) * 60) }
+    if (cut === 0) return { ...w, fleetCount: band.cycleMinutes * band.departures / bandMinutes(band) }
 
     const fleet  = Math.max(1, band.fleet - cut)
     const cycle  = integerHeadwayCycle(band.cycleMinutes, fleet)

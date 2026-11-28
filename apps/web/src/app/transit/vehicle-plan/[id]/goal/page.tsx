@@ -9,9 +9,9 @@ import { useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH,
+  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, isFleetGoal, isReduceGoal,
   type VehiclePlanGoal, type VehiclePlanGoalInput, type GoalContext, type GoalLever, type GoalEvaluation,
-  type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange,
+  type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange, type GoalKind, type GoalKmWindow,
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
@@ -45,9 +45,13 @@ interface GoalAnalysis {
 }
 
 interface GoalGenerationResult {
+  kind:      GoalKind
   reference: number
   ceiling:   number
   after:     number
+  kmBefore:  number
+  kmAfter:   number
+  kmTarget:  number | null
   reached:   boolean
   lines:     { lineId: string; code: string; trips: number; blocks: number; changes: GoalWindowChange[]; warnings: string[] }[]
   skipped:   { lineId: string; code: string; reason: string }[]
@@ -57,7 +61,11 @@ interface GoalGenerationResult {
 }
 
 interface FormState {
+  kind:                  GoalKind
   amount:                number
+  kmMode:                GoalKmWindow['mode']
+  kmFrom:                number
+  kmTo:                  number
   branchIds:             string[]
   lineIds:               string[]
   lockedLineIds:         string[]
@@ -68,13 +76,26 @@ interface FormState {
 }
 
 const EMPTY_FORM: FormState = {
-  amount: 5, branchIds: [], lineIds: [], lockedLineIds: [],
+  kind: 'FLEET_REDUCE', amount: 5, kmMode: 'OFF_PEAK', kmFrom: 9, kmTo: 15,
+  branchIds: [], lineIds: [], lockedLineIds: [],
   maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true, fewestLines: true,
 }
 
+const GOAL_KIND_LABEL: Record<GoalKind, string> = {
+  FLEET_REDUCE:   'Reduzir frota',
+  FLEET_INCREASE: 'Aumentar frota',
+  KM_REDUCE:      'Reduzir km produtiva',
+  KM_INCREASE:    'Aumentar km produtiva',
+}
+
+// half-hour steps for the km window limits
+const HALF_HOURS = Array.from({ length: 49 }, (_, i) => i / 2)
+
 const LINE_ALERT: Record<GoalLineAlert, string> = {
   NO_DEMAND: 'Sem demanda: impacto na ocupação não avaliado',
+  NO_KM:     'Sem km cadastrada: a linha não entra em metas de km',
   NO_CYCLE:  'Sem ciclo cadastrado em parte do dia: essas faixas não entram na sugestão',
+  ONE_WAY:   'Sentido único em parte do dia (só ida ou só volta por horas seguidas): a geração em ida e volta não reproduz a linha, ela fica fora da sugestão e da geração',
   ASYMMETRIC: 'Fluxo assimétrico: a linha tem bem mais idas que voltas (ou o contrário) — a geração recria ida e volta pareadas',
   IRREGULAR: 'Frota divergente: no plano atual, a frota medida pela frequência (ciclo ÷ intervalo) difere em mais de 1 carro da frota em serviço nos blocos — vem do plano, não do corte',
   LOCKED:    'Tem viagens em bloco travado: gerar a linha tira essas viagens do bloco',
@@ -83,12 +104,14 @@ const LINE_ALERT: Record<GoalLineAlert, string> = {
 }
 
 const fmtMin    = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}'` : '—')
+const fmtKm     = (v: number) => `${Math.round(v).toLocaleString('pt-BR')} km`
 const fmtPct    = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`)
 
 function toGoalInput(f: FormState): VehiclePlanGoalInput {
   return {
-    kind:                  'FLEET_REDUCE',
+    kind:                  f.kind,
     amount:                f.amount,
+    kmWindow:              { mode: f.kmMode, from: f.kmMode === 'RANGE' ? f.kmFrom : null, to: f.kmMode === 'RANGE' ? f.kmTo : null },
     branchIds:             f.branchIds,
     lineIds:               f.lineIds,
     lockedLineIds:         f.lockedLineIds,
@@ -193,11 +216,11 @@ export default function VehiclePlanGoalPage() {
       setExtraLines([])
       setExcludedLines([])
       setSubstituteLines([])
-      if (result.reached) toast.success(`Tabelas geradas: pico ${result.reference} → ${result.after} carros`)
+      if (result.reached) toast.success('Tabelas geradas: meta atingida')
       else {
-        toast.warning(`Tabelas geradas, mas o pico ficou em ${result.after} (teto ${result.ceiling}) — analise de novo para completar`)
+        toast.warning('Tabelas geradas, mas a meta não foi atingida por completo — analise de novo para completar')
         // the next analysis starts from the generated plan: what's left of the goal
-        setForm(f => ({ ...f, amount: result.after - result.ceiling }))
+        setForm(f => ({ ...f, amount: remainingAmount(result) }))
       }
 
       if (optimizeAfter) {
@@ -244,7 +267,7 @@ export default function VehiclePlanGoalPage() {
   function setCut(lineId: string, bandIndex: number, cut: number) {
     setLevers(prev => {
       const rest = prev.filter(l => !(l.lineId === lineId && l.bandIndex === bandIndex))
-      return cut > 0 ? [...rest, { lineId, bandIndex, cut }] : rest
+      return cut !== 0 ? [...rest, { lineId, bandIndex, cut }] : rest
     })
   }
 
@@ -302,7 +325,7 @@ export default function VehiclePlanGoalPage() {
             onGenerate={generate}
             isPending={isPending}
           />
-          <GoalSummary evaluation={evaluation} amount={analysis.goal.amount} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
+          <GoalSummary evaluation={evaluation} goal={analysis.goal} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
           <LeverList
             context={analysis.context}
             evaluation={evaluation}
@@ -316,6 +339,7 @@ export default function VehiclePlanGoalPage() {
             onCut={setCut}
             branchAbbr={branchAbbr}
             filteredBranches={analysis.goal.branchIds}
+            goal={analysis.goal}
           />
         </>
       )}
@@ -346,14 +370,23 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
   return (
     <form id={FORM_ID} onSubmit={onSubmit} className="flex flex-col gap-4 rounded-lg border border-border p-4">
       <div className="grid gap-4 md:grid-cols-5">
-        <Field label="Meta" hint="Etapa 1: redução de frota">
-          <Select value="FLEET_REDUCE" disabled onChange={() => undefined}>
-            <option value="FLEET_REDUCE">Reduzir frota</option>
+        <Field label="Meta" hint={kindHint(form.kind)}>
+          <Select value={form.kind} onChange={e => set('kind', e.target.value as GoalKind)}>
+            {(Object.keys(GOAL_KIND_LABEL) as GoalKind[]).map(k => <option key={k} value={k}>{GOAL_KIND_LABEL[k]}</option>)}
           </Select>
         </Field>
-        <Field label="Carros a reduzir" hint="Nenhum momento do dia acima do pico atual menos este valor">
-          <Input type="number" min={1} max={500} value={form.amount} onChange={e => set('amount', Math.max(1, Number(e.target.value) || 1))} />
-        </Field>
+        {isFleetGoal(form.kind)
+          ? (
+            <Field label={form.kind === 'FLEET_REDUCE' ? 'Carros a reduzir' : 'Carros a aumentar'} hint="No pico do plano">
+              <Input type="number" min={1} max={500} step={1} value={form.amount}
+                onChange={e => set('amount', Math.max(1, Math.round(Number(e.target.value) || 1)))} />
+            </Field>
+          ) : (
+            <Field label={form.kind === 'KM_REDUCE' ? '% de km a reduzir' : '% de km a aumentar'} hint="Da km produtiva do plano (ou das empresas)">
+              <Input type="number" min={0.5} max={100} step={0.5} value={form.amount}
+                onChange={e => set('amount', Math.min(100, Math.max(0.5, Number(e.target.value) || 0.5)))} />
+            </Field>
+          )}
         <Field label="Empresas" hint="Vazio: o plano todo">
           <MultiSelect value={form.branchIds} options={branchOptions} onChange={v => set('branchIds', v)} placeholder="Todas" />
         </Field>
@@ -373,6 +406,31 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
           </div>
         </Field>
       </div>
+      {!isFleetGoal(form.kind) && (
+        <div className="grid gap-4 md:grid-cols-4">
+          <Field label="Faixa da meta de km" hint="Onde viagens podem ser tiradas ou acrescentadas — o pico do plano nunca sobe">
+            <Select value={form.kmMode} onChange={e => set('kmMode', e.target.value as GoalKmWindow['mode'])}>
+              <option value="ALL">Dia todo</option>
+              <option value="OFF_PEAK">Fora do pico (antes das 05:30, 08:00–15:30, depois das 18:00)</option>
+              <option value="RANGE">Entre horários</option>
+            </Select>
+          </Field>
+          {form.kmMode === 'RANGE' && (
+            <>
+              <Field label="De">
+                <Select value={String(form.kmFrom)} onChange={e => set('kmFrom', Number(e.target.value))}>
+                  {HALF_HOURS.slice(0, -1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
+                </Select>
+              </Field>
+              <Field label="Até">
+                <Select value={String(form.kmTo)} onChange={e => set('kmTo', Number(e.target.value))}>
+                  {HALF_HOURS.slice(1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
+                </Select>
+              </Field>
+            </>
+          )}
+        </div>
+      )}
       <div className="grid gap-4 md:grid-cols-4">
         <Field label="Linhas analisadas" hint="Vazio: todas as linhas do plano">
           <MultiSelect value={form.lineIds} options={lineOptions} onChange={v => set('lineIds', v)} placeholder="Todas" />
@@ -380,10 +438,10 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
         <Field label="Linhas travadas" hint="A sugestão nunca mexe nelas">
           <MultiSelect value={form.lockedLineIds} options={lineOptions} onChange={v => set('lockedLineIds', v)} placeholder="Nenhuma" />
         </Field>
-        <Field label="Máximo por faixa" hint="Carros que uma faixa de linha pode perder (vazio: sem limite)">
+        <Field label="Máximo por faixa" hint="Carros que uma faixa de linha pode perder ou ganhar (vazio: sem limite)">
           <Input type="number" min={1} value={form.maxCutPerBand} onChange={e => set('maxCutPerBand', e.target.value)} />
         </Field>
-        <Field label="Intervalo máximo (min)" hint="Vazio: o teto do critério Maior Vão">
+        <Field label="Intervalo máximo (min)" hint="Para cortes. Vazio: o teto do critério Maior Vão">
           <Input type="number" min={1} value={form.maxHeadwayMinutes} onChange={e => set('maxHeadwayMinutes', e.target.value)} />
         </Field>
       </div>
@@ -393,21 +451,52 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
 
 // ── step 2: suggestion ───────────────────────────────────────────────────────
 
-function GoalSummary({ evaluation, amount, lineCount }: { evaluation: GoalEvaluation; amount: number; lineCount: number }) {
+function kindHint(kind: GoalKind): string {
+  switch (kind) {
+    case 'FLEET_REDUCE':   return 'Nenhum momento do dia acima do pico atual menos X carros'
+    case 'FLEET_INCREASE': return 'Até X carros a mais no pico, onde a oferta está curta'
+    case 'KM_REDUCE':      return 'Tira viagens na faixa escolhida, sem subir o pico'
+    case 'KM_INCREASE':    return 'Acrescenta viagens na faixa escolhida, sem subir o pico'
+  }
+}
+
+/** What's left of the goal after a partial generation, in the goal's unit (the next analysis
+ *  starts from the generated plan). */
+function remainingAmount(r: GoalGenerationResult): number {
+  switch (r.kind) {
+    case 'FLEET_REDUCE':   return Math.max(1, r.after - r.ceiling)
+    case 'FLEET_INCREASE': return Math.max(1, r.ceiling - r.after)
+    case 'KM_REDUCE':      return Math.max(0.5, Math.round((r.kmAfter - r.kmTarget!) / r.kmAfter * 200) / 2)
+    case 'KM_INCREASE':    return Math.max(0.5, Math.round((r.kmTarget! - r.kmAfter) / r.kmAfter * 200) / 2)
+  }
+}
+
+function GoalSummary({ evaluation, goal, lineCount }: { evaluation: GoalEvaluation; goal: VehiclePlanGoal; lineCount: number }) {
   const ev = evaluation
-  const missing = ev.maxAfter - ev.ceiling
+  const fleet = isFleetGoal(ev.kind)
+  const missing = ev.kind === 'FLEET_REDUCE' ? `Faltam ${ev.maxAfter - ev.ceiling} carros`
+    : ev.kind === 'FLEET_INCREASE' ? `${ev.maxAfter - ev.reference} de ${goal.amount} carros usados`
+    : ev.maxAfter > ev.ceiling ? `Pico subiu ${ev.maxAfter - ev.reference}`
+    : `Faltam ${fmtKm(Math.abs(ev.kmAfter - ev.kmTarget!))}`
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 md:grid-cols-5">
-        <Stat label="Pico atual" value={`${ev.reference} carros`} />
-        <Stat label="Teto da meta" value={`${ev.ceiling} carros`} sub={`−${amount}`} />
-        <Stat label="Pico depois" value={`${ev.maxAfter} carros`} />
-        <Stat
-          label="Meta"
-          value={ev.reached ? 'Atingida' : `Faltam ${missing}`}
-          tone={ev.reached ? 'success' : 'warning'}
-          sub={ev.reached ? undefined : `${ev.excessSlots.length} meia(s) hora(s) acima do teto`}
-        />
+        {fleet ? (
+          <>
+            <Stat label="Pico atual" value={`${ev.reference} carros`} />
+            <Stat label={ev.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={`${ev.ceiling} carros`}
+              sub={`${ev.kind === 'FLEET_REDUCE' ? '−' : '+'}${goal.amount}`} />
+            <Stat label="Pico depois" value={`${ev.maxAfter} carros`} sub={`km ${fmtKm(ev.kmBefore)} → ${fmtKm(ev.kmAfter)}`} />
+          </>
+        ) : (
+          <>
+            <Stat label="Km produtiva atual" value={fmtKm(ev.kmBefore)} />
+            <Stat label="Meta de km" value={fmtKm(ev.kmTarget!)} sub={`${ev.kind === 'KM_REDUCE' ? '−' : '+'}${goal.amount}%`} />
+            <Stat label="Km depois" value={fmtKm(ev.kmAfter)} sub={`pico ${ev.reference} → ${ev.maxAfter} carros`} />
+          </>
+        )}
+        <Stat label="Meta" value={ev.reached ? 'Atingida' : missing} tone={ev.reached ? 'success' : 'warning'}
+          sub={!ev.reached && ev.excessSlots.length > 0 ? `${ev.excessSlots.length} meia(s) hora(s) acima do ${ev.kind === 'FLEET_INCREASE' ? 'limite' : 'teto'}` : undefined} />
         <Stat label="Linhas afetadas" value={String(lineCount)} sub="Cada uma diverge da OSO" />
       </div>
       <CurveTable evaluation={ev} />
@@ -462,8 +551,9 @@ function CurveTable({ evaluation }: { evaluation: GoalEvaluation }) {
               const diff = at(evaluation.curveAfter, h) - at(evaluation.curveBefore, h)
               return (
                 <td key={h} className={cn('px-1.5 py-1.5 text-center',
-                  diff < 0 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-muted-foreground')}>
-                  {diff === 0 ? '·' : diff}
+                  diff < 0 ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold'
+                    : diff > 0 ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold' : 'text-muted-foreground')}>
+                  {diff === 0 ? '·' : diff > 0 ? `+${diff}` : diff}
                 </td>
               )
             })}
@@ -476,8 +566,9 @@ function CurveTable({ evaluation }: { evaluation: GoalEvaluation }) {
 
 function LeverList({
   context, evaluation, levers, extraLines, excludedLines, substituteLines,
-  onAddLine, onToggleLine, onComplete, onCut, branchAbbr, filteredBranches,
+  onAddLine, onToggleLine, onComplete, onCut, branchAbbr, filteredBranches, goal,
 }: {
+  goal:             VehiclePlanGoal
   context:          GoalContext
   evaluation:       GoalEvaluation
   levers:           GoalLever[]
@@ -498,7 +589,8 @@ function LeverList({
   const runsFiltered = (l: GoalLine) => filteredBranches.length === 0
     || l.bands.some(b => Object.keys(b.branchTrips).some(k => filteredBranches.includes(k)))
   const addable  = context.lines
-    .filter(l => !shownIds.includes(l.lineId) && runsFiltered(l) && l.bands.some(b => b.fleet > 1 && b.cycleMinutes > 0))
+    .filter(l => !shownIds.includes(l.lineId) && runsFiltered(l)
+      && l.bands.some(b => b.cycleMinutes > 0 && (isReduceGoal(goal.kind) ? b.fleet > 1 : b.fleet > 0)))
     .sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true }))
   const details  = new Map(evaluation.levers.map(d => [`${d.lineId}#${d.bandIndex}`, d]))
   const counted  = shown.filter(l => !excludedLines.includes(l.lineId)).length
@@ -512,7 +604,7 @@ function LeverList({
         </h2>
         {!evaluation.reached && (
           <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={onComplete}
-            title="Procura outras linhas para o que falta da meta, mantendo os cortes atuais e sem as linhas desconsideradas">
+            title="Procura outras linhas para o que falta da meta, mantendo as alterações atuais e sem as linhas desconsideradas">
             <Icons.Sparkles className="w-3.5 h-3.5 mr-1.5" />Completar meta
           </Button>
         )}
@@ -544,13 +636,18 @@ function LeverList({
           onCut={onCut}
           branchAbbr={branchAbbr}
           filteredBranches={filteredBranches}
+          reduce={isReduceGoal(goal.kind)}
+          maxChange={goal.maxCutPerBand}
         />
       ))}
     </div>
   )
 }
 
-function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut, branchAbbr, filteredBranches }: {
+function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut, branchAbbr, filteredBranches, reduce, maxChange }: {
+  // reduce goals take cars out of a band, increase goals add them (a lever's cut < 0)
+  reduce:           boolean
+  maxChange:        number | null
   line:             GoalLine
   levers:           GoalLever[]
   details:          Map<string, GoalLeverDetail>
@@ -565,14 +662,14 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
   const cutOf = (i: number) => levers.find(l => l.lineId === line.lineId && l.bandIndex === i)?.cut ?? 0
   const rows  = line.bands
     .map((band, i) => ({ band, i }))
-    .filter(({ band, i }) => band.fleet > 0 && band.cycleMinutes > 0 && (showAll || cutOf(i) > 0))
+    .filter(({ band, i }) => band.fleet > 0 && band.cycleMinutes > 0 && (showAll || cutOf(i) !== 0))
 
   return (
     <div className={cn('rounded-lg border border-border', excluded && 'opacity-50')}>
       <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-border">
         <input
           type="checkbox" checked={!excluded} onChange={onToggle}
-          title={excluded ? 'Considerar esta linha no ajuste' : 'Desconsiderar esta linha (os cortes dela deixam de contar para a meta)'}
+          title={excluded ? 'Considerar esta linha no ajuste' : 'Desconsiderar esta linha (as alterações dela deixam de contar para a meta)'}
           className="h-4 w-4 accent-current cursor-pointer"
         />
         <span className="text-sm font-semibold">{line.code}</span>
@@ -591,10 +688,11 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
         <thead>
           <tr className="text-xs text-muted-foreground">
             <th className="px-4 py-1.5 text-left font-medium">Faixa</th>
-            <th className="px-2 py-1.5 text-left font-medium" title="Carros a menos na frequência da faixa (ciclo ÷ intervalo). Não se somam entre faixas: o mesmo carro roda em várias">Carros a menos</th>
+            <th className="px-2 py-1.5 text-left font-medium" title="Carros na frequência da faixa (ciclo ÷ intervalo). Não se somam entre faixas: o mesmo carro roda em várias">{reduce ? 'Carros a menos' : 'Carros a mais'}</th>
             <th className="px-2 py-1.5 text-left font-medium">Frota</th>
             <th className="px-2 py-1.5 text-left font-medium">Intervalo</th>
             <th className="px-2 py-1.5 text-left font-medium">Ocupação</th>
+            <th className="px-2 py-1.5 text-left font-medium">Km</th>
             <th className="px-2 py-1.5 text-left font-medium">Empresas</th>
             <th className="px-2 py-1.5 text-left font-medium">Custo</th>
             <th className="px-2 py-1.5 text-left font-medium">Alertas</th>
@@ -608,11 +706,14 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
               <tr key={i} className="border-t border-border">
                 <td className="px-4 py-1.5 whitespace-nowrap">{hourToLabel(band.from)}–{hourToLabel(band.to)}</td>
                 <td className="px-2 py-1.5">
-                  <Stepper value={cut} min={0} max={band.fleet - 1} onChange={v => onCut(line.lineId, i, v)} />
+                  {reduce
+                    ? <Stepper value={cut} min={0} max={Math.min(band.fleet - 1, maxChange ?? Infinity)} onChange={v => onCut(line.lineId, i, v)} />
+                    : <Stepper value={-cut} min={0} max={maxChange ?? 20} onChange={v => onCut(line.lineId, i, -v)} />}
                 </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{band.fleet} → {band.fleet - cut}</td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{fmtMin(band.cycleMinutes / band.fleet)} → {d ? fmtMin(d.after.headway) : fmtMin(band.cycleMinutes / band.fleet)}</td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{d ? `${fmtPct(d.occBefore)} → ${fmtPct(d.after.occupancy)}` : '—'}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">{d ? `${d.kmDelta > 0 ? '−' : '+'}${fmtKm(Math.abs(d.kmDelta))}` : '—'}</td>
                 <td className="px-2 py-1.5 whitespace-nowrap text-xs">
                   {d ? <BranchSplit detail={d} branchAbbr={branchAbbr} /> : '—'}
                 </td>
@@ -671,7 +772,7 @@ function GenerationBar({ canGenerate, isDraft, optimizeAfter, onToggleOptimize, 
         <span className="text-sm font-medium">Gerar tabelas</span>
         <span className="text-xs text-muted-foreground">
           {isDraft
-            ? 'Regenera as linhas com corte neste plano. Elas ficam divergentes da OSO para revisão; o encaixe com outras linhas fica para o planejador.'
+            ? 'Regenera as linhas alteradas neste plano. Elas ficam divergentes da OSO para revisão; o encaixe com outras linhas fica para o planejador.'
             : 'Só em plano rascunho: crie uma cópia do plano para gerar.'}
         </span>
       </div>
@@ -692,24 +793,34 @@ function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult
     <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
       <div className="flex items-center gap-3">
         <h2 className="text-sm font-semibold">Tabelas geradas</h2>
-        <Badge label={result.reached ? 'Meta atingida' : `Faltam ${result.after - result.ceiling}`} color={result.reached ? 'success' : 'warning'} />
+        <Badge label={result.reached ? 'Meta atingida' : 'Meta não atingida por completo'} color={result.reached ? 'success' : 'warning'} />
         <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={onOpenPlan}>
           <Icons.ArrowLeft className="w-3.5 h-3.5 mr-1.5" />Abrir plano
         </Button>
       </div>
-      <div className="grid gap-3 md:grid-cols-3">
-        <Stat label="Pico antes" value={`${result.reference} carros`} />
-        <Stat label="Teto da meta" value={`${result.ceiling} carros`} />
-        <Stat label="Pico depois" value={`${result.after} carros`} tone={result.reached ? 'success' : 'warning'}
-          sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
-      </div>
+      {isFleetGoal(result.kind) ? (
+        <div className="grid gap-3 md:grid-cols-3">
+          <Stat label="Pico antes" value={`${result.reference} carros`} />
+          <Stat label={result.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={`${result.ceiling} carros`} />
+          <Stat label="Pico depois" value={`${result.after} carros`} tone={result.reached ? 'success' : 'warning'}
+            sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
+        </div>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-4">
+          <Stat label="Km antes" value={fmtKm(result.kmBefore)} />
+          <Stat label="Meta de km" value={fmtKm(result.kmTarget!)} />
+          <Stat label="Km depois" value={fmtKm(result.kmAfter)} tone={result.reached ? 'success' : 'warning'}
+            sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
+          <Stat label="Pico" value={`${result.reference} → ${result.after} carros`} />
+        </div>
+      )}
 
       <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="text-xs text-muted-foreground">
             <th className="py-1.5 text-left font-medium">Linha</th>
             <th className="px-2 py-1.5 text-left font-medium">Viagens</th>
-            <th className="px-2 py-1.5 text-left font-medium">Faixas cortadas (frota · ciclo)</th>
+            <th className="px-2 py-1.5 text-left font-medium">Faixas alteradas (frota · ciclo)</th>
             <th className="px-2 py-1.5 text-left font-medium">Avisos</th>
           </tr>
         </thead>

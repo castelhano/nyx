@@ -1,21 +1,30 @@
 // Goal planning analysis (docs/proposal/plan_goal_planning_v1.md) — pure, shared by the API
 // (builds the context from the plan and suggests) and the goal screen (re-evaluates the levers
-// the user edits). Etapa 1: fleet reduction.
+// the user edits). Goals: fleet or productive km, to reduce or to increase.
 //
 // A line's fleet in a band is measured by frequency, never by blocks: cycle ÷ headway, i.e.
 // ceil(cycle × departures / band minutes) with the band's outbound departures — each one starts a
 // round trip that holds a vehicle for a cycle, as the line generator builds them (the inbound legs
 // follow half a cycle later). The plan's fleet curve is the sum of the lines' vehicles on the road
-// per half hour; the goal is a ceiling over it.
+// per half hour; a fleet goal is a ceiling over it (reduce) or a cap on how far it may rise
+// (increase). A band's productive km comes from the same frequency: round trips × the line's round
+// trip km (ida + volta).
 
 // daily outbound and inbound departures this far apart (relative) flag the line ASYMMETRIC — the
 // generation rebuilds paired round trips, which loses a one-way peak pattern
 const ASYMMETRY_TOLERANCE = 0.15
+// this many hours in a row with departures every hour in one direction and none in the other
+// flag the line ONE_WAY (e.g. outbound only in the morning, inbound only in the afternoon, the car
+// going back empty) — the generation's paired round trips can't rebuild it, so it's left out of
+// the suggestion and the generation. A low-frequency line alternating directions hour to hour
+// never gets there
+const ONE_WAY_HOURS = 3
 
 import type { Direction, GenWindow, LineGenMetrics } from '../line-generator/line-generator'
 import { seedLineWindows, totalCycleMinutes } from '../line-generator/line-generator'
 import type { RangeCriterion } from '../settings-planning.schema'
-import type { VehiclePlanGoal } from '../vehicle-plan-goal.schema'
+import type { VehiclePlanGoal, GoalKmWindow, GoalKind } from '../vehicle-plan-goal.schema'
+import { isReduceGoal } from '../vehicle-plan-goal.schema'
 
 export const GOAL_SLOT_MINUTES = 30
 export const GOAL_SLOTS        = 48
@@ -29,6 +38,10 @@ const FREQUENCY_WEIGHT = 20
 const OVER_IDEAL_FACTOR = 4
 // same tolerance the line generator modal seeds its bands with (Baixa)
 const BAND_TOLERANCE = 1
+
+// the two peaks, decimal hours — mirrors PEAK_HOURS of the plan scoring (plan-scoring.calc.ts);
+// a km goal "fora do pico" works on every band outside them
+export const GOAL_PEAK_HOURS: [number, number][] = [[5.5, 8], [15.5, 18]]
 
 // ── inputs (built by the API from the plan) ──────────────────────────────────
 
@@ -64,6 +77,9 @@ export interface GoalLineInput {
   lockedTrips:  number
   bundledTrips: number
   isDrifted:    boolean
+  // km of one trip per direction (TransitLine.metrics.extensionKm, else the matrix distance of the
+  // primary route) — missing: the line's km can't be measured
+  kmByDirection: Partial<Record<Direction, number>>
 }
 
 export interface GoalCriteria {
@@ -78,8 +94,14 @@ export interface GoalBand {
   to:           number
   // full round trip (both legs + both stops); 0 when the line has no registered cycle here
   cycleMinutes: number
-  // outbound departures within the band (a line without outbound trips: its busiest direction)
+  // outbound departures of the band, measured by the rate (bandDepartures — fractional); a line
+  // without outbound trips: its busiest direction
   departures:   number
+  // the part of the band the line runs in, minutes of the day — the band clipped to the line's
+  // service (bandDepartures' span), so a band reaching past the last departure isn't read as a
+  // lower frequency; rates are per minute of it (bandMinutes)
+  serviceFrom:  number
+  serviceTo:    number
   // cycle ÷ headway = cycle × departures / band minutes, rounded up — the band's frequency in cars
   // (what a cut takes from); 0 when the band can't be measured
   fleet:        number
@@ -94,7 +116,7 @@ export interface GoalBand {
   branchTrips:  Record<string, number>
 }
 
-export type GoalLineAlert = 'NO_DEMAND' | 'NO_CYCLE' | 'IRREGULAR' | 'ASYMMETRIC' | 'LOCKED' | 'BUNDLED' | 'DRIFTED'
+export type GoalLineAlert = 'NO_DEMAND' | 'NO_CYCLE' | 'NO_KM' | 'IRREGULAR' | 'ASYMMETRIC' | 'ONE_WAY' | 'LOCKED' | 'BUNDLED' | 'DRIFTED'
 
 export interface GoalLine {
   lineId:       string
@@ -105,6 +127,10 @@ export interface GoalLine {
   bands:        GoalBand[]
   // vehicles in service per half-hour slot and empresa — the curve where the cycle can't measure
   inServiceBySlot: Record<string, number[]>
+  // ida + volta km — what one round trip (one outbound departure) runs; 0 when unknown
+  roundKm:      number
+  // the plan's productive km of the line per empresa (its trips × their direction's km)
+  kmByBranch:   Record<string, number>
   requirements: GoalRequirementInput[]
   alerts:       GoalLineAlert[]
 }
@@ -146,7 +172,57 @@ function spanSlots(from: number, to: number): number[] {
   return [...out]
 }
 
-export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[], criteria: GoalCriteria): GoalContext {
+/** The hours a goal's bands are cut at: always the peaks' limits (so the plan's peak measures the
+ *  same whatever the goal), plus a km goal's range — the analysis and the generation build the
+ *  bands with the same splits, so a band index means the same in both. */
+export function goalBandSplits(goal: Pick<VehiclePlanGoal, 'kind' | 'kmWindow'>): number[] {
+  const w = goal.kmWindow
+  const range = (goal.kind === 'KM_REDUCE' || goal.kind === 'KM_INCREASE') && w.mode === 'RANGE' && w.from != null && w.to != null
+    ? [w.from, w.to]
+    : []
+  return [...GOAL_PEAK_HOURS.flat(), ...range]
+}
+
+/** The band lies in the km window (after goalBandSplits, a band is never partly in it). */
+export function bandInKmWindow(band: Pick<GoalBand, 'from' | 'to'>, window: GoalKmWindow): boolean {
+  const mid = (band.from + band.to) / 2
+  if (window.mode === 'OFF_PEAK') return !GOAL_PEAK_HOURS.some(([a, b]) => mid >= a && mid < b)
+  if (window.mode === 'RANGE') return window.from != null && window.to != null && mid >= window.from && mid < window.to
+  return true
+}
+
+/** Departures of a band, measured by the rate: each departure counts 1 spread evenly from half the
+ *  gap before it to half the gap after it (the first and last mirror their one gap), and a band gets
+ *  the share of each that falls in it. Counting the departures inside the band instead breaks on a
+ *  low-frequency line: a 100-min headway puts 1 or 2 departures in a 3 h band depending on where the
+ *  band edges fall, and a half hour holds 1 or none — read back as headways of 180 or 30 min.
+ *  `departures` are minutes of the folded day, sorted; the total over the day is their count. */
+/** Minutes of the band the line runs in. */
+export const bandMinutes = (band: Pick<GoalBand, 'serviceFrom' | 'serviceTo'>) => Math.max(0, band.serviceTo - band.serviceFrom)
+
+/** The span bandDepartures spreads the departures over: half the first gap before the first one,
+ *  half the last gap after the last one. */
+export function serviceSpan(departures: number[]): [number, number] {
+  if (departures.length === 0) return [0, 0]
+  const n = departures.length
+  const first = n > 1 ? departures[1] - departures[0] : 0
+  const last  = n > 1 ? departures[n - 1] - departures[n - 2] : 0
+  return [departures[0] - first / 2, departures[n - 1] + last / 2]
+}
+
+export function bandDepartures(departures: number[], lo: number, hi: number): number {
+  let total = 0
+  departures.forEach((d, i) => {
+    const before = i > 0 ? d - departures[i - 1] : departures.length > 1 ? departures[1] - d : 0
+    const after  = i < departures.length - 1 ? departures[i + 1] - d : before
+    const from = d - before / 2, to = d + after / 2
+    if (to <= from) { if (d >= lo && d < hi) total += 1; return }
+    total += Math.max(0, Math.min(hi, to) - Math.max(lo, from)) / (to - from)
+  })
+  return total
+}
+
+export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[], criteria: GoalCriteria, splits: number[] = []): GoalContext {
   // vehicles in service per line × empresa × slot: a trip, plus the layover up to the block's next
   // trip when that one is of the same line (a vehicle standing between two lines counts for neither)
   const inService = new Map<string, Map<string, number[]>>()
@@ -188,24 +264,46 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
       const outboundTrips  = trips.filter(t => t.trip.direction === 'OUTBOUND').length
       const inboundTrips   = trips.filter(t => t.trip.direction === 'INBOUND').length
       const hasOutbound    = outboundTrips > 0
+      const perHour = new Map<number, [number, number]>()
+      for (const { trip } of trips) {
+        if (trip.direction !== 'OUTBOUND' && trip.direction !== 'INBOUND') continue
+        const h = Math.floor((((trip.departureMinutes % 1440) + 1440) % 1440) / 60)
+        const c = perHour.get(h) ?? [0, 0]
+        c[trip.direction === 'OUTBOUND' ? 0 : 1]++
+        perHour.set(h, c)
+      }
+      let oneWay = false
+      for (const dir of [0, 1]) {
+        let run = 0
+        for (let h = 0; h < 24 && !oneWay; h++) {
+          const c = perHour.get(h) ?? [0, 0]
+          run = c[dir] > 0 && c[1 - dir] === 0 ? run + 1 : 0
+          if (run >= ONE_WAY_HOURS) oneWay = hasOutbound
+        }
+      }
 
-      const bands: GoalBand[] = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity)
+      const folded = (t: GoalTripInput) => ((t.departureMinutes % 1440) + 1440) % 1440
+      const busiestDir: Direction | null = hasOutbound ? 'OUTBOUND'
+        : ([...new Set(trips.map(t => t.trip.direction))].sort((a, b) =>
+          trips.filter(t => t.trip.direction === b).length - trips.filter(t => t.trip.direction === a).length)[0] ?? null)
+      const rateDeps = trips.filter(t => t.trip.direction === busiestDir).map(t => folded(t.trip)).sort((a, b) => a - b)
+      const [svcFrom, svcTo] = serviceSpan(rateDeps)
+
+      const bands: GoalBand[] = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity, splits)
         .map(w => {
           const lo = w.from * 60, hi = w.to * 60
           const inBand = trips.filter(({ trip }) => {
             const dep = ((trip.departureMinutes % 1440) + 1440) % 1440
             return dep >= lo && dep < hi
           })
-          const perDirection = new Map<Direction, number>()
           const branchTrips: Record<string, number> = {}
-          for (const { trip, branch } of inBand) {
-            perDirection.set(trip.direction, (perDirection.get(trip.direction) ?? 0) + 1)
-            branchTrips[branch] = (branchTrips[branch] ?? 0) + 1
-          }
-          const departures   = hasOutbound ? perDirection.get('OUTBOUND') ?? 0 : Math.max(0, ...perDirection.values())
+          for (const { branch } of inBand) branchTrips[branch] = (branchTrips[branch] ?? 0) + 1
+          const departures   = bandDepartures(rateDeps, lo, hi)
+          const serviceFrom  = Math.min(hi, Math.max(lo, svcFrom))
+          const serviceTo    = Math.max(serviceFrom, Math.min(hi, svcTo))
           const cycleMinutes = w.outboundKnown && w.inboundKnown ? totalCycleMinutes(w) : 0
-          const fleet = cycleMinutes > 0 && departures > 0
-            ? Math.ceil(cycleMinutes * departures / (hi - lo) - 1e-9)
+          const fleet = cycleMinutes > 0 && departures > 1e-6 && serviceTo > serviceFrom
+            ? Math.ceil(cycleMinutes * departures / (serviceTo - serviceFrom) - 1e-9)
             : 0
 
           let peakDemand: number | null = null
@@ -216,14 +314,21 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
             }
           }
 
-          const band: GoalBand = { from: w.from, to: w.to, cycleMinutes, departures, fleet, peak: 0, inService: 0, peakDemand, branchTrips }
+          const band: GoalBand = { from: w.from, to: w.to, cycleMinutes, departures, serviceFrom, serviceTo, fleet, peak: 0, inService: 0, peakDemand, branchTrips }
           band.inService = Math.max(0, ...bandSlots(band).map(totalInService))
           return band
         })
 
+      const km = input.kmByDirection
+      const roundKm = hasOutbound
+        ? (km.OUTBOUND ?? 0) + (km.INBOUND ?? 0)
+        : Math.max(km.CIRCULAR ?? 0, km.OUTBOUND ?? 0, km.INBOUND ?? 0)
+      const kmByBranch: Record<string, number> = {}
+      for (const { trip, branch } of trips) kmByBranch[branch] = (kmByBranch[branch] ?? 0) + (km[trip.direction] ?? 0)
+
       const line: GoalLine = {
         lineId: input.lineId, code: input.code, capacity: input.capacity, renewal, hasDemand, bands,
-        inServiceBySlot: Object.fromEntries(byBranch), requirements: input.requirements, alerts: [],
+        inServiceBySlot: Object.fromEntries(byBranch), roundKm, kmByBranch, requirements: input.requirements, alerts: [],
       }
       const curve = lineCurve(line, new Map(), null)
       for (const band of bands) {
@@ -231,9 +336,11 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
       }
 
       if (!hasDemand) line.alerts.push('NO_DEMAND')
-      if (bands.some(b => b.departures > 0 && b.cycleMinutes === 0) || (bands.length === 0 && trips.length > 0)) line.alerts.push('NO_CYCLE')
+      if (bands.some(b => Object.keys(b.branchTrips).length > 0 && b.cycleMinutes === 0) || (bands.length === 0 && trips.length > 0)) line.alerts.push('NO_CYCLE')
+      if (roundKm === 0 && trips.length > 0) line.alerts.push('NO_KM')
       if (bands.some(b => measurable(b) && Math.abs(b.inService - b.peak) > 1)) line.alerts.push('IRREGULAR')
       if (hasOutbound && Math.abs(outboundTrips - inboundTrips) > ASYMMETRY_TOLERANCE * Math.max(outboundTrips, inboundTrips)) line.alerts.push('ASYMMETRIC')
+      if (oneWay)                 line.alerts.push('ONE_WAY')
       if (input.lockedTrips > 0)  line.alerts.push('LOCKED')
       if (input.bundledTrips > 0) line.alerts.push('BUNDLED')
       if (input.isDrifted)        line.alerts.push('DRIFTED')
@@ -267,7 +374,7 @@ const sumFiltered = (byBranch: Record<string, number>, filter: Set<string> | nul
 
 // ── levers and the curve ─────────────────────────────────────────────────────
 
-// a cut of `cut` cars on one band of a line
+// a change of a line's band: cut > 0 takes `cut` cars out, cut < 0 adds −cut cars
 export interface GoalLever {
   lineId:    string
   bandIndex: number
@@ -277,13 +384,13 @@ export interface GoalLever {
 const leverKey = (lineId: string, bandIndex: number) => `${lineId}#${bandIndex}`
 
 type CutMap = Map<string, number>
-const cutMapOf = (levers: GoalLever[]): CutMap => new Map(levers.filter(l => l.cut > 0).map(l => [leverKey(l.lineId, l.bandIndex), l.cut]))
+const cutMapOf = (levers: GoalLever[]): CutMap => new Map(levers.filter(l => l.cut !== 0).map(l => [leverKey(l.lineId, l.bandIndex), l.cut]))
 
 const slotTime = (slot: number) => slot * GOAL_SLOT_MINUTES + GOAL_SLOT_MINUTES / 2
 
 /** Minutes of [a, b] inside the band — a window reaching back past 00:00 wraps to the day's end. */
 function overlapMinutes(band: GoalBand, a: number, b: number): number {
-  const lo = band.from * 60, hi = band.to * 60
+  const lo = band.serviceFrom, hi = band.serviceTo
   let m = 0
   for (const shift of [0, -1440]) m += Math.max(0, Math.min(b, hi + shift) - Math.max(a, lo + shift))
   return m
@@ -292,12 +399,12 @@ function overlapMinutes(band: GoalBand, a: number, b: number): number {
 const measurable = (band: GoalBand) => band.fleet > 0 && band.cycleMinutes > 0
 
 /** Vehicles the band puts on the road per minute of it, counted for the goal's empresas — the same
- *  frequency the generation produces: a band without a cut keeps the plan's own departures (its
- *  real, possibly fractional, cycle × departures / minutes), a cut band runs `fleet − cut` whole
+ *  frequency the generation produces: a band without a change keeps the plan's own departures (its
+ *  real, possibly fractional, cycle × departures / minutes), a changed band runs `fleet − cut` whole
  *  vehicles per cycle. The empresas' part follows splitBandFleet, as the generation splits them. */
 function bandRate(band: GoalBand, cut: number, filter: Set<string> | null): number {
-  if (cut <= 0) {
-    const real    = band.departures / ((band.to - band.from) * 60)
+  if (cut === 0) {
+    const real    = band.departures / bandMinutes(band)
     const counted = filter ? sumFiltered(splitBandFleet(band, band.fleet), filter) / band.fleet : 1
     return real * counted
   }
@@ -307,10 +414,31 @@ function bandRate(band: GoalBand, cut: number, filter: Set<string> | null): numb
   return counted / integerHeadwayCycle(band.cycleMinutes, after)
 }
 
-/** The line's generation bands — buildGoalContext's GoalBand list is this, index for index, and
- *  the goal generation rebuilds it the same way to apply the cuts. */
-export function goalSeedWindows(metrics: LineGenMetrics | null, dayTypeCode: string, capacity: number): GenWindow[] {
-  return seedLineWindows(metrics, dayTypeCode, BAND_TOLERANCE, capacity).filter(w => w.to > w.from)
+/** The line's generation bands, cut at `splits` (goalBandSplits) — buildGoalContext's GoalBand
+ *  list is this, index for index, and the goal generation rebuilds it the same way to apply the
+ *  changes. */
+export function goalSeedWindows(metrics: LineGenMetrics | null, dayTypeCode: string, capacity: number, splits: number[] = []): GenWindow[] {
+  return seedLineWindows(metrics, dayTypeCode, BAND_TOLERANCE, capacity)
+    .filter(w => w.to > w.from)
+    .flatMap(w => {
+      const cuts = [...new Set(splits)].filter(h => h > w.from && h < w.to).sort((a, b) => a - b)
+      if (cuts.length === 0) return [w]
+      const edges = [w.from, ...cuts, w.to]
+      return edges.slice(1).map((to, i) => ({ ...w, id: `${w.id}:${i}`, from: edges[i], to }))
+    })
+}
+
+/** The line's productive km with the given changes, counted for the goal's empresas: per band,
+ *  round trips (bandRate × minutes) × the round trip km. Bands the cycle can't measure keep theirs,
+ *  so only the difference against no change is meaningful. */
+function lineKm(line: GoalLine, cuts: CutMap, filter: Set<string> | null): number {
+  if (line.roundKm === 0) return 0
+  let km = 0
+  line.bands.forEach((band, i) => {
+    if (!measurable(band)) return
+    km += bandRate(band, cuts.get(leverKey(line.lineId, i)) ?? 0, filter) * bandMinutes(band) * line.roundKm
+  })
+  return km
 }
 
 /** The line's vehicles on the road at each half hour (its midpoint), fractional: the round trips
@@ -415,12 +543,35 @@ const maxHeadwayOf = (goal: VehiclePlanGoal, criteria: GoalCriteria) => goal.max
 // to the demandMatch idealMax and the headway at most this much longer than the band's original
 const WITHIN_IDEAL_HEADWAY_GROWTH = 1.5
 
+interface GoalTargets {
+  // the plan's peak as it is (whole vehicles)
+  reference: number
+  // FLEET_REDUCE: no half hour above it; FLEET_INCREASE: none above it (reference + amount);
+  // KM_*: the peak can't grow (reference)
+  ceiling:   number
+  // the plan's productive km counted for the goal's empresas, and the km goal (null: fleet goal)
+  kmBefore:  number
+  kmTarget:  number | null
+}
+
+function goalTargets(context: GoalContext, goal: VehiclePlanGoal, filter: Set<string> | null): GoalTargets {
+  const reference = Math.max(...roundCurve(planCurve(context, new Map(), filter)))
+  const kmBefore  = context.lines.reduce((s, l) => s + sumFiltered(l.kmByBranch, filter), 0)
+  switch (goal.kind) {
+    case 'FLEET_REDUCE':   return { reference, ceiling: reference - goal.amount, kmBefore, kmTarget: null }
+    case 'FLEET_INCREASE': return { reference, ceiling: reference + goal.amount, kmBefore, kmTarget: null }
+    case 'KM_REDUCE':      return { reference, ceiling: reference, kmBefore, kmTarget: kmBefore * (1 - goal.amount / 100) }
+    case 'KM_INCREASE':    return { reference, ceiling: reference, kmBefore, kmTarget: kmBefore * (1 + goal.amount / 100) }
+  }
+}
+
 interface GreedyOptions {
-  ceiling:    number
+  targets:    GoalTargets
   filter:     Set<string> | null
-  // lines a cut may go to — null: any line in the goal's scope
+  // lines a change may go to — null: any line in the goal's scope
   allowed:    Set<string> | null
-  // FEWEST_LINES: a within-ideal cut on a line already taken goes before any other cut of its tier
+  // FEWEST_LINES: a change on a line already taken goes before any other of its tier (a cut only
+  // while within ideal)
   preferTaken: boolean
   // consolidation: only within-ideal cuts
   onlyWithinIdeal: boolean
@@ -434,72 +585,150 @@ function withinIdeal(line: GoalLine, band: GoalBand, fleetAfter: number, criteri
   return bandHeadway(band, fleetAfter) <= bandHeadway(band, band.fleet) * WITHIN_IDEAL_HEADWAY_GROWTH + 1e-9
 }
 
-/** Greedy: while a half hour is above the ceiling, take the cheapest car (per excess it relieves)
- *  out of a band whose trips are on the road then, tier by tier. Each pick recalculates the curve
- *  and the next cut of that band — cutting the same band again costs more by itself (occupancy and
- *  headway grow). Returns whether the ceiling was met. */
+/** The band with `fleet` vehicles is short of supply — 1: occupancy past the demandMatch idealMax,
+ *  2: only its headway past the maxGap idealMax, null: neither. */
+function shortage(line: GoalLine, band: GoalBand, fleet: number, criteria: GoalCriteria): 1 | 2 | null {
+  const occupancy = bandOccupancy(line, band, fleet)
+  if (occupancy != null && occupancy > criteria.demandMatch.idealMax) return 1
+  return bandHeadway(band, fleet) > criteria.maxGap.idealMax ? 2 : null
+}
+
+const kmOf = (context: GoalContext, cuts: CutMap, filter: Set<string> | null, base: number, zero: Map<string, number>) =>
+  base + context.lines.reduce((s, l) => s + (l.roundKm > 0 ? lineKm(l, cuts, filter) - (zero.get(l.lineId) ?? 0) : 0), 0)
+
+function goalMet(kind: GoalKind, curve: number[], km: number, t: GoalTargets): boolean {
+  switch (kind) {
+    case 'FLEET_REDUCE':   return curve.every(v => excessOf(v, t.ceiling) === 0)
+    case 'FLEET_INCREASE': return false   // goes on while some band is short and fits under the ceiling
+    case 'KM_REDUCE':      return km <= t.kmTarget! + 1e-6
+    case 'KM_INCREASE':    return km >= t.kmTarget! - 1e-6
+  }
+}
+
+/** Greedy, one car at a time, recalculating after each pick — the cheapest step per what it does
+ *  for the goal, tier by tier:
+ *  - FLEET_REDUCE: a car out of a band whose trips are on the road in a half hour above the
+ *    ceiling, by cost per excess relieved;
+ *  - KM_REDUCE: a car out of a band in the km window, by cost per km taken (the peak can't grow);
+ *  - FLEET_INCREASE: a car into a band short of supply (shortage) whose trips are on the road
+ *    while the plan is at its peak, the most cost relieved first, as long as no half hour goes
+ *    past the ceiling;
+ *  - KM_INCREASE: a car into a band in the km window, the most cost relieved per km added — bands
+ *    short of supply first — as long as the peak doesn't grow.
+ *  Cutting (adding to) the same band again weighs more by itself: occupancy and headway move. */
 function greedyCuts(context: GoalContext, goal: VehiclePlanGoal, start: CutMap, opts: GreedyOptions): { cuts: CutMap; reached: boolean } {
+  const kind       = goal.kind
+  const reduce     = isReduceGoal(kind)
+  const kmGoal     = kind === 'KM_REDUCE' || kind === 'KM_INCREASE'
   const maxHeadway = maxHeadwayOf(goal, context.criteria)
   const inScope    = new Set(goal.lineIds)
   const locked     = new Set(goal.lockedLineIds)
+  const t          = opts.targets
   const cuts: CutMap = new Map(start)
-  const touched    = () => new Set([...cuts.keys()].map(k => k.split('#')[0]))
+  const zeroKm     = new Map(context.lines.map(l => [l.lineId, lineKm(l, new Map(), opts.filter)]))
 
   for (let guard = 0; guard < 10_000; guard++) {
     const curve  = planCurve(context, cuts, opts.filter)
-    const excess = curve.map(v => excessOf(v, opts.ceiling))
-    if (excess.every(e => e === 0)) return { cuts, reached: true }
-    const taken = touched()
+    const km     = kmGoal ? kmOf(context, cuts, opts.filter, t.kmBefore, zeroKm) : 0
+    if (goalMet(kind, curve, km, t)) return { cuts, reached: true }
+    const excess = kind === 'FLEET_REDUCE' ? curve.map(v => excessOf(v, t.ceiling)) : []
+    const taken  = new Set([...cuts.keys()].map(k => k.split('#')[0]))
 
-    let best: { key: string; tier: GoalLeverTier; rank: number; ratio: number } | null = null
+    let best: { key: string; next: number; tier: number; rank: number; score: number } | null = null
     for (const line of context.lines) {
       if (locked.has(line.lineId) || (inScope.size > 0 && !inScope.has(line.lineId))) continue
       if (opts.allowed && !opts.allowed.has(line.lineId)) continue
-      const base  = lineCurve(line, cuts, opts.filter)
+      if (kmGoal && line.roundKm === 0) continue
+      if (line.alerts.includes('ONE_WAY')) continue
+      if (!line.hasDemand && !goal.useLinesWithoutDemand) continue
+      const base   = lineCurve(line, cuts, opts.filter)
+      const baseKm = kmGoal ? lineKm(line, cuts, opts.filter) : 0
+
       line.bands.forEach((band, i) => {
         if (!measurable(band)) return
-        const key = leverKey(line.lineId, i)
-        const cut = cuts.get(key) ?? 0
-        if (goal.maxCutPerBand != null && cut >= goal.maxCutPerBand) return
-        const step = cutCost(line, band, band.fleet - cut - 1, context.criteria, maxHeadway)
-        if (step.blocked || (step.tier === 2 && !goal.useLinesWithoutDemand)) return
-        const ideal = withinIdeal(line, band, band.fleet - cut - 1, context.criteria)
-        if (opts.onlyWithinIdeal && !ideal) return
-        // 0 = deepen a line already taken while it has slack (FEWEST_LINES), 1 = any other cut
-        const rank = opts.preferTaken && ideal && taken.has(line.lineId) ? 0 : 1
+        if (kmGoal && !bandInKmWindow(band, goal.kmWindow)) return
+        const key  = leverKey(line.lineId, i)
+        const cut  = cuts.get(key) ?? 0
+        const next = cut + (reduce ? 1 : -1)
+        if (goal.maxCutPerBand != null && Math.abs(next) > goal.maxCutPerBand) return
+        const fleetNow   = band.fleet - cut
+        const fleetAfter = band.fleet - next
+        if (fleetAfter < 1) return
 
-        // a car out of the band lowers the curve wherever the band's trips are still on the road
-        const after = lineCurve(line, new Map(cuts).set(key, cut + 1), opts.filter)
-        let relief = 0
-        for (let s = 0; s < GOAL_SLOTS; s++) relief += Math.min(base[s] - after[s], excess[s])
-        if (relief <= 1e-9) return
+        const nextCuts = new Map(cuts).set(key, next)
+        const after    = lineCurve(line, nextCuts, opts.filter)
+        let tier: number, rank: number, score: number
 
-        const ratio = step.cost / relief
-        if (!best || step.tier < best.tier
-          || (step.tier === best.tier && (rank < best.rank || (rank === best.rank && ratio < best.ratio)))) {
-          best = { key, tier: step.tier, rank, ratio }
+        if (reduce) {
+          const step = cutCost(line, band, fleetAfter, context.criteria, maxHeadway)
+          if (step.blocked || (step.tier === 2 && !goal.useLinesWithoutDemand)) return
+          const ideal = withinIdeal(line, band, fleetAfter, context.criteria)
+          if (opts.onlyWithinIdeal && !ideal) return
+          // 0 = deepen a line already taken while it has slack (FEWEST_LINES), 1 = any other cut
+          rank = opts.preferTaken && ideal && taken.has(line.lineId) ? 0 : 1
+          // a cut that leaves the band short (occupancy or headway past idealMax) waits until the
+          // cuts that keep the bands with slack run out
+          tier = step.tier + (shortage(line, band, fleetAfter, context.criteria) != null ? 0.5 : 0)
+
+          let progress = 0
+          if (kind === 'FLEET_REDUCE') {
+            for (let s = 0; s < GOAL_SLOTS; s++) progress += Math.min(base[s] - after[s], excess[s])
+          } else {
+            // km per hour of the band: the cost is a state the band keeps for all its hours, so a
+            // long band isn't cheaper per km just because a car there runs more of it
+            progress = Math.min(baseKm - lineKm(line, nextCuts, opts.filter), km - t.kmTarget!) / (bandMinutes(band) / 60)
+          }
+          if (progress <= 1e-9) return
+          score = step.cost / progress
+        } else {
+          // a car more: never past the ceiling in any half hour; FLEET_INCREASE spends the extra cars
+          // at the peak — a car that adds nothing in the half hours the plan is at its peak isn't one
+          // of them (more supply off the peak is a km goal)
+          let atPeak = false
+          for (let s = 0; s < GOAL_SLOTS; s++) {
+            if (Math.round(curve[s] - base[s] + after[s]) > t.ceiling) return
+            if (curve[s] >= t.reference - 0.5 && after[s] > base[s] + 1e-9) atPeak = true
+          }
+          if (kind === 'FLEET_INCREASE' && !atPeak) return
+          const short   = shortage(line, band, fleetNow, context.criteria)
+          if (kind === 'FLEET_INCREASE' && short == null) return
+          const benefit = cutCost(line, band, fleetNow, context.criteria, Infinity).cost
+            - cutCost(line, band, fleetAfter, context.criteria, Infinity).cost
+          tier = short ?? 3
+          rank = opts.preferTaken && taken.has(line.lineId) ? 0 : 1
+          let progress = 1
+          if (kind === 'KM_INCREASE') {
+            progress = Math.min(lineKm(line, nextCuts, opts.filter) - baseKm, t.kmTarget! - km) / (bandMinutes(band) / 60)
+            if (progress <= 1e-9) return
+          }
+          score = -benefit / progress
+        }
+
+        if (!best || tier < best.tier
+          || (tier === best.tier && (rank < best.rank || (rank === best.rank && score < best.score)))) {
+          best = { key, next, tier, rank, score }
         }
       })
     }
     if (!best) return { cuts, reached: false }
-    const { key } = best as { key: string }
-    cuts.set(key, (cuts.get(key) ?? 0) + 1)
+    const { key, next } = best as { key: string; next: number }
+    cuts.set(key, next)
   }
   return { cuts, reached: false }
 }
 
-/** FEWEST_LINES, after the greedy: the greedy may open a line early for a small cut that later
- *  isn't needed. Tries to drop the lines with the fewest cars cut, covering what they gave by
- *  deepening the other lines already taken — within ideal only, so consolidating never pushes a
- *  line past its slack; keeps a drop only when the ceiling is still met. `keep` lines (the user's
- *  fixed cuts) are never dropped. */
+/** FEWEST_LINES, after the greedy of a reduction: the greedy may open a line early for a small cut
+ *  that later isn't needed. Tries to drop the lines with the fewest cars cut, covering what they
+ *  gave by deepening the other lines already taken — within ideal only, so consolidating never
+ *  pushes a line past its slack; keeps a drop only when the goal is still met. `keep` lines (the
+ *  user's fixed cuts) are never dropped. */
 function consolidateLines(context: GoalContext, goal: VehiclePlanGoal, cuts: CutMap, opts: GreedyOptions, keep: Set<string>): CutMap {
   let current = cuts
   for (let guard = 0; guard < 200; guard++) {
     const byLine = new Map<string, number>()
     for (const [key, cut] of current) {
       const lineId = key.split('#')[0]
-      byLine.set(lineId, (byLine.get(lineId) ?? 0) + cut)
+      byLine.set(lineId, (byLine.get(lineId) ?? 0) + Math.abs(cut))
     }
     const candidates = [...byLine.entries()].filter(([lineId]) => !keep.has(lineId)).sort((a, b) => a[1] - b[1])
 
@@ -515,21 +744,21 @@ function consolidateLines(context: GoalContext, goal: VehiclePlanGoal, cuts: Cut
   return current
 }
 
-/** The suggested cuts for the goal. `fixed` cuts are kept and only completed — the screen's
+/** The suggested changes for the goal. `fixed` ones are kept and only completed — the screen's
  *  "complete the goal" after the user drops a line (that line goes in goal.lockedLineIds). */
 export function suggestGoalLevers(context: GoalContext, goal: VehiclePlanGoal, fixed: GoalLever[] = []): GoalLever[] {
   const filter = branchFilterOf(goal)
   const fewest = goal.strategy === 'FEWEST_LINES'
   const opts: GreedyOptions = {
-    // the ceiling always comes from the plan as it is, not from the fixed cuts
-    ceiling:   Math.max(...roundCurve(planCurve(context, new Map(), filter))) - goal.amount,
+    // the targets always come from the plan as it is, not from the fixed changes
+    targets:         goalTargets(context, goal, filter),
     filter,
     allowed:         null,
     preferTaken:     fewest,
     onlyWithinIdeal: false,
   }
   const first = greedyCuts(context, goal, cutMapOf(fixed), opts)
-  const cuts  = fewest && first.reached
+  const cuts  = fewest && first.reached && isReduceGoal(goal.kind)
     ? consolidateLines(context, goal, first.cuts, opts, new Set(fixed.map(l => l.lineId)))
     : first.cuts
 
@@ -551,9 +780,12 @@ export interface GoalLeverDetail extends GoalLever {
   occBefore:     number | null
   byBranchBefore: Record<string, number>
   byBranchAfter:  Record<string, number>
-  // the goal's empresas lose this many cars in the band (shared lines: the rest falls on the others)
+  // the goal's empresas lose this many cars in the band (negative: gain; shared lines: the rest
+  // falls on the others)
   gain:          number
-  // the cut's state after it (cost of the whole cut, its last step's tier)
+  // productive km the change takes (negative: adds), counted for the goal's empresas
+  kmDelta:       number
+  // the band's state after the change (cost of the whole change, its tier)
   after:         GoalCutCost
   // requirement (marco) windows narrower than the new headway — the generator anchors a
   // departure in them, which may shift its neighbors or need a reinforcement
@@ -561,14 +793,21 @@ export interface GoalLeverDetail extends GoalLever {
 }
 
 export interface GoalEvaluation {
+  kind:        GoalKind
   reference:   number   // peak of the curve before
-  ceiling:     number   // reference − amount
+  // FLEET_REDUCE: reference − amount; FLEET_INCREASE: reference + amount; KM_*: reference (the
+  // peak can't grow)
+  ceiling:     number
   // vehicles on the road per half hour, whole (see lineCurve)
   curveBefore: number[]
   curveAfter:  number[]
   maxAfter:    number
+  // productive km of the goal's empresas, before / estimated after / goal (null: fleet goal)
+  kmBefore:    number
+  kmAfter:     number
+  kmTarget:    number | null
   reached:     boolean
-  // half hours still above the ceiling
+  // half hours above the ceiling
   excessSlots: number[]
   levers:      GoalLeverDetail[]
 }
@@ -577,22 +816,25 @@ export function evaluateGoal(context: GoalContext, goal: VehiclePlanGoal, levers
   const filter      = branchFilterOf(goal)
   const maxHeadway  = maxHeadwayOf(goal, context.criteria)
   const cuts        = cutMapOf(levers)
+  const targets     = goalTargets(context, goal, filter)
   const curveBefore = roundCurve(planCurve(context, new Map(), filter))
   const curveAfter  = roundCurve(planCurve(context, cuts, filter))
-  const reference   = Math.max(...curveBefore)
-  const ceiling     = reference - goal.amount
   const maxAfter    = Math.max(...curveAfter)
+  const zeroKm      = new Map(context.lines.map(l => [l.lineId, lineKm(l, new Map(), filter)]))
+  const kmAfter     = kmOf(context, cuts, filter, targets.kmBefore, zeroKm)
   const linesById   = new Map(context.lines.map(l => [l.lineId, l]))
 
   const details: GoalLeverDetail[] = []
   for (const lever of levers) {
     const line = linesById.get(lever.lineId)
     const band = line?.bands[lever.bandIndex]
-    if (!line || !band || lever.cut <= 0) continue
+    if (!line || !band || lever.cut === 0) continue
     const fleetAfter     = band.fleet - lever.cut
     const byBranchBefore = splitBandFleet(band, band.fleet)
     const byBranchAfter  = splitBandFleet(band, fleetAfter)
     const after          = cutCost(line, band, fleetAfter, context.criteria, maxHeadway)
+    const minutes        = bandMinutes(band)
+    const kmDelta        = (bandRate(band, 0, filter) - bandRate(band, lever.cut, filter)) * minutes * line.roundKm
     const lo = band.from * 60, hi = band.to * 60
     const requirements = line.requirements
       .filter(r => {
@@ -608,14 +850,26 @@ export function evaluateGoal(context: GoalContext, goal: VehiclePlanGoal, levers
       occBefore:     bandOccupancy(line, band, band.fleet),
       byBranchBefore, byBranchAfter,
       gain: sumFiltered(byBranchBefore, filter) - sumFiltered(byBranchAfter, filter),
+      kmDelta,
       after, requirements,
     })
   }
 
+  let reached: boolean
+  switch (goal.kind) {
+    case 'FLEET_REDUCE':   reached = maxAfter <= targets.ceiling; break
+    case 'FLEET_INCREASE': reached = maxAfter === targets.ceiling; break
+    case 'KM_REDUCE':      reached = kmAfter <= targets.kmTarget! + 0.5 && maxAfter <= targets.ceiling; break
+    case 'KM_INCREASE':    reached = kmAfter >= targets.kmTarget! - 0.5 && maxAfter <= targets.ceiling; break
+  }
+
   return {
-    reference, ceiling, curveBefore, curveAfter, maxAfter,
-    reached:     maxAfter <= ceiling,
-    excessSlots: curveAfter.flatMap((v, s) => (v > ceiling ? [s] : [])),
+    kind: goal.kind,
+    reference: targets.reference, ceiling: targets.ceiling,
+    curveBefore, curveAfter, maxAfter,
+    kmBefore: targets.kmBefore, kmAfter, kmTarget: targets.kmTarget,
+    reached,
+    excessSlots: curveAfter.flatMap((v, s) => (v > targets.ceiling ? [s] : [])),
     levers:      details,
   }
 }

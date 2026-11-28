@@ -12,7 +12,7 @@ const win = (from: number, to: number, fleetCount = 1): GenWindow => ({
   fleetCount, reservedFlow: null, reservedOverrideMinutes: null,
 })
 const band = (from: number, to: number, fleet: number, departures: number): GoalBand => ({
-  from, to, cycleMinutes: 75, departures, fleet, peak: fleet, inService: fleet, peakDemand: null, branchTrips: { A: departures },
+  from, to, cycleMinutes: 75, departures, serviceFrom: from * 60, serviceTo: to * 60, fleet, peak: fleet, inService: fleet, peakDemand: null, branchTrips: { A: departures },
 })
 
 describe('goal generation — whole headway', () => {

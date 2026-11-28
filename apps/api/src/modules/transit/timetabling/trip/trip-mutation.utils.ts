@@ -138,6 +138,38 @@ export async function dissolveBundlesOf(db: any, tripIds: string[]): Promise<voi
   await db.blockInterval.updateMany({ where, data: { bundleId: null } })
 }
 
+/** applyTripRemoval for many trips at once — the same cleanup (anchored intervals and deadruns,
+ *  groups, empty blocks, isStale) with a few queries per block instead of a dozen per trip, and
+ *  without the per-line drift recomputation: the caller recomputes each line once (applyDiff
+ *  step 9). Anchors are read before anything is deleted; deleting one by one gives the same
+ *  result, since an anchor only shifts once its own trip is gone, which already takes it. */
+export async function applyTripRemovals(db: any, ids: string[]): Promise<void> {
+  if (ids.length === 0) return
+  const rows: { vehicleBlockId: string; tripId: string }[] = await db.blockTrip.findMany({
+    where:  { tripId: { in: ids } },
+    select: { vehicleBlockId: true, tripId: true },
+  })
+  const byBlock = new Map<string, string[]>()
+  for (const r of rows) byBlock.set(r.vehicleBlockId, [...(byBlock.get(r.vehicleBlockId) ?? []), r.tripId])
+  const blockIds = [...byBlock.keys()]
+
+  const intervalIds: string[] = []
+  const deadrunIds:  string[] = []
+  for (const [blockId, tripIds] of byBlock) {
+    intervalIds.push(...await findIntervalIdsAnchoredToTrips(db, blockId, tripIds))
+    deadrunIds.push(...await findDeadrunIdsAnchoredToTrips(db, blockId, tripIds))
+  }
+
+  await dissolveBundlesOf(db, ids)
+  await db.transitTrip.deleteMany({ where: { id: { in: ids } } })  // cascades BlockTrip
+  if (intervalIds.length > 0) await db.blockInterval.deleteMany({ where: { id: { in: intervalIds } } })
+  if (deadrunIds.length > 0)  await db.blockDeadrun.deleteMany({ where: { id: { in: deadrunIds } } })
+  if (blockIds.length > 0) {
+    await db.vehicleBlock.deleteMany({ where: { id: { in: blockIds }, blockTrips: { none: {} } } })
+    await db.vehicleBlock.updateMany({ where: { id: { in: blockIds } }, data: { isStale: true } })
+  }
+}
+
 export async function applyTripRemoval(db: any, id: string): Promise<{ affectedPlanIds: string[] }> {
   const existing = await db.transitTrip.findUnique({
     where:  { id },

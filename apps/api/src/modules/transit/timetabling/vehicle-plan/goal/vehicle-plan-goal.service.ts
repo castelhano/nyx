@@ -1,11 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import {
   vehiclePlanGoalSchema, vehiclePlanGoalGenerateSchema, buildGoalContext, suggestGoalLevers, evaluateGoal,
-  lineVehicleCapacity, goalSeedWindows, goalGenerationWindows, assignBlockBranches, distributeDepots, buildGoalLineAdds,
+  lineVehicleCapacity, goalSeedWindows, goalBandSplits, goalGenerationWindows, assignBlockBranches, distributeDepots, buildGoalLineAdds,
   generateRounds, assignRoundsToBlocks, routeStopFractions, repairFragment, DEFAULT_MANEUVER_MARGIN_MINUTES, GOAL_NO_BRANCH,
   type VehiclePlanGoal, type GoalContext, type GoalLever, type GoalEvaluation, type GoalWindowChange,
   type GoalBlockInput, type GoalLineInput, type GoalRouteRef, type LineGenMetrics, type LineVehicleTypes,
-  type Direction, type GenAnchor, type VehiclePlanDiff,
+  type Direction, type GenAnchor, type VehiclePlanDiff, type GoalKind,
 } from '@nyx/schemas'
 import { PrismaService } from '../../../../../prisma/prisma.service'
 import { TransitGeneralConfigService } from '../../../settings/transit-general-config.service'
@@ -37,10 +37,16 @@ export interface GoalGenerationLine {
 }
 
 export interface GoalGenerationResult {
+  kind:      GoalKind
   // the plan's peak before, the goal's ceiling, the generated plan's peak (same measure)
   reference: number
   ceiling:   number
   after:     number
+  // productive km of the goal's empresas before, the generated plan's, and the km goal (null:
+  // fleet goal)
+  kmBefore:  number
+  kmAfter:   number
+  kmTarget:  number | null
   reached:   boolean
   lines:     GoalGenerationLine[]
   skipped:   { lineId: string; code: string; reason: string }[]
@@ -107,7 +113,7 @@ export class VehiclePlanGoalService {
     const parsed = vehiclePlanGoalSchema.safeParse(body)
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map(i => i.message))
     const goal = parsed.data
-    const { context } = await this.loadContext(planId)
+    const { context } = await this.loadContext(planId, goalBandSplits(goal))
     const levers = suggestGoalLevers(context, goal)
     return { goal, context, levers, evaluation: evaluateGoal(context, goal, levers) }
   }
@@ -123,7 +129,8 @@ export class VehiclePlanGoalService {
     if (!plan) throw new NotFoundException('VehiclePlan not found')
     if (plan.status !== 'DRAFT') throw new BadRequestException('Só um plano rascunho pode ser gerado — crie uma cópia do plano')
 
-    const { context, lineInputs, planCode } = await this.loadContext(planId)
+    const splits = goalBandSplits(goal)
+    const { context, lineInputs, planCode } = await this.loadContext(planId, splits)
     const before = evaluateGoal(context, goal, levers)
 
     const lineIds = [...new Set(levers.map(l => l.lineId))]
@@ -169,7 +176,8 @@ export class VehiclePlanGoalService {
       adds: [], lineSchedulePins: [], blockUpdates: [], propagateTripIds: [], renumberBlocks: false, moves: [],
     }
     const result: GoalGenerationResult = {
-      reference: before.reference, ceiling: before.ceiling, after: before.reference, reached: false,
+      kind: goal.kind, reference: before.reference, ceiling: before.ceiling, after: before.reference,
+      kmBefore: before.kmBefore, kmAfter: before.kmBefore, kmTarget: before.kmTarget, reached: false,
       lines: [], skipped: [], keptAfterMidnight: 0, fragments: 0, warnings: [],
     }
     const logs: { lineId: string; dayTypeCode: string; output: unknown }[] = []
@@ -181,6 +189,7 @@ export class VehiclePlanGoalService {
       const skip = (reason: string) => result.skipped.push({ lineId, code: line.code, reason })
 
       if (line.alerts.includes('NO_CYCLE')) { skip('Sem ciclo cadastrado em parte do dia — a linha não pode ser regenerada inteira'); continue }
+      if (line.alerts.includes('ONE_WAY'))  { skip('Sentido único em parte do dia — a geração em ida e volta não reproduz a linha'); continue }
 
       // one route per direction: the primary, else any active one
       const routeRows = new Map<Direction, (typeof routes)[number]>()
@@ -220,7 +229,7 @@ export class VehiclePlanGoalService {
       }
 
       const cuts = new Map(levers.filter(l => l.lineId === lineId).map(l => [l.bandIndex, l.cut]))
-      const seed = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity)
+      const seed = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity, splits)
       const { windows, changes } = goalGenerationWindows(seed, line.bands, cuts)
       const { rounds, warnings } = generateRounds(windows, opStart, opEnd, 'OUTBOUND', 'INBOUND', anchors)
       const blocks = assignRoundsToBlocks(rounds, DEFAULT_MANEUVER_MARGIN_MINUTES)
@@ -318,14 +327,20 @@ export class VehiclePlanGoalService {
     }
 
     // verification: the generated plan measured as the analysis measures it (no cuts on top)
-    const after = await this.loadContext(planId)
-    result.after   = evaluateGoal(after.context, goal, []).reference
-    result.reached = result.after <= result.ceiling
+    const after    = evaluateGoal((await this.loadContext(planId, splits)).context, goal, [])
+    result.after   = after.reference
+    result.kmAfter = after.kmBefore
+    switch (goal.kind) {
+      case 'FLEET_REDUCE':   result.reached = result.after <= result.ceiling; break
+      case 'FLEET_INCREASE': result.reached = result.after >= result.ceiling; break
+      case 'KM_REDUCE':      result.reached = result.kmAfter <= result.kmTarget! + 0.5 && result.after <= result.reference; break
+      case 'KM_INCREASE':    result.reached = result.kmAfter >= result.kmTarget! - 0.5 && result.after <= result.reference; break
+    }
     return result
   }
 
-  // the analysis context of the plan as it is now
-  private async loadContext(planId: string): Promise<LoadedContext> {
+  // the analysis context of the plan as it is now, its bands cut at `splits` (goalBandSplits)
+  private async loadContext(planId: string, splits: number[]): Promise<LoadedContext> {
     const [plan, blocks, { settings }] = await Promise.all([
       this.prisma.vehiclePlan.findUnique({
         where:  { id: planId },
@@ -353,10 +368,38 @@ export class VehiclePlanGoalService {
 
     const lineIds = plan.lines.map(l => l.lineId)
     const dayTypeIds = [plan.dayTypeId, ...(plan.baseDayTypeId ? [plan.baseDayTypeId] : [])]
-    const requirements = await this.prisma.lineServiceRequirement.findMany({
-      where:  { lineId: { in: lineIds }, dayTypeId: { in: dayTypeIds } },
-      select: { lineId: true, dayTypeId: true, direction: true, label: true, earliestMinutes: true, latestMinutes: true },
-    })
+    const [requirements, routes] = await Promise.all([
+      this.prisma.lineServiceRequirement.findMany({
+        where:  { lineId: { in: lineIds }, dayTypeId: { in: dayTypeIds } },
+        select: { lineId: true, dayTypeId: true, direction: true, label: true, earliestMinutes: true, latestMinutes: true },
+      }),
+      this.prisma.transitRoute.findMany({
+        where:  { lineId: { in: lineIds }, isActive: true },
+        select: { lineId: true, direction: true, isPrimary: true, originLocalityId: true, destinationLocalityId: true },
+      }),
+    ])
+    // km per direction: the line's registered extension, else the matrix distance of its primary route
+    // (the same fallback as the line summary)
+    const primary = new Map<string, (typeof routes)[number]>()
+    for (const r of routes) {
+      const key = `${r.lineId}:${r.direction}`
+      const cur = primary.get(key)
+      if (!cur || (r.isPrimary && !cur.isPrimary)) primary.set(key, r)
+    }
+    const pairs = [...primary.values()].map(r => ({ originId: r.originLocalityId, destinationId: r.destinationLocalityId }))
+    const distances = pairs.length > 0
+      ? await this.prisma.travelTimeMatrix.findMany({ where: { OR: pairs }, select: { originId: true, destinationId: true, distanceKm: true } })
+      : []
+    const distanceOf = new Map(distances.map(d => [`${d.originId}:${d.destinationId}`, d.distanceKm]))
+    const kmByDirection = (lineId: string, metrics: { extensionKm?: Record<string, number> } | null) => {
+      const out: Partial<Record<Direction, number>> = {}
+      for (const dir of ['OUTBOUND', 'INBOUND', 'CIRCULAR'] as Direction[]) {
+        const r  = primary.get(`${lineId}:${dir}`)
+        const km = metrics?.extensionKm?.[dir] ?? (r ? distanceOf.get(`${r.originLocalityId}:${r.destinationLocalityId}`) : undefined)
+        if (km != null) out[dir] = km
+      }
+      return out
+    }
 
     const lockedTrips  = new Map<string, number>()
     const bundledTrips = new Map<string, number>()
@@ -396,10 +439,11 @@ export class VehiclePlanGoalService {
         lockedTrips:  lockedTrips.get(pl.lineId) ?? 0,
         bundledTrips: bundledTrips.get(pl.lineId) ?? 0,
         isDrifted:    pl.isDrifted,
+        kmByDirection: kmByDirection(pl.lineId, pl.line.metrics as { extensionKm?: Record<string, number> } | null),
       }
     })
 
-    const context = buildGoalContext(blockInputs, lineInputs, { demandMatch: settings.line.demandMatch, maxGap: settings.line.maxGap })
+    const context = buildGoalContext(blockInputs, lineInputs, { demandMatch: settings.line.demandMatch, maxGap: settings.line.maxGap }, splits)
     return { context, lineInputs, planCode }
   }
 }
