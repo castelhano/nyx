@@ -1044,14 +1044,6 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     })
   }
 
-  // Two passes: already-saved blocks (from ganttData — not plottedData/
-  // mergedPlottedData, which are filtered to the lines currently selected for
-  // display) get a new pending ACCESS/RETURN deadrun; brand-new blocks that only
-  // exist as pendingAdds trips ('new'/'pending:<id>' groups — e.g. right after
-  // generating a line without "incluir acesso e recolhida") get their first/last
-  // PendingAddTrip patched with .access/.return directly, same shape
-  // handleConfirmDepotModal already writes for a single manual pick. Nothing is
-  // persisted until Salvar — same staged model as handleAdjustCycle above.
   // Staged like any edit: the whole plan gets renumbered by line (most trips), then by the
   // car's first trip, inside Salvar's transaction — after this diff's own adds and moves
   function handleRenumberBlocks() {
@@ -1065,36 +1057,48 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
   }
 
   async function handleFinalizePlan() {
-    if (!canEditStructural || !ganttData) return
+    if (!canEditStructural || !ganttData || !mergedPlottedData) return
     if (selectedLineIds.size === 0) {
       toast.warning('Nenhuma linha selecionada')
       return
     }
 
-    // scope: the cars on the board — any trip of a selected line puts the whole car in,
-    // since access/return/intervals belong to the car, not the line
-    const scopedBlocks = ganttData.blocks.filter(b => b.blockTrips.some(bt => selectedLineIds.has(bt.trip.route.line.id)))
+    // scope: the cars on the board as they stand with this session's pending edits (moves,
+    // adds, deletes) — the server snapshot would anchor access/return on the trips a car had
+    // before a move. Any trip of a selected line puts the whole car in, since
+    // access/return/intervals belong to the car, not the line
+    const scopedBlocks = mergedPlottedData.blocks.filter(b => b.blockTrips.some(bt => selectedLineIds.has(bt.trip.route.line.id)))
 
-    // ── pass 1: saved blocks ──────────────────────────────────────────────────
-    const alreadyPendingAccess = new Set(
-      pendingAdds.filter((a): a is PendingAddDeadrun => a._kind === 'deadrun' && a.type === 'ACCESS').map(a => a.blockId),
-    )
-    const pendingAccessTrips = new Set(
-      pendingAdds.filter((a): a is PendingAddDeadrun => a._kind === 'deadrun' && a.type === 'ACCESS').map(a => a.blockTripId),
-    )
-    const alreadyPendingReturn = new Set(
-      pendingAdds.filter((a): a is PendingAddDeadrun => a._kind === 'deadrun' && a.type === 'RETURN').map(a => a.blockId),
+    // a brand-new pending block has no VehicleBlock.depotId to read yet, so fall back to the
+    // last saved block's depot, same as the backend does when creating a block without an
+    // explicit depot. If the plan has no saved block at all, those get reported as skipped.
+    const lastRealBlock     = [...ganttData.blocks].sort((a, b) => b.blockNumber - a.blockNumber)[0]
+    const fallbackDepotId   = lastRealBlock?.depotId
+    const fallbackDepotName = lastRealBlock?.depot.name
+
+    // trips still pending their own add show up in the merged blocks keyed by their _tempId
+    const pendingTripById = new Map(
+      pendingAdds.filter((a): a is PendingAddTrip => a._kind === 'trip').map(a => [a._tempId, a]),
     )
 
-    type SavedCandidate = { block: typeof ganttData.blocks[0]; bt: typeof ganttData.blocks[0]['blockTrips'][0]; kind: 'ACCESS' | 'RETURN' }
-    const savedCandidates: SavedCandidate[] = []
+    // ── pass 1: access/return ─────────────────────────────────────────────────
+    // the merged blocks already carry staged access/return (pending deadruns and the
+    // access/return fields of pending trips), so canAddAccess/canAddReturn see them
+    type Candidate = { block: GanttBlock; bt: GanttBlock['blockTrips'][0]; kind: 'ACCESS' | 'RETURN'; depotId: string }
+    const candidates: Candidate[] = []
+    let skippedNoDepot = 0
     for (const block of scopedBlocks) {
       if (block.blockTrips.length === 0) continue
+      const depotId = block.id.startsWith('pending:') ? fallbackDepotId : block.depotId
+      const push = (bt: Candidate['bt'], kind: Candidate['kind']) => {
+        if (!depotId) skippedNoDepot++
+        else candidates.push({ block, bt, kind, depotId })
+      }
       const sorted = [...block.blockTrips].sort((a, b) => a.trip.departureMinutes - b.trip.departureMinutes)
       const first  = sorted[0]
       const last   = sorted[sorted.length - 1]
-      if (canAddAccess(first, block) && !alreadyPendingAccess.has(block.id)) savedCandidates.push({ block, bt: first, kind: 'ACCESS' })
-      if (canAddReturn(last, block)  && !alreadyPendingReturn.has(block.id)) savedCandidates.push({ block, bt: last,  kind: 'RETURN' })
+      if (canAddAccess(first, block)) push(first, 'ACCESS')
+      if (canAddReturn(last, block))  push(last,  'RETURN')
       // back in service after a RETURN with no ACCESS (MISSING_ACCESS, block-validation.ts):
       // the vehicle has to leave the depot again
       for (const bt of sorted.slice(1)) {
@@ -1103,24 +1107,28 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           ...block.blockTrips.filter(t => t.id !== bt.id).map(t => ({ type: 'TRIP', arrivalMinutes: t.trip.arrivalMinutes })),
           ...block.blockDeadruns,
         ].filter(e => e.arrivalMinutes <= dep).sort((a, b) => b.arrivalMinutes - a.arrivalMinutes)[0]
-        if (prev?.type === 'RETURN' && !pendingAccessTrips.has(bt.id)) savedCandidates.push({ block, bt, kind: 'ACCESS' })
+        if (prev?.type === 'RETURN') push(bt, 'ACCESS')
       }
     }
 
-    const savedResults = await Promise.all(savedCandidates.map(async c => {
-      const isAccess     = c.kind === 'ACCESS'
-      const tripLocality = isAccess ? c.bt.trip.route.originLocality : c.bt.trip.route.destinationLocality
+    const results = await Promise.all(candidates.map(async c => {
+      const isAccess      = c.kind === 'ACCESS'
+      const tripLocality  = isAccess ? c.bt.trip.route.originLocality : c.bt.trip.route.destinationLocality
       const travelMinutes = isAccess
-        ? await getTravelTime(c.block.depotId, tripLocality.id)
-        : await getTravelTime(tripLocality.id, c.block.depotId)
+        ? await getTravelTime(c.depotId, tripLocality.id)
+        : await getTravelTime(tripLocality.id, c.depotId)
       return { ...c, tripLocality, travelMinutes }
     }))
-    const savedUsable = savedResults.filter(r => r.travelMinutes != null)
-    const savedFailed = savedResults.length - savedUsable.length
+    const usable      = results.filter(r => r.travelMinutes != null)
+    const totalFailed = results.length - usable.length + skippedNoDepot
 
-    const newDeadrunEntries: PendingAddDeadrun[] = savedUsable.map(r => {
+    // a saved trip gets an anchored deadrun on the car it sits in now — the server defers it
+    // past this diff's moves when the trip changes car; a pending trip takes access/return as
+    // fields of its own add, created together with it
+    const tripPatches = usable.filter(r => pendingTripById.has(r.bt.id))
+    const newDeadrunEntries: PendingAddDeadrun[] = usable.filter(r => !pendingTripById.has(r.bt.id)).map(r => {
       const isAccess = r.kind === 'ACCESS'
-      const depot    = { id: r.block.depotId, name: r.block.depot.name }
+      const depot    = { id: r.depotId, name: r.block.depot.name }
       const dep = isAccess ? r.bt.trip.departureMinutes - r.travelMinutes! - 1 : r.bt.trip.arrivalMinutes + 1
       const arr = isAccess ? r.bt.trip.departureMinutes - 1                    : r.bt.trip.arrivalMinutes + r.travelMinutes! + 1
       return {
@@ -1132,53 +1140,10 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       }
     })
 
-    // ── pass 2: brand-new pending blocks — no VehicleBlock.depotId to read yet,
-    // so fall back to the last existing block's depot, same as the backend does
-    // when creating a block without an explicit depot (addTrip/addDeadrun/
-    // addInterval in vehicle-plan.service.ts). If the plan has no saved block at
-    // all, there's nothing to fall back to — those get reported as skipped.
-    const lastRealBlock  = [...ganttData.blocks].sort((a, b) => b.blockNumber - a.blockNumber)[0]
-    const fallbackDepotId   = lastRealBlock?.depotId
-    const fallbackDepotName = lastRealBlock?.depot.name
-
-    const pendingTripGroups = new Map<string, PendingAddTrip[]>()
-    for (const a of pendingAdds) {
-      if (a._kind !== 'trip') continue
-      const key = a.blockId === 'new' ? a._tempId : a.blockId.startsWith('pending:') ? a.blockId.slice('pending:'.length) : null
-      if (key == null) continue // trip pending-added onto an existing real block — out of scope here
-      if (!pendingTripGroups.has(key)) pendingTripGroups.set(key, [])
-      pendingTripGroups.get(key)!.push(a)
-    }
-
-    type PendingCandidate = { entry: PendingAddTrip; kind: 'access' | 'return' }
-    const pendingCandidates: PendingCandidate[] = []
-    let skippedNoDepot = 0
-    for (const entries of pendingTripGroups.values()) {
-      if (!entries.some(e => selectedLineIds.has(e.lineId))) continue
-      const sorted = [...entries].sort((a, b) => a.departureMinutes - b.departureMinutes)
-      const first  = sorted[0]
-      const last   = sorted[sorted.length - 1]
-      if (!first.access) { if (!fallbackDepotId) skippedNoDepot++; else pendingCandidates.push({ entry: first, kind: 'access' }) }
-      if (!last.return)  { if (!fallbackDepotId) skippedNoDepot++; else pendingCandidates.push({ entry: last,  kind: 'return' }) }
-    }
-
-    const pendingResults = await Promise.all(pendingCandidates.map(async c => {
-      const isAccess = c.kind === 'access'
-      const travelMinutes = isAccess
-        ? await getTravelTime(fallbackDepotId!, c.entry.originLocality.id)
-        : await getTravelTime(c.entry.destinationLocality.id, fallbackDepotId!)
-      return { ...c, travelMinutes }
-    }))
-    const pendingUsable = pendingResults.filter(r => r.travelMinutes != null)
-    const pendingFailed = pendingResults.length - pendingUsable.length
-
-    const totalFailed = savedFailed + pendingFailed + skippedNoDepot
-
-    // ── pass 3: internal gaps → BlockInterval (saved blocks only — a brand-new
-    // pending block has no persisted event sequence to scan yet). Same gate as
-    // the import service: only gaps inside the default IntervalType's [min,max]
-    // are converted; short ones are normal turnaround, long ones a likely
-    // modeling gap — both left for manual review via AddIntervalModal.
+    // ── pass 2: internal gaps → BlockInterval. Same gate as the import service: only
+    // gaps inside the default IntervalType's [min,max] are converted; short ones are
+    // normal turnaround, long ones a likely modeling gap — both left for manual review
+    // via AddIntervalModal. Breaks staged earlier this session are already events here.
     const defaultIntervalType = generalSettings?.defaultIntervalTypeId
       ? intervalTypes.find(it => it.id === generalSettings.defaultIntervalTypeId) ?? null
       : null
@@ -1203,12 +1168,6 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           const arrivalMinutes   = next.departureMinutes
           const duration = arrivalMinutes - departureMinutes
           if (duration < min || duration > max) continue
-          // already covered by a break staged earlier this session (e.g. manual add)
-          const alreadyPending = pendingAdds.some(a =>
-            a._kind === 'break' && a.blockId === block.id &&
-            a.departureMinutes < next.departureMinutes && a.arrivalMinutes > curr.arrivalMinutes,
-          )
-          if (alreadyPending) continue
           intervalEntries.push({
             _kind:            'break',
             _tempId:          crypto.randomUUID(),
@@ -1231,7 +1190,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     const flagged = scopedBlocks.filter(b => b.hasIssues).length
     const flaggedNote = flagged > 0 ? ` · ${flagged} ${flagged === 1 ? 'carro' : 'carros'} com pendências de lançamento (filtro "Com pendências")` : ''
 
-    if (newDeadrunEntries.length === 0 && pendingUsable.length === 0 && intervalEntries.length === 0) {
+    if (usable.length === 0 && intervalEntries.length === 0) {
       if (totalFailed > 0) toast.error(`Revisão do plano concluída — nenhuma lacuna pôde ser preparada — ${totalFailed} sem depósito ou mapeamento de viagem compatível${flaggedNote}`)
       else if (flagged > 0) toast.warning(`Revisão do plano concluída — nenhuma lacuna de acesso/recolhida/intervalo encontrada${flaggedNote}`)
       else toast.success('Revisão do plano concluída — nenhuma lacuna de acesso/recolhida/intervalo, plano completo')
@@ -1242,32 +1201,36 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       const withDeadruns = (newDeadrunEntries.length > 0 || intervalEntries.length > 0)
         ? [...prev, ...newDeadrunEntries, ...intervalEntries]
         : prev
-      if (pendingUsable.length === 0) return withDeadruns
+      if (tripPatches.length === 0) return withDeadruns
       // Separate maps per kind — a single-trip block can need both access AND
       // return on the very same PendingAddTrip, with different travel times
       // (depot→origin vs destination→depot), so neither can short-circuit the other.
-      const accessTravelByTempId = new Map(pendingUsable.filter(r => r.kind === 'access').map(r => [r.entry._tempId, r.travelMinutes!]))
-      const returnTravelByTempId = new Map(pendingUsable.filter(r => r.kind === 'return').map(r => [r.entry._tempId, r.travelMinutes!]))
+      const toPatch = (kind: Candidate['kind']) => new Map(
+        tripPatches.filter(r => r.kind === kind).map(r => [r.bt.id, { localityId: r.depotId, travelMinutes: r.travelMinutes! }]),
+      )
+      const accessByTempId = toPatch('ACCESS')
+      const returnByTempId = toPatch('RETURN')
       return withDeadruns.map(a => {
         if (a._kind !== 'trip') return a
         let patched = a
-        const accessTravel = accessTravelByTempId.get(a._tempId)
-        if (accessTravel != null) patched = { ...patched, access: { localityId: fallbackDepotId!, travelMinutes: accessTravel } }
-        const returnTravel = returnTravelByTempId.get(a._tempId)
-        if (returnTravel != null) patched = { ...patched, return: { localityId: fallbackDepotId!, travelMinutes: returnTravel } }
+        const access = accessByTempId.get(a._tempId)
+        if (access) patched = { ...patched, access }
+        const ret = returnByTempId.get(a._tempId)
+        if (ret) patched = { ...patched, return: ret }
         return patched
       })
     })
 
-    const accessCount   = newDeadrunEntries.filter(e => e.type === 'ACCESS').length + pendingUsable.filter(r => r.kind === 'access').length
-    const returnCount   = newDeadrunEntries.filter(e => e.type === 'RETURN').length + pendingUsable.filter(r => r.kind === 'return').length
+    const accessCount   = usable.filter(r => r.kind === 'ACCESS').length
+    const returnCount   = usable.filter(r => r.kind === 'RETURN').length
     const intervalCount = intervalEntries.length
+    const usedFallback  = usable.some(r => r.block.id.startsWith('pending:'))
     const parts = [
       accessCount > 0   ? `${accessCount} ${accessCount === 1 ? 'acesso' : 'acessos'}`       : null,
       returnCount > 0   ? `${returnCount} ${returnCount === 1 ? 'recolhida' : 'recolhidas'}` : null,
       intervalCount > 0 ? `${intervalCount} ${intervalCount === 1 ? 'intervalo' : 'intervalos'}` : null,
     ].filter(Boolean).join(' e ')
-    toast.success(`Revisão do plano concluída — ${parts} preparados` + (fallbackDepotName && pendingUsable.length > 0 ? ` (novos blocos usando depósito ${fallbackDepotName})` : '') + ' — use Salvar para persistir'
+    toast.success(`Revisão do plano concluída — ${parts} preparados` + (fallbackDepotName && usedFallback ? ` (novos blocos usando depósito ${fallbackDepotName})` : '') + ' — use Salvar para persistir'
       + (totalFailed > 0 ? ` (${totalFailed} sem depósito ou mapeamento compatível)` : '') + flaggedNote)
   }
 
