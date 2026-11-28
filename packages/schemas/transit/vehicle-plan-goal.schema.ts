@@ -24,3 +24,14 @@ export const vehiclePlanGoalSchema = z.object({
 })
 export type VehiclePlanGoal      = z.infer<typeof vehiclePlanGoalSchema>
 export type VehiclePlanGoalInput = z.input<typeof vehiclePlanGoalSchema>
+
+// "Gerar tabelas" — the goal as analyzed and the cuts the user kept (dropped lines left out)
+export const vehiclePlanGoalGenerateSchema = z.object({
+  goal:   vehiclePlanGoalSchema,
+  levers: z.array(z.object({
+    lineId:    z.uuid(),
+    bandIndex: z.number().int().min(0),
+    cut:       z.number().int().min(1),
+  })).min(1),
+})
+export type VehiclePlanGoalGenerate = z.infer<typeof vehiclePlanGoalGenerateSchema>

@@ -3,10 +3,16 @@
 // the user edits). Etapa 1: fleet reduction.
 //
 // A line's fleet in a band is measured by frequency, never by blocks: cycle ÷ headway, i.e.
-// ceil(cycle × departures / band minutes) with the departures of its busiest direction. The plan's
-// fleet curve is the sum of the lines' fleets per half hour; the goal is a ceiling over it.
+// ceil(cycle × departures / band minutes) with the band's outbound departures — each one starts a
+// round trip that holds a vehicle for a cycle, as the line generator builds them (the inbound legs
+// follow half a cycle later). The plan's fleet curve is the sum of the lines' vehicles on the road
+// per half hour; the goal is a ceiling over it.
 
-import type { Direction, LineGenMetrics } from '../line-generator/line-generator'
+// daily outbound and inbound departures this far apart (relative) flag the line ASYMMETRIC — the
+// generation rebuilds paired round trips, which loses a one-way peak pattern
+const ASYMMETRY_TOLERANCE = 0.15
+
+import type { Direction, GenWindow, LineGenMetrics } from '../line-generator/line-generator'
 import { seedLineWindows, totalCycleMinutes } from '../line-generator/line-generator'
 import type { RangeCriterion } from '../settings-planning.schema'
 import type { VehiclePlanGoal } from '../vehicle-plan-goal.schema'
@@ -72,7 +78,7 @@ export interface GoalBand {
   to:           number
   // full round trip (both legs + both stops); 0 when the line has no registered cycle here
   cycleMinutes: number
-  // departures of the busiest direction within the band
+  // outbound departures within the band (a line without outbound trips: its busiest direction)
   departures:   number
   // cycle ÷ headway = cycle × departures / band minutes, rounded up — the band's frequency in cars
   // (what a cut takes from); 0 when the band can't be measured
@@ -88,7 +94,7 @@ export interface GoalBand {
   branchTrips:  Record<string, number>
 }
 
-export type GoalLineAlert = 'NO_DEMAND' | 'NO_CYCLE' | 'IRREGULAR' | 'LOCKED' | 'BUNDLED' | 'DRIFTED'
+export type GoalLineAlert = 'NO_DEMAND' | 'NO_CYCLE' | 'IRREGULAR' | 'ASYMMETRIC' | 'LOCKED' | 'BUNDLED' | 'DRIFTED'
 
 export interface GoalLine {
   lineId:       string
@@ -106,6 +112,23 @@ export interface GoalLine {
 export interface GoalContext {
   lines:    GoalLine[]
   criteria: GoalCriteria
+}
+
+// a cut band's headway (cycle ÷ fleet) is made whole by moving the cycle: up to this much up,
+// else down when that fits in CYCLE_ROUND_DOWN_MAX, else up anyway
+export const CYCLE_ROUND_UP_MAX   = 5
+export const CYCLE_ROUND_DOWN_MAX = 3
+
+/** The cycle that makes cycle ÷ fleet a whole number of minutes, by the rule above. */
+export function integerHeadwayCycle(cycle: number, fleet: number): number {
+  if (fleet <= 0 || cycle <= 0) return cycle
+  const headway = cycle / fleet
+  if (Math.abs(headway - Math.round(headway)) < 1e-6) return Math.round(cycle)
+  const up = Math.ceil(headway) * fleet - cycle
+  if (up <= CYCLE_ROUND_UP_MAX + 1e-6) return Math.round(cycle + up)
+  const down = cycle - Math.floor(headway) * fleet
+  if (Math.floor(headway) > 0 && down <= CYCLE_ROUND_DOWN_MAX + 1e-6) return Math.round(cycle - down)
+  return Math.round(cycle + up)
 }
 
 const slotOfMinute = (m: number) => Math.floor((((m % 1440) + 1440) % 1440) / GOAL_SLOT_MINUTES)
@@ -162,9 +185,11 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
       const hasDemand  = !!demand && Object.values(demand).some(h => h && Object.keys(h).length > 0)
       const renewal    = input.metrics?.renewalIndex?.overall ?? 0
       const totalInService = (slot: number) => [...byBranch.values()].reduce((s, c) => s + c[slot], 0)
+      const outboundTrips  = trips.filter(t => t.trip.direction === 'OUTBOUND').length
+      const inboundTrips   = trips.filter(t => t.trip.direction === 'INBOUND').length
+      const hasOutbound    = outboundTrips > 0
 
-      const bands: GoalBand[] = seedLineWindows(input.metrics, input.dayTypeCode, BAND_TOLERANCE, input.capacity)
-        .filter(w => w.to > w.from)
+      const bands: GoalBand[] = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity)
         .map(w => {
           const lo = w.from * 60, hi = w.to * 60
           const inBand = trips.filter(({ trip }) => {
@@ -177,7 +202,7 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
             perDirection.set(trip.direction, (perDirection.get(trip.direction) ?? 0) + 1)
             branchTrips[branch] = (branchTrips[branch] ?? 0) + 1
           }
-          const departures   = Math.max(0, ...perDirection.values())
+          const departures   = hasOutbound ? perDirection.get('OUTBOUND') ?? 0 : Math.max(0, ...perDirection.values())
           const cycleMinutes = w.outboundKnown && w.inboundKnown ? totalCycleMinutes(w) : 0
           const fleet = cycleMinutes > 0 && departures > 0
             ? Math.ceil(cycleMinutes * departures / (hi - lo) - 1e-9)
@@ -208,6 +233,7 @@ export function buildGoalContext(blocks: GoalBlockInput[], lines: GoalLineInput[
       if (!hasDemand) line.alerts.push('NO_DEMAND')
       if (bands.some(b => b.departures > 0 && b.cycleMinutes === 0) || (bands.length === 0 && trips.length > 0)) line.alerts.push('NO_CYCLE')
       if (bands.some(b => measurable(b) && Math.abs(b.inService - b.peak) > 1)) line.alerts.push('IRREGULAR')
+      if (hasOutbound && Math.abs(outboundTrips - inboundTrips) > ASYMMETRY_TOLERANCE * Math.max(outboundTrips, inboundTrips)) line.alerts.push('ASYMMETRIC')
       if (input.lockedTrips > 0)  line.alerts.push('LOCKED')
       if (input.bundledTrips > 0) line.alerts.push('BUNDLED')
       if (input.isDrifted)        line.alerts.push('DRIFTED')
@@ -265,14 +291,26 @@ function overlapMinutes(band: GoalBand, a: number, b: number): number {
 
 const measurable = (band: GoalBand) => band.fleet > 0 && band.cycleMinutes > 0
 
-/** Vehicles the band puts on the road per minute of it, counted for the goal's empresas, with
- *  `cut` cars out: departures per minute × (fleet after ÷ fleet), the fleet after split among the
- *  empresas as the generation will (splitBandFleet). */
+/** Vehicles the band puts on the road per minute of it, counted for the goal's empresas — the same
+ *  frequency the generation produces: a band without a cut keeps the plan's own departures (its
+ *  real, possibly fractional, cycle × departures / minutes), a cut band runs `fleet − cut` whole
+ *  vehicles per cycle. The empresas' part follows splitBandFleet, as the generation splits them. */
 function bandRate(band: GoalBand, cut: number, filter: Set<string> | null): number {
+  if (cut <= 0) {
+    const real    = band.departures / ((band.to - band.from) * 60)
+    const counted = filter ? sumFiltered(splitBandFleet(band, band.fleet), filter) / band.fleet : 1
+    return real * counted
+  }
   const after = band.fleet - cut
   if (after <= 0) return 0
   const counted = filter ? sumFiltered(splitBandFleet(band, after), filter) : after
-  return band.departures / ((band.to - band.from) * 60) * counted / band.fleet
+  return counted / integerHeadwayCycle(band.cycleMinutes, after)
+}
+
+/** The line's generation bands — buildGoalContext's GoalBand list is this, index for index, and
+ *  the goal generation rebuilds it the same way to apply the cuts. */
+export function goalSeedWindows(metrics: LineGenMetrics | null, dayTypeCode: string, capacity: number): GenWindow[] {
+  return seedLineWindows(metrics, dayTypeCode, BAND_TOLERANCE, capacity).filter(w => w.to > w.from)
 }
 
 /** The line's vehicles on the road at each half hour (its midpoint), fractional: the round trips
@@ -335,11 +373,16 @@ function criterionCost(value: number, c: RangeCriterion): number {
 /** Occupancy (%) of the band's busiest hour with `fleet` vehicles — null without demand data. */
 export function bandOccupancy(line: GoalLine, band: GoalBand, fleet: number): number | null {
   if (band.peakDemand == null || band.cycleMinutes === 0 || fleet <= 0) return null
-  const supplyPerHour = fleet * 60 / band.cycleMinutes * line.capacity * (1 + line.renewal / 100)
+  const supplyPerHour = 60 / bandHeadway(band, fleet) * line.capacity * (1 + line.renewal / 100)
   return supplyPerHour > 0 ? band.peakDemand / supplyPerHour * 100 : null
 }
 
-export const bandHeadway = (band: GoalBand, fleet: number) => (fleet > 0 ? band.cycleMinutes / fleet : Infinity)
+/** The band's headway with `fleet` vehicles — at the plan's own fleet, its registered cycle; with fewer
+ *  (a cut), the cycle the generation makes whole for them (integerHeadwayCycle). */
+export const bandHeadway = (band: GoalBand, fleet: number) => {
+  if (fleet <= 0) return Infinity
+  return (fleet === band.fleet ? band.cycleMinutes : integerHeadwayCycle(band.cycleMinutes, fleet)) / fleet
+}
 
 /** Cost of leaving the band with `fleetAfter` vehicles (one less than the step before). */
 export function cutCost(line: GoalLine, band: GoalBand, fleetAfter: number, criteria: GoalCriteria, maxHeadway: number): GoalCutCost {

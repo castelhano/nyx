@@ -1,8 +1,9 @@
 'use client'
 
-// Goal planning (docs/proposal/plan_goal_planning_v1.md) — etapa 1: the goal (step 1) and the
-// suggestion (step 2). The API builds the context and the suggested levers; every edit of a lever
-// is re-evaluated here with the same pure functions (evaluateGoal).
+// Goal planning (docs/proposal/plan_goal_planning_v1.md): the goal (step 1), the suggestion (step 2)
+// and the generation (step 3). The API builds the context and the suggested levers; every edit of a
+// lever is re-evaluated here with the same pure functions (evaluateGoal). Generating rewrites the
+// lines with cuts in the plan (a draft); optimizing afterwards is optional.
 
 import { useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
@@ -10,7 +11,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH,
   type VehiclePlanGoal, type VehiclePlanGoalInput, type GoalContext, type GoalLever, type GoalEvaluation,
-  type GoalLeverDetail, type GoalLine, type GoalLineAlert,
+  type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange,
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ import { MultiSelect } from '@/components/ui/multi-select'
 import { useTopbarActions } from '@/components/layout/topbar-actions-context'
 import { useShortcut } from '@/lib/keywatch'
 import { useToast } from '@/lib/toast-context'
+import { useConfirm } from '@/lib/confirm-context'
 import { apiFetch } from '@/lib/auth'
 import { Icons } from '@/lib/icons'
 import { extractError, cn } from '@/lib/utils'
@@ -40,6 +42,18 @@ interface GoalAnalysis {
   context:    GoalContext
   levers:     GoalLever[]
   evaluation: GoalEvaluation
+}
+
+interface GoalGenerationResult {
+  reference: number
+  ceiling:   number
+  after:     number
+  reached:   boolean
+  lines:     { lineId: string; code: string; trips: number; blocks: number; changes: GoalWindowChange[]; warnings: string[] }[]
+  skipped:   { lineId: string; code: string; reason: string }[]
+  keptAfterMidnight: number
+  fragments: number
+  warnings:  string[]
 }
 
 interface FormState {
@@ -61,6 +75,7 @@ const EMPTY_FORM: FormState = {
 const LINE_ALERT: Record<GoalLineAlert, string> = {
   NO_DEMAND: 'Sem demanda: impacto na ocupação não avaliado',
   NO_CYCLE:  'Sem ciclo cadastrado em parte do dia: essas faixas não entram na sugestão',
+  ASYMMETRIC: 'Fluxo assimétrico: a linha tem bem mais idas que voltas (ou o contrário) — a geração recria ida e volta pareadas',
   IRREGULAR: 'Frota divergente: no plano atual, a frota medida pela frequência (ciclo ÷ intervalo) difere em mais de 1 carro da frota em serviço nos blocos — vem do plano, não do corte',
   LOCKED:    'Tem viagens em bloco travado: gerar a linha tira essas viagens do bloco',
   BUNDLED:   'Tem grupos de viagens: gerar a linha desfaz os grupos',
@@ -88,6 +103,7 @@ export default function VehiclePlanGoalPage() {
   const { id }    = useParams<{ id: string }>()
   const router    = useRouter()
   const { toast } = useToast()
+  const confirm   = useConfirm()
 
   const [form, setForm]           = useState<FormState>(EMPTY_FORM)
   const [analysis, setAnalysis]   = useState<GoalAnalysis | null>(null)
@@ -98,6 +114,8 @@ export default function VehiclePlanGoalPage() {
   const [excludedLines, setExcludedLines]     = useState<string[]>([])
   const [substituteLines, setSubstituteLines] = useState<string[]>([])
   const [isPending, setIsPending] = useState(false)
+  const [optimizeAfter, setOptimizeAfter] = useState(false)
+  const [generation, setGeneration]       = useState<GoalGenerationResult | null>(null)
 
   const { data: options } = useQuery<GoalOptions>({
     queryKey: ['transit', 'vehicle-plan', id, 'goal-options'],
@@ -131,6 +149,7 @@ export default function VehiclePlanGoalPage() {
       setExtraLines([])
       setExcludedLines([])
       setSubstituteLines([])
+      setGeneration(null)
     } finally {
       setIsPending(false)
     }
@@ -143,6 +162,54 @@ export default function VehiclePlanGoalPage() {
     setExtraLines([])
     setExcludedLines([])
     setSubstituteLines([])
+    setGeneration(null)
+  }
+
+  // step 3 — rewrites the lines with cuts in the plan; the analysis is stale afterwards
+  async function generate() {
+    if (!analysis || activeLevers.length === 0 || isPending) return
+    const lineIds = [...new Set(activeLevers.map(l => l.lineId))]
+    const lines   = analysis.context.lines.filter(l => lineIds.includes(l.lineId))
+    const flagged = lines.filter(l => l.alerts.some(a => ['LOCKED', 'BUNDLED', 'DRIFTED', 'ASYMMETRIC'].includes(a)))
+    const ok = await confirm({
+      title:        `Gerar tabelas de ${lines.length} linha(s)?`,
+      description:  `${lines.map(l => l.code).join(', ')} serão regeneradas inteiras neste plano e ficarão divergentes da OSO para revisão.`
+        + (flagged.length > 0 ? ` Com alerta: ${flagged.map(l => l.code).join(', ')} (blocos travados, grupos, viagens fora do gerador ou fluxo assimétrico).` : '')
+        + (optimizeAfter ? ' Depois, o solver será iniciado neste plano.' : ''),
+      confirmLabel: 'Gerar',
+      variant:      'safeConfirm',
+    })
+    if (!ok) return
+
+    setIsPending(true)
+    try {
+      const res  = await apiFetch(`/transit/vehicle-plan/${id}/goal/generate`, { method: 'POST', body: JSON.stringify({ goal: analysis.goal, levers: activeLevers }) })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) { toast.error(extractError(json, 'Erro ao gerar')); return }
+      const result = json as GoalGenerationResult
+      setGeneration(result)
+      setAnalysis(null)
+      setLevers([])
+      setExtraLines([])
+      setExcludedLines([])
+      setSubstituteLines([])
+      if (result.reached) toast.success(`Tabelas geradas: pico ${result.reference} → ${result.after} carros`)
+      else {
+        toast.warning(`Tabelas geradas, mas o pico ficou em ${result.after} (teto ${result.ceiling}) — analise de novo para completar`)
+        // the next analysis starts from the generated plan: what's left of the goal
+        setForm(f => ({ ...f, amount: result.after - result.ceiling }))
+      }
+
+      if (optimizeAfter) {
+        const start = await apiFetch(`/transit/vehicle-plan/${id}/solver/start`, {
+          method: 'POST', body: JSON.stringify({ jobId: crypto.randomUUID(), params: { start: 'current', direction: 'fleet' } }),
+        })
+        if (!start.ok) { toast.error(extractError(await start.json().catch(() => ({})), 'Erro ao iniciar o solver')); return }
+        router.push(`/transit/vehicle-plan/${id}?optimize=1`)
+      }
+    } finally {
+      setIsPending(false)
+    }
   }
 
   function toggleLine(lineId: string) {
@@ -223,8 +290,18 @@ export default function VehiclePlanGoalPage() {
         lineOptions={lineOptions} branchOptions={branchOptions}
       />
 
+      {generation && <GenerationResult result={generation} onOpenPlan={backToPlan} />}
+
       {analysis && evaluation && (
         <>
+          <GenerationBar
+            canGenerate={options?.plan.status === 'DRAFT' && activeLevers.length > 0 && !isPending}
+            isDraft={options?.plan.status === 'DRAFT'}
+            optimizeAfter={optimizeAfter}
+            onToggleOptimize={() => setOptimizeAfter(v => !v)}
+            onGenerate={generate}
+            isPending={isPending}
+          />
           <GoalSummary evaluation={evaluation} amount={analysis.goal.amount} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
           <LeverList
             context={analysis.context}
@@ -575,5 +652,96 @@ function LeverAlerts({ detail, filteredBranches }: { detail: GoalLeverDetail; fi
     <span className="flex flex-col gap-0.5">
       {alerts.map(a => <Badge key={a} label={a} color="warning" />)}
     </span>
+  )
+}
+
+// ── step 3: generation ───────────────────────────────────────────────────────
+
+function GenerationBar({ canGenerate, isDraft, optimizeAfter, onToggleOptimize, onGenerate, isPending }: {
+  canGenerate:      boolean
+  isDraft:          boolean
+  optimizeAfter:    boolean
+  onToggleOptimize: () => void
+  onGenerate:       () => void
+  isPending:        boolean
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border px-4 py-3">
+      <div className="flex flex-col">
+        <span className="text-sm font-medium">Gerar tabelas</span>
+        <span className="text-xs text-muted-foreground">
+          {isDraft
+            ? 'Regenera as linhas com corte neste plano. Elas ficam divergentes da OSO para revisão; o encaixe com outras linhas fica para o planejador.'
+            : 'Só em plano rascunho: crie uma cópia do plano para gerar.'}
+        </span>
+      </div>
+      <label className="ml-auto flex items-center gap-2 text-sm" title="Inicia o solver no plano depois de gerar (a partir dos blocos atuais, priorizando frota)">
+        <Switch checked={optimizeAfter} onToggle={onToggleOptimize} disabled={!isDraft} />
+        Otimizar após a geração
+      </label>
+      <Button type="button" size="sm" onClick={onGenerate} disabled={!canGenerate}>
+        {isPending ? <Icons.Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <Icons.Play className="w-3.5 h-3.5 mr-1.5" />}
+        Gerar tabelas
+      </Button>
+    </div>
+  )
+}
+
+function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult; onOpenPlan: () => void }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold">Tabelas geradas</h2>
+        <Badge label={result.reached ? 'Meta atingida' : `Faltam ${result.after - result.ceiling}`} color={result.reached ? 'success' : 'warning'} />
+        <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={onOpenPlan}>
+          <Icons.ArrowLeft className="w-3.5 h-3.5 mr-1.5" />Abrir plano
+        </Button>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <Stat label="Pico antes" value={`${result.reference} carros`} />
+        <Stat label="Teto da meta" value={`${result.ceiling} carros`} />
+        <Stat label="Pico depois" value={`${result.after} carros`} tone={result.reached ? 'success' : 'warning'}
+          sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
+      </div>
+
+      <table className="w-full text-sm tabular-nums">
+        <thead>
+          <tr className="text-xs text-muted-foreground">
+            <th className="py-1.5 text-left font-medium">Linha</th>
+            <th className="px-2 py-1.5 text-left font-medium">Viagens</th>
+            <th className="px-2 py-1.5 text-left font-medium">Faixas cortadas (frota · ciclo)</th>
+            <th className="px-2 py-1.5 text-left font-medium">Avisos</th>
+          </tr>
+        </thead>
+        <tbody>
+          {result.lines.map(l => (
+            <tr key={l.lineId} className="border-t border-border align-top">
+              <td className="py-1.5 font-semibold">{l.code}</td>
+              <td className="px-2 py-1.5">{l.trips}</td>
+              <td className="px-2 py-1.5 text-xs">
+                {l.changes.map(c => (
+                  <div key={c.from}>
+                    {hourToLabel(c.from)}–{hourToLabel(c.to)}: {c.fleetBefore} → {c.fleetAfter} carros
+                    {c.cycleAfter !== c.cycleBefore && <span className="text-muted-foreground"> · ciclo {c.cycleBefore} → {c.cycleAfter} min</span>}
+                  </div>
+                ))}
+              </td>
+              <td className="px-2 py-1.5 text-xs text-yellow-700 dark:text-yellow-300">
+                {l.warnings.map(w => <div key={w}>{w}</div>)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {(result.skipped.length > 0 || result.warnings.length > 0 || result.fragments > 0 || result.keptAfterMidnight > 0) && (
+        <ul className="flex flex-col gap-1 text-xs text-muted-foreground">
+          {result.skipped.map(s => <li key={s.lineId}><span className="font-semibold text-foreground">{s.code}</span> não gerada: {s.reason}</li>)}
+          {result.fragments > 0 && <li>{result.fragments} carro(s) de outras linhas perderam viagens das linhas geradas — revise o encaixe no Gantt ou otimize o plano</li>}
+          {result.keptAfterMidnight > 0 && <li>{result.keptAfterMidnight} viagem(ns) após a meia-noite mantida(s) como estavam</li>}
+          {result.warnings.map(w => <li key={w}>{w}</li>)}
+        </ul>
+      )}
+    </div>
   )
 }

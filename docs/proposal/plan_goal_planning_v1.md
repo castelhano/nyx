@@ -1,7 +1,7 @@
 # Plano — Planejamento por meta (frota ou km)
 
-**Status: etapas 0 e 1 feitas (2026-11-26); próxima, etapa 2.** A fórmula do custo foi validada só
-no banco de teste (ver seção 13).
+**Status: etapas 0, 1 e 2 feitas (2026-11-28); próxima, etapa 3 (meta de km e aumentos).** A
+fórmula do custo foi validada só no banco de teste (ver seção 13).
 
 Convenções: comentários em snippets TS em inglês; texto em pt-BR; minutos do dia operacional
 (`> 1440` = madrugada seguinte); "faixa" = intervalo do dia com frota constante numa linha
@@ -32,7 +32,7 @@ posterior, que o usuário roda se quiser.
 |---|---|
 | Meta | Exclusiva: frota **ou** km, nunca as duas na mesma geração |
 | Estratégia | Dois modos: **menos linhas** (padrão; cada linha cortada diverge da OSO) ou **menor impacto por linha** (cortes rasos espalhados). Conta linhas, não faixas (seção 3.3) |
-| Frota da linha | Medida pela frequência, sem olhar blocos: `ciclo ÷ headway` em cada faixa; no instante, as viagens iniciadas no último ciclo (seção 2) |
+| Frota da linha | Medida pela frequência, olhando a linha isolada: `ciclo ÷ headway` em cada faixa, contando as partidas de ida; no instante, as idas iniciadas no último ciclo (seção 2). O encaixe com outras linhas fica para o planejador |
 | Frota do plano | Soma das frotas das linhas em cada momento. A meta é um teto sobre essa curva |
 | Empresas | A geração é sobre o plano, mas a sugestão pode ser limitada a uma ou mais empresas. A frota e a km de referência passam a ser só as dessas empresas (seção 3.4) |
 | Linha compartilhada | Sempre ajustada por inteiro. A frota nova é dividida entre as empresas na proporção que tinham, com alerta do efeito nas empresas fora do filtro (seção 3.4) |
@@ -44,7 +44,8 @@ posterior, que o usuário roda se quiser.
 | Alertas na linha | Viagens em bloco travado, em grupo de viagens, ou viagens fora do gerador (reforço avulso, edição manual): a linha entra na sugestão com ícone de alerta, e o usuário decide se segue com ela |
 | Tipo de dia | O do plano. Plano especial sem dados próprios usa o tipo de dia base (`baseDayTypeId`) |
 | Capacidade do veículo | Configuração de planejamento por tipo de veículo, única fonte para o score de linha, o gerador e a análise (seção 8.1) |
-| Solver | Fora desta rotina. A geração entrega o plano com blocos por linha. Otimizar depois é decisão do usuário |
+| Solver | Fora da geração. A tela tem "Otimizar após a geração", desligado por padrão: ligado, inicia o solver no plano gerado (blocos atuais, prioridade frota) |
+| Revisão | As linhas geradas ficam `isDrifted`. Pendências na proposta são aceitáveis: o planejador revisa no detalhe |
 | Onde grava | No próprio plano, que precisa ser rascunho (bloqueado em plano ativo, como os demais geradores). A rotina não duplica o plano |
 | Tela | Página própria com três passos, não um modal |
 | Lógica do gerador | Sai de `apps/web` para `packages/schemas` e passa a ser usada pela tela atual e pela rotina nova (seção 8) |
@@ -324,14 +325,20 @@ O usuário pode tirar, acrescentar ou alterar alavancas (por exemplo, −2 em ve
 Roda no backend, em uma transação, sem job (é só o gerador por linha, sem busca). A sugestão do
 passo 2 já é a proposta: o usuário a revisa ali, e gerar grava no plano.
 
-1. Para cada linha com alavanca: monta as faixas como o modal faz hoje, aplica o ajuste de frota
-   nas faixas, gera as viagens (`generateRounds`, com os marcos como âncoras) e os blocos da
-   linha (`assignRoundsToBlocks`), e substitui as viagens e os blocos da linha no plano. As
-   outras linhas ficam como estão.
+1. Para cada linha com alavanca: monta as faixas como a análise (`goalSeedWindows`), e em cada faixa
+   (`goalGenerationWindows`): **sem corte**, a frequência que o plano já tinha (ciclo × idas ÷
+   minutos, fracionária); **com corte**, `frota − corte` carros inteiros; **sem viagens no plano**,
+   vazia. Gera as viagens (`generateRounds`, ida como primeiro sentido, marcos como âncoras, do
+   primeiro horário de ida ao último de volta do plano) e os blocos da linha (`assignRoundsToBlocks`),
+   e substitui as viagens da linha no plano. As outras linhas ficam como estão. Viagens que partem à
+   meia-noite ou depois ficam como estavam (as faixas terminam às 24 h). Uma linha sem ciclo em parte
+   do dia ou sem rota de ida e de volta não é gerada, e o resultado diz por quê.
    **Intervalo inteiro:** com a frota nova, `ciclo ÷ frota` pode não dar um intervalo inteiro (75 ÷ 4
    = 18,75 min). O gerador ajusta o ciclo da faixa até o intervalo ficar inteiro, de preferência para
-   cima (76 min, intervalo de 19). Para baixo só quando subir passar do limite da dúvida 2, e no
-   máximo 3 min (72 min, intervalo de 18).
+   cima (76 min, intervalo de 19), até 5 min; acima disso, para baixo quando couber em 3 min (72
+   min, intervalo de 18); se não couber, para cima mesmo assim. A diferença vai para as paradas nos
+   terminais; os tempos de viagem não mudam. A análise usa o mesmo ciclo ajustado nas faixas
+   cortadas (curva, intervalo e ocupação), então o que ela prevê é o que a geração entrega.
 2. **Empresa e garagem dos blocos novos.** Hoje o gerador cria blocos sem empresa (o `branchId` do
    diff está reservado e não é usado), e o solver é quem decide depois. Como o solver não faz parte
    desta rotina, a geração atribui:
@@ -343,8 +350,19 @@ passo 2 já é a proposta: o usuário a revisa ali, e gerar grava no plano.
    (`bundleId`) são substituídas como as outras. O bloco travado fica sem elas (e sai, se ficar
    vazio), e o grupo que tinha alguma delas é desfeito, como já acontece ao remover uma viagem de
    grupo. Reforços avulsos e viagens editadas à mão também saem. O alerta do passo 2 diz isso.
-4. A linha fica `isDrifted`, e a geração é registrada no log.
-5. Recalcula o plano (`recalculate`) e volta para ele.
+4. **Paradas entre voltas** (como o solver materializa): onde o carro pode ficar (parada menor que
+   o mínimo do tipo de intervalo padrão, ou ponto com permissão), fica, com intervalo quando cabe no
+   tipo padrão; onde não pode, recolhe e sai de novo (recolhida na viagem anterior e acesso na
+   seguinte), na garagem do próprio carro quando a ida e volta cabe, senão na garagem da rota ou na
+   mais próxima que caiba.
+5. **Carros de outras linhas** que rodavam viagens da linha regenerada ficam com o resto das viagens
+   deles (`repairFragment`): sai a ociosa ou o intervalo que levava a uma viagem removida; o
+   primeiro trecho que sobrou sem acesso ganha um, o último sem recolhida também; entre dois trechos
+   separados por viagens removidas, o carro volta à garagem e sai de novo se couber, senão segue em
+   ociosa até a próxima origem.
+6. Tudo vai num único `applyDiff` (remoções, viagens novas com acesso e recolhida, ociosas,
+   intervalos, empresa e garagem dos blocos novos), que recalcula o plano na mesma transação. A
+   linha fica `isDrifted` e a geração é registrada no log da linha.
 
 Um bloco gerado atravessa faixas, e a frota de cada empresa pode mudar de uma faixa para outra (A
 com 3 no pico e 2 no entrepico). Por isso a empresa é escolhida bloco a bloco: cada bloco fica com
@@ -353,10 +371,9 @@ longos.
 
 ### 7.4 Verificação
 
-A resposta da geração traz a curva de frota e a km produtiva do plano gerado, medidas como na
-análise (seção 2), contra a meta. Não depende de blocos. Uma diferença só aparece quando o
-gerador não conseguiu o headway pedido, por exemplo por causa de um reforço de marco. Nesse caso,
-a tela mostra a linha e oferece voltar ao passo 2.
+A resposta traz o pico do plano gerado, medido como na análise (seção 2), contra o teto. Não depende
+de blocos. Quando a meta não é atingida (reforço de marco, arredondamentos do gerador), a tela já
+deixa no campo "Carros a reduzir" o que faltou, para analisar de novo a partir do plano gerado.
 
 ### 7.5 Depois da geração
 
@@ -449,8 +466,9 @@ antiga, para nenhum score mudar sem alguém alterar a configuração.
 
 | Endpoint | |
 |---|---|
-| `POST :id/goal/analyze` | `{ goal }` → `{ curve, levers[], total, reachable, reasons[] }` |
-| `POST :id/goal/generate` | `{ goal, levers[] }` → `{ curve, total, deviations[] }` (só rascunho) |
+| `GET :id/goal/options` | linhas do plano (com as empresas que as rodam) e empresas do escopo |
+| `POST :id/goal/analyze` | `{ goal }` → `{ goal, context, levers[], evaluation }` |
+| `POST :id/goal/generate` | `{ goal, levers[] }` → `{ reference, ceiling, after, reached, lines[], skipped[], fragments, keptAfterMidnight, warnings[] }` (só rascunho) |
 
 Schemas novos em `packages/schemas/transit/vehicle-plan-goal.schema.ts`. Sem tabela nova na
 primeira versão: a meta fica registrada no log de geração de cada linha.
@@ -463,7 +481,7 @@ primeira versão: a meta fica registrada no log de geração de cada linha.
 |---|---|---|
 | 0 | Mover a lógica do gerador para `packages/schemas`; capacidade por tipo nas configurações | Modal atual funcionando igual, importando do pacote e começando com a capacidade configurada |
 | 1 | Análise da meta de frota (frota por frequência, curva, alavancas, custo, seleção, filtro de empresas) e passos 1–2 da tela | Feita: `GET :id/goal/options`, `POST :id/goal/analyze`, tela `/transit/vehicle-plan/[id]/goal` |
-| 2 | Geração no plano rascunho (blocos com empresa e garagem) + verificação | Fluxo completo para frota |
+| 2 | Geração no plano rascunho (blocos com empresa e garagem) + verificação + "otimizar após" | Feita: `POST :id/goal/generate`, `goal-generation.ts`, passo 3 da tela |
 | 3 | Meta de km (filtros de faixa) e aumentos | Os quatro tipos de meta |
 | 4 | Frequência combinada por tronco no custo; modo desbaste | Sugestão mais fina, menos divergência da OSO |
 
@@ -516,3 +534,20 @@ cortadas na prática, e se o corte espalhado entre manhã e tarde faz sentido. U
   marcar de novo, mas não contam para a meta. "Completar meta" procura outras linhas para o que
   faltou, mantendo os cortes atuais (`suggestGoalLevers` com cortes fixos); as linhas que entram
   aparecem como "Substituta".
+
+## 14. Resultado da etapa 2 no banco de teste
+
+Cópia rascunho do plano de dia útil, meta de −5 carros, modo menos linhas: A10, 410 e 309 regeneradas,
+pico pela frequência de 173 → 168 (meta atingida). Nenhuma pendência nova: 12 blocos com pendência
+depois, 13 antes. Geração em cerca de 15 s.
+
+O número de blocos subiu (184 → 195): os carros que combinavam as linhas regeneradas com outras
+(A22C seguindo como 410, por exemplo) viram trechos separados, e os horários novos não casam mais
+com eles. Com 2 min de solver, 190 (o original, nas mesmas condições, 187). Por decisão, isso é
+ajuste fino do planejador: a etapa reduz a oferta até cada linha, isolada, precisar de menos carros.
+
+Duas correções saíram desse teste:
+- a frequência passou a ser medida pelas partidas de **ida**: o gerador monta as voltas a partir das
+  idas, meio ciclo depois, e o sentido mais movimentado da faixa não correspondia ao corte;
+- o alerta **Fluxo assimétrico** (idas e voltas do dia diferindo mais de 15%) marca as linhas que
+  perdem o padrão de um sentido só no pico, porque a geração recria ida e volta pareadas.
