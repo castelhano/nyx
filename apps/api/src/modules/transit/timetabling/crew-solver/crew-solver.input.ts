@@ -21,7 +21,7 @@ export async function loadCrewSolverInput(prisma: PrismaService, crewPlanId: str
     throw new BadRequestException('Defina o tipo de intervalo de refeição nas configurações da escala')
   }
   const [plan, mealType] = await Promise.all([
-    prisma.crewPlan.findUnique({ where: { id: crewPlanId }, select: { vehiclePlanId: true, vehiclePlan: { select: { constraints: true, dayType: { select: { pattern: true } } } } } }),
+    prisma.crewPlan.findUnique({ where: { id: crewPlanId }, select: { vehiclePlanId: true, vehiclePlan: { select: { constraints: true, dayType: { select: { pattern: true } }, baseDayType: { select: { pattern: true } } } } } }),
     mealTypeId
       ? prisma.intervalType.findUnique({ where: { id: mealTypeId }, select: { minMinutes: true, maxMinutes: true, isPaid: true } })
       : Promise.resolve(null),
@@ -57,7 +57,7 @@ export async function loadCrewSolverInput(prisma: PrismaService, crewPlanId: str
   const [walk, crew, pins] = await Promise.all([
     loadCrewWalk(prisma, localityIds),
     options.limitToCrew
-      ? loadCrewCapacity(prisma, branchRules.shifts, [...new Set(blocks.flatMap(b => b.branchId ?? []))], dayTypeWeekdays(plan.vehiclePlan.dayType.pattern as DayTypePattern | null))
+      ? loadCrewCapacity(prisma, branchRules.shifts, [...new Set(blocks.flatMap(b => b.branchId ?? []))], dayTypeWeekdays((plan.vehiclePlan.dayType.pattern ?? plan.vehiclePlan.baseDayType?.pattern ?? null) as DayTypePattern | null))
       : undefined,
     loadCrewPins(prisma, blocks, (plan.vehiclePlan.constraints as VehiclePlanConstraints | null)?.bundleCrew ?? {}),
   ])
@@ -118,7 +118,8 @@ async function loadCrewPins(prisma: PrismaService, blocks: SolverBlock[], bundle
   }))
 }
 
-// The ISO weekdays (1–7) a day type runs on — all of them when it has no weekday pattern
+// The ISO weekdays (1–7) a day type runs on — all of them when it has no weekday pattern. A
+// special plan (Férias, Especial: no pattern) passes its base day type's pattern instead
 function dayTypeWeekdays(pattern: DayTypePattern | null): number[] {
   const days = pattern?.type === 'weekdays' ? pattern.days : pattern?.type === 'month_window' ? pattern.baseWeekdays : undefined
   return days?.length ? days : [1, 2, 3, 4, 5, 6, 7]
