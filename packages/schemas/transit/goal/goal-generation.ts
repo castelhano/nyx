@@ -2,7 +2,7 @@
 // generation windows with the cuts applied, the empresa and depot of each generated block, and the
 // generated blocks as a VehiclePlanDiff (the API applies it with VehiclePlanService.applyDiff).
 
-import type { Direction, GenWindow, GeneratedBlock } from '../line-generator/line-generator'
+import type { Direction, GenAnchor, GenWindow, GeneratedBlock, GeneratedRound } from '../line-generator/line-generator'
 import { totalCycleMinutes } from '../line-generator/line-generator'
 import type { PendingAddEntryDto, VehiclePlanDiff } from '../vehicle-plan-diff.schema'
 import type { GoalBand } from './goal-analysis'
@@ -59,6 +59,87 @@ export function goalGenerationWindows(
     return { ...moved, fleetCount: fleet }
   })
   return { windows, changes }
+}
+
+// ── first and last trips ─────────────────────────────────────────────────────
+
+export interface GoalEndTrip {
+  direction:        Direction
+  departureMinutes: number
+  // the plan block the trip is in (null: none)
+  blockId:          string | null
+}
+
+export interface GoalLineEnds {
+  opStart:        number
+  opEnd:          number
+  firstDirection: Direction
+  lastDirection:  Direction
+  // exact-time anchors the generation keeps (GenAnchor, departure)
+  anchors:        GenAnchor[]
+}
+
+// an exact-time anchor's half width: wide enough for float sums to cover it, narrow enough that
+// the block assignment's shift within its slack never rounds to another minute
+const END_ANCHOR_HALF_WIDTH = 0.4
+
+/** The departures a line's new OSO keeps from the plan (docs/proposal/plan_goal_planning_v1.md
+ *  §16.1): the day's first trip, in its direction, and the day's last one; the first trip of the
+ *  other direction only when a car starts there (the line's first trip in its block — not the
+ *  return of a car that ran the first leg), and the other direction's last trip only when a car
+ *  ends there (the line's last trip in its block). The generation starts at the first, ends at the
+ *  last, and anchors all of them to their exact minute. `trips`: the line's same-day trips. */
+export function goalLineEnds(trips: GoalEndTrip[]): GoalLineEnds | null {
+  if (trips.length === 0) return null
+  const sorted = [...trips].sort((a, b) => a.departureMinutes - b.departureMinutes)
+  const first  = sorted[0]
+  const last   = sorted[sorted.length - 1]
+
+  const opens = new Map<string, GoalEndTrip>(), closes = new Map<string, GoalEndTrip>()
+  for (const t of sorted) {
+    if (!t.blockId) continue
+    if (!opens.has(t.blockId)) opens.set(t.blockId, t)
+    closes.set(t.blockId, t)
+  }
+  const opensBlock  = (t: GoalEndTrip) => !t.blockId || opens.get(t.blockId) === t
+  const closesBlock = (t: GoalEndTrip) => !t.blockId || closes.get(t.blockId) === t
+
+  const anchor = (id: string, label: string, t: GoalEndTrip): GenAnchor => ({
+    id, label, direction: t.direction, fraction: 0,
+    from: t.departureMinutes - END_ANCHOR_HALF_WIDTH, to: t.departureMinutes + END_ANCHOR_HALF_WIDTH,
+  })
+  const kept    = new Set<GoalEndTrip>()
+  const anchors: GenAnchor[] = []
+  const keep = (id: string, label: string, t: GoalEndTrip | undefined) => {
+    if (!t || kept.has(t)) return
+    kept.add(t)
+    anchors.push(anchor(id, label, t))
+  }
+  keep('end:first', 'Primeira viagem', first)
+  keep('end:last', 'Última viagem', last)
+  const otherFirst = sorted.find(t => t.direction !== first.direction)
+  if (otherFirst && opensBlock(otherFirst)) keep('end:first-other', 'Primeira viagem da outra ponta', otherFirst)
+  const otherLast = [...sorted].reverse().find(t => t.direction !== last.direction)
+  if (otherLast && closesBlock(otherLast)) keep('end:last-other', 'Última viagem da outra ponta', otherLast)
+
+  return { opStart: first.departureMinutes, opEnd: last.departureMinutes, firstDirection: first.direction, lastDirection: last.direction, anchors }
+}
+
+/** Drops the legs a round would run before the day's first trip or after its last — what is left
+ *  of a reinforcement placed for a car starting (or ending) at the other end: its lone leg there.
+ *  A round that loses its trailing leg ends its block (the car recolhe from that end). */
+export function trimRoundsToService(rounds: GeneratedRound[], opStart: number, opEnd: number): GeneratedRound[] {
+  const out: GeneratedRound[] = []
+  for (const r of rounds) {
+    const legs = r.legs.filter(l => l.departureMinutes >= opStart - 0.5 && l.departureMinutes <= opEnd + 0.5)
+    if (legs.length === 0) continue
+    if (legs.length === r.legs.length) { out.push(r); continue }
+    const lostTail = legs[legs.length - 1] !== r.legs[r.legs.length - 1]
+    out.push(lostTail
+      ? { ...r, legs, readyAgainMinutes: legs[legs.length - 1].arrivalMinutes, closesBlock: true }
+      : { ...r, legs })
+  }
+  return out
 }
 
 // ── empresa and depot of each generated block ────────────────────────────────

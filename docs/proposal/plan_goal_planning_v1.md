@@ -1,7 +1,7 @@
 # Plano — Planejamento por meta (frota ou km)
 
-**Status: etapas 0 a 3 feitas (2026-11-28); próxima, etapa 4 (frequência combinada por tronco e
-modo desbaste).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
+**Status: etapas 0 a 3 feitas (2026-11-28). Etapa 4a feita (primeira e última viagem fixas); próxima, 4b
+(frequência combinada por tronco).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
 
 Convenções: comentários em snippets TS em inglês; texto em pt-BR; minutos do dia operacional
 (`> 1440` = madrugada seguinte); "faixa" = intervalo do dia com frota constante numa linha
@@ -55,10 +55,9 @@ posterior, que o usuário roda se quiser.
 
 - Meta combinada (frota e km ao mesmo tempo, ou frota com teto de km).
 - Otimização dos blocos depois da geração: é o solver, chamado pelo usuário (ver seção 7.5).
-- Frequência combinada por tronco comum (linhas variantes ou trechos compartilhados): entra como
-  melhoria do custo na etapa 4.
-- Modo "desbaste" (tirar viagens mantendo os horários atuais o mais perto possível): a primeira
-  versão regenera a linha inteira. Fica para a etapa 4.
+- Modo "desbaste" (tirar viagens do quadro atual mantendo os demais horários): descartado. Uma
+  geração nova é uma OSO nova. O motor se concentra na meta e na frequência, e não tenta preservar
+  os horários da OSO atual. Só a abertura e o fechamento de cada ponta ficam fixos (seção 16).
 
 ---
 
@@ -507,7 +506,8 @@ primeira versão: a meta fica registrada no log de geração de cada linha.
 | 1 | Análise da meta de frota (frota por frequência, curva, alavancas, custo, seleção, filtro de empresas) e passos 1–2 da tela | Feita: `GET :id/goal/options`, `POST :id/goal/analyze`, tela `/transit/vehicle-plan/[id]/goal` |
 | 2 | Geração no plano rascunho (blocos com empresa e garagem) + verificação + "otimizar após" | Feita: `POST :id/goal/generate`, `goal-generation.ts`, passo 3 da tela |
 | 3 | Meta de km (filtros de faixa) e aumentos | Feita: os quatro tipos de meta na análise, na geração e na tela |
-| 4 | Frequência combinada por tronco no custo; modo desbaste | Sugestão mais fina, menos divergência da OSO |
+| 4a | Primeira e última viagem fixas (seção 16.1) | Feita: a geração mantém a abertura e o fechamento de cada ponta |
+| 4b | Frequência combinada por tronco, detectado automaticamente (seção 16.2) | Sugestão que enxerga o corredor, não só a linha |
 
 Testes: a análise é pura e cabe em spec com planos sintéticos (frota por frequência, curva,
 seleção, linhas sem demanda, marco bloqueando alavanca, linha de duas empresas). A etapa 2 pode
@@ -630,3 +630,44 @@ análise e a geração usam a mesma medida. Com isso:
 - nenhum vão gerado passa do intervalo previsto para a faixa;
 - a meta de −15% fora do pico gerou −14,7% (antes −16,2%). O pico medido do plano de dia útil foi
   de 178 para 175.
+
+## 16. Etapa 4
+
+### 16.1 Primeira e última viagem fixas
+
+A linha gerada é uma OSO nova: os horários entre a abertura e o fechamento saem do ciclo e da
+frequência da meta. A abertura e o fechamento do serviço são os horários mais sensíveis, então a
+geração os mantém exatamente como estão no plano:
+
+- **Início:** a primeira viagem da linha no dia fica fixa, no sentido em que sai. A primeira viagem
+  do outro sentido só fica fixa se for um carro iniciando naquela ponta, ou seja, a primeira viagem
+  da linha num bloco. Se for só a volta de um carro que fez a ida, ela sai do ciclo.
+- **Fim:** a última viagem da linha no dia fica fixa, no sentido dela. A última do outro sentido só
+  fica fixa se for um carro encerrando naquela ponta, ou seja, a última viagem da linha num bloco.
+  Se depois dela o carro ainda volta, ela sai do ciclo.
+
+Os blocos do plano atual decidem se uma viagem abre ou fecha um carro. As viagens fixas entram na
+geração como âncoras de horário exato, e a frequência da faixa se ajusta entre elas.
+
+Implementação (`goalLineEnds`, `trimRoundsToService`):
+- A geração começa pela primeira viagem do dia, no sentido dela, e termina na última. Antes,
+  começava sempre na primeira ida e terminava na última volta.
+- Cada viagem fixa é uma âncora de ±0,4 min, para que a alocação nos blocos não a desloque para outro
+  minuto.
+- O carro que inicia na outra ponta vira um reforço do gerador. A perna que cairia antes do início do
+  dia é removida, e sobra a viagem daquela ponta. O fechamento na outra ponta é o espelho disso: a
+  perna depois do fim é removida e o carro recolhe dali.
+
+Resultado na meta de −15% fora do pico: em todas as linhas geradas, a primeira e a última viagem do
+dia ficaram iguais às do plano. A abertura na outra ponta também se manteve (308 ida 05:00, 410 volta
+05:00, A10 volta 05:12, C01 ida 05:30). O resto segue o ciclo. Km: −14,1% contra −15% previstos.
+
+### 16.2 Frequência combinada por tronco
+
+Linhas que fazem juntas um trecho relevante do caminho (variantes como 206, 206B e 206C, ou o
+mesmo corredor) servem o mesmo passageiro nesse trecho. O motor detecta o tronco sozinho, pela
+sequência de localidades das rotas no mesmo sentido. O custo passa a considerar a frequência e a
+ocupação do trecho comum: um corte compensado por outra linha do tronco sai mais barato, e cortes
+que somados esvaziam o corredor saem mais caros. A tela mostra o tronco na linha. Um cadastro
+manual só entra se a dedução errar em casos reais.
+

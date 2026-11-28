@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   integerHeadwayCycle, goalGenerationWindows, distributeDepots, buildGoalLineAdds, totalCycleMinutes, repairFragment,
-  generateRounds, assignRoundsToBlocks, DEFAULT_MANEUVER_MARGIN_MINUTES,
+  generateRounds, assignRoundsToBlocks, DEFAULT_MANEUVER_MARGIN_MINUTES, goalLineEnds, trimRoundsToService,
   type GenWindow, type GoalBand,
 } from '@nyx/schemas'
 
@@ -122,5 +122,35 @@ describe('goal generation — blocks of other lines', () => {
       intervals: [],
     })
     expect(r.adds).toEqual([])
+  })
+})
+
+describe('goal generation — first and last trips', () => {
+  const t = (direction: 'OUTBOUND' | 'INBOUND', departureMinutes: number, blockId: string) => ({ direction, departureMinutes, blockId })
+  const keptAt = (ends: ReturnType<typeof goalLineEnds>) => ends!.anchors.map(a => `${a.direction[0]}${Math.round(a.from + 0.4)}`).sort()
+
+  it('keeps the first and last trips, and the other end only where a car starts or ends there', () => {
+    // b1 starts at the outbound end at 05:00; its 05:45 inbound is just its return
+    const plain = goalLineEnds([t('OUTBOUND', 300, 'b1'), t('INBOUND', 345, 'b1'), t('OUTBOUND', 390, 'b1'), t('INBOUND', 1300, 'b1')])!
+    expect([plain.opStart, plain.opEnd, plain.firstDirection, plain.lastDirection]).toEqual([300, 1300, 'OUTBOUND', 'INBOUND'])
+    expect(keptAt(plain)).toEqual(['I1300', 'O300'])
+
+    // b2 starts at the inbound end at 05:20 and b1 ends at the outbound end at 22:00
+    const both = goalLineEnds([
+      t('OUTBOUND', 300, 'b1'), t('INBOUND', 320, 'b2'), t('INBOUND', 345, 'b1'), t('OUTBOUND', 1320, 'b1'),
+      t('OUTBOUND', 1260, 'b2'), t('INBOUND', 1305, 'b2'),
+    ])!
+    expect(keptAt(both)).toEqual(['I1305', 'I320', 'O1320', 'O300'].sort())
+  })
+
+  it('leaves a car starting at the other end with its lone leg there', () => {
+    const seed = [win(5, 8, 2)]
+    const ends = goalLineEnds([t('OUTBOUND', 300, 'b1'), t('INBOUND', 310, 'b2'), t('INBOUND', 470, 'b1')])!
+    const { rounds } = generateRounds(seed, ends.opStart, ends.opEnd, ends.firstDirection, ends.lastDirection, ends.anchors)
+    const trimmed = trimRoundsToService(rounds, ends.opStart, ends.opEnd)
+    const legs = trimmed.flatMap(r => r.legs)
+    expect(Math.min(...legs.map(l => l.departureMinutes))).toBeCloseTo(300)
+    expect(legs.some(l => l.direction === 'INBOUND' && Math.abs(l.departureMinutes - 310) < 0.5)).toBe(true)
+    expect(Math.max(...legs.map(l => l.departureMinutes))).toBeCloseTo(470, 0)
   })
 })

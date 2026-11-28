@@ -978,7 +978,7 @@ function applyAnchors(
       warnings.push(`Marco "${a.label}": nenhuma viagem de ${DIR_LABEL_INTERNAL[a.direction]} gerada`)
       continue
     }
-    const covering = times.findIndex(t => t != null && t >= lo && t <= hi)
+    const covering = times.findIndex(t => t != null && t >= lo - 1e-6 && t <= hi + 1e-6)
     if (covering !== -1) { pin(rounds[covering].id, a); continue }
 
     const distance = (t: number | null) => t == null ? Infinity : t < lo ? lo - t : t > hi ? t - hi : 0

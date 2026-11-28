@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   vehiclePlanGoalSchema, vehiclePlanGoalGenerateSchema, buildGoalContext, suggestGoalLevers, evaluateGoal,
   lineVehicleCapacity, goalSeedWindows, goalBandSplits, goalGenerationWindows, assignBlockBranches, distributeDepots, buildGoalLineAdds,
-  generateRounds, assignRoundsToBlocks, routeStopFractions, repairFragment, DEFAULT_MANEUVER_MARGIN_MINUTES, GOAL_NO_BRANCH,
+  generateRounds, assignRoundsToBlocks, goalLineEnds, trimRoundsToService, routeStopFractions, repairFragment, DEFAULT_MANEUVER_MARGIN_MINUTES, GOAL_NO_BRANCH,
   type VehiclePlanGoal, type GoalContext, type GoalLever, type GoalEvaluation, type GoalWindowChange,
   type GoalBlockInput, type GoalLineInput, type GoalRouteRef, type LineGenMetrics, type LineVehicleTypes,
   type Direction, type GenAnchor, type VehiclePlanDiff, type GoalKind,
@@ -144,7 +144,7 @@ export class VehiclePlanGoalService {
       }),
       this.prisma.transitTrip.findMany({
         where:  { vehiclePlanId: planId, route: { lineId: { in: lineIds } } },
-        select: { id: true, departureMinutes: true, route: { select: { lineId: true, direction: true } } },
+        select: { id: true, departureMinutes: true, route: { select: { lineId: true, direction: true } }, blockTrips: { select: { vehicleBlockId: true }, take: 1 } },
       }),
       this.prisma.vehicleBlock.findMany({
         where:  { vehiclePlanId: planId, blockTrips: { some: { trip: { route: { lineId: { in: lineIds } } } } } },
@@ -208,10 +208,10 @@ export class VehiclePlanGoalService {
       if (sameDay.length === 0) { skip('Sem viagens no plano'); continue }
       result.keptAfterMidnight += lineTrips.length - sameDay.length
 
-      const depOf   = (dir: Direction) => sameDay.filter(t => t.route.direction === dir).map(t => t.departureMinutes)
-      const outDeps = depOf('OUTBOUND'), inDeps = depOf('INBOUND')
-      const opStart = Math.min(...(outDeps.length ? outDeps : sameDay.map(t => t.departureMinutes)))
-      const opEnd   = Math.max(...(inDeps.length ? inDeps : sameDay.map(t => t.departureMinutes)))
+      // the new OSO keeps the day's first and last trips, and the other end's opening and closing
+      // when a car starts or ends there (goalLineEnds)
+      const ends = goalLineEnds(sameDay.map(t => ({ direction: t.route.direction, departureMinutes: t.departureMinutes, blockId: t.blockTrips[0]?.vehicleBlockId ?? null })))!
+      const { opStart, opEnd } = ends
 
       // marcos → anchors, of the day type the line's data comes from, measured on the generation's routes
       const reqDayTypeId = input.dayTypeCode === planCode ? plan.dayTypeId : plan.baseDayTypeId
@@ -231,7 +231,9 @@ export class VehiclePlanGoalService {
       const cuts = new Map(levers.filter(l => l.lineId === lineId).map(l => [l.bandIndex, l.cut]))
       const seed = goalSeedWindows(input.metrics, input.dayTypeCode, input.capacity, splits)
       const { windows, changes } = goalGenerationWindows(seed, line.bands, cuts)
-      const { rounds, warnings } = generateRounds(windows, opStart, opEnd, 'OUTBOUND', 'INBOUND', anchors)
+      const generated = generateRounds(windows, opStart, opEnd, ends.firstDirection, ends.lastDirection, [...ends.anchors, ...anchors])
+      const rounds    = trimRoundsToService(generated.rounds, opStart, opEnd)
+      const warnings  = generated.warnings
       const blocks = assignRoundsToBlocks(rounds, DEFAULT_MANEUVER_MARGIN_MINUTES)
       if (blocks.length === 0) { skip('O gerador não produziu viagens — revise as janelas de ciclo da linha'); continue }
 
@@ -262,7 +264,9 @@ export class VehiclePlanGoalService {
       diff.adds.push(...built.adds)
       diff.blockUpdates.push(...built.blockUpdates)
 
-      const lineWarnings = [...warnings.filter(w => !w.startsWith('Última viagem (')), ...built.warnings]
+      // the closing pass and the first/last-trip anchors are the goal's own rule, not news to the user
+      const ownRule = (w: string) => w.startsWith('Última viagem (') || /^Reforço inserido para o marco "(Primeira|Última) viagem/.test(w)
+      const lineWarnings = [...warnings.filter(w => !ownRule(w)), ...built.warnings]
       result.lines.push({ lineId, code: line.code, trips: built.trips, blocks: blocks.length, changes, warnings: lineWarnings })
       logs.push({
         lineId, dayTypeCode: input.dayTypeCode,
