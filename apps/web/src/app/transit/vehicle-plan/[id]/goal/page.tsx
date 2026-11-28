@@ -5,13 +5,13 @@
 // lever is re-evaluated here with the same pure functions (evaluateGoal). Generating rewrites the
 // lines with cuts in the plan (a draft); optimizing afterwards is optional.
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, isFleetGoal, isReduceGoal,
+  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, isFleetGoal, isReduceGoal, trunkRoles, alignerStretch,
   type VehiclePlanGoal, type VehiclePlanGoalInput, type GoalContext, type GoalLever, type GoalEvaluation,
-  type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange, type GoalKind, type GoalKmWindow,
+  type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange, type GoalKind, type GoalKmWindow, type GoalTrunk,
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
@@ -25,7 +25,7 @@ import { useTopbarActions } from '@/components/layout/topbar-actions-context'
 import { useShortcut } from '@/lib/keywatch'
 import { useToast } from '@/lib/toast-context'
 import { useConfirm } from '@/lib/confirm-context'
-import { apiFetch } from '@/lib/auth'
+import { apiFetch, getToken } from '@/lib/auth'
 import { Icons } from '@/lib/icons'
 import { extractError, cn } from '@/lib/utils'
 
@@ -42,6 +42,7 @@ interface GoalAnalysis {
   context:    GoalContext
   levers:     GoalLever[]
   evaluation: GoalEvaluation
+  trunks:     GoalTrunk[]
 }
 
 interface GoalGenerationResult {
@@ -53,12 +54,43 @@ interface GoalGenerationResult {
   kmAfter:   number
   kmTarget:  number | null
   reached:   boolean
-  lines:     { lineId: string; code: string; trips: number; blocks: number; changes: GoalWindowChange[]; warnings: string[] }[]
+  lines:     { lineId: string; code: string; trips: number; blocks: number; changes: GoalWindowChange[]; warnings: string[]; interleaved: { partnerCode: string; moved: number }[] }[]
   skipped:   { lineId: string; code: string; reason: string }[]
   keptAfterMidnight: number
   fragments: number
   warnings:  string[]
 }
+
+type GenerationLine = GoalGenerationResult['lines'][number]
+type GenerationSkip = GoalGenerationResult['skipped'][number]
+type GenerationStage = 'load' | 'lines' | 'fragments' | 'write' | 'verify'
+
+// what the generation job streams (VehiclePlanGoalJobsService)
+type GenerationEvent =
+  | { type: 'stage'; stage: GenerationStage; label: string }
+  | { type: 'line'; index: number; total: number; line?: GenerationLine; skipped?: GenerationSkip }
+  | { type: 'write'; label: string; done: number; total: number }
+  | { type: 'done'; result: GoalGenerationResult }
+  | { type: 'error'; message: string }
+
+interface GenerationProgress {
+  stage:   GenerationStage
+  index:   number
+  total:   number
+  lines:   GenerationLine[]
+  skipped: GenerationSkip[]
+  // where the write is (applyDiff) — the longest stage
+  write:   { label: string; done: number; total: number } | null
+  error:   string | null
+}
+
+const STAGES: { stage: GenerationStage; label: string }[] = [
+  { stage: 'load',      label: 'Carregando o plano' },
+  { stage: 'lines',     label: 'Gerando as linhas' },
+  { stage: 'fragments', label: 'Ajustando os carros de outras linhas' },
+  { stage: 'write',     label: 'Gravando no plano' },
+  { stage: 'verify',    label: 'Verificando a meta' },
+]
 
 interface FormState {
   kind:                  GoalKind
@@ -139,6 +171,11 @@ export default function VehiclePlanGoalPage() {
   const [isPending, setIsPending] = useState(false)
   const [optimizeAfter, setOptimizeAfter] = useState(false)
   const [generation, setGeneration]       = useState<GoalGenerationResult | null>(null)
+  const [progress, setProgress]           = useState<GenerationProgress | null>(null)
+  // trunks the planner unchecked (`${lineId}|${partnerLineId}`) — the rest are interleaved
+  const [rejectedTrunks, setRejectedTrunks] = useState<string[]>([])
+  const streamRef = useRef<EventSource | null>(null)
+  useEffect(() => () => streamRef.current?.close(), [])
 
   const { data: options } = useQuery<GoalOptions>({
     queryKey: ['transit', 'vehicle-plan', id, 'goal-options'],
@@ -154,6 +191,30 @@ export default function VehiclePlanGoalPage() {
     () => (analysis ? evaluateGoal(analysis.context, analysis.goal, activeLevers) : null),
     [analysis, activeLevers],
   )
+
+  // the trunks touching a line the generation regenerates, with who fits into whom
+  const trunkRows = useMemo(() => {
+    if (!analysis) return []
+    const regenerated = new Set(activeLevers.map(l => l.lineId).filter(id => {
+      const line = analysis.context.lines.find(l => l.lineId === id)
+      return line && !line.alerts.includes('NO_CYCLE') && !line.alerts.includes('ONE_WAY')
+    }))
+    const departures = (id: string) => analysis.context.lines.find(l => l.lineId === id)?.bands.reduce((s, b) => s + b.departures, 0) ?? 0
+    return analysis.trunks.flatMap(trunk => {
+      const roles = trunkRoles(trunk, regenerated, departures)
+      if (!roles) return []
+      const code = (id: string) => (id === trunk.lineId ? trunk.code : trunk.partnerCode)
+      return [{
+        key:          `${trunk.lineId}|${trunk.partnerLineId}`,
+        trunk,
+        aligner:      code(roles.aligner),
+        base:         code(roles.base),
+        baseRegenerated: regenerated.has(roles.base),
+        stretch:      alignerStretch(trunk, roles.aligner),
+      }]
+    })
+  }, [analysis, activeLevers])
+  const confirmedTrunks = trunkRows.filter(r => !rejectedTrunks.includes(r.key))
 
   const branchAbbr = (key: string) =>
     key === GOAL_NO_BRANCH ? 'Sem empresa' : options?.branches.find(b => b.id === key)?.abbr ?? key.slice(0, 6)
@@ -173,6 +234,8 @@ export default function VehiclePlanGoalPage() {
       setExcludedLines([])
       setSubstituteLines([])
       setGeneration(null)
+      setProgress(null)
+      setRejectedTrunks([])
     } finally {
       setIsPending(false)
     }
@@ -186,6 +249,8 @@ export default function VehiclePlanGoalPage() {
     setExcludedLines([])
     setSubstituteLines([])
     setGeneration(null)
+    setProgress(null)
+    setRejectedTrunks([])
   }
 
   // step 3 — rewrites the lines with cuts in the plan; the analysis is stale afterwards
@@ -198,6 +263,7 @@ export default function VehiclePlanGoalPage() {
       title:        `Gerar tabelas de ${lines.length} linha(s)?`,
       description:  `${lines.map(l => l.code).join(', ')} serão regeneradas inteiras neste plano e ficarão divergentes da OSO para revisão.`
         + (flagged.length > 0 ? ` Com alerta: ${flagged.map(l => l.code).join(', ')} (blocos travados, grupos, viagens fora do gerador ou fluxo assimétrico).` : '')
+        + (confirmedTrunks.length > 0 ? ` Intercalação: ${confirmedTrunks.map(r => `${r.aligner} no ${r.base}`).join(', ')}.` : '')
         + (optimizeAfter ? ' Depois, o solver será iniciado neste plano.' : ''),
       confirmLabel: 'Gerar',
       variant:      'safeConfirm',
@@ -205,11 +271,24 @@ export default function VehiclePlanGoalPage() {
     if (!ok) return
 
     setIsPending(true)
+    setGeneration(null)
+    setProgress({ stage: 'load', index: 0, total: lineIds.length, lines: [], skipped: [], write: null, error: null })
     try {
-      const res  = await apiFetch(`/transit/vehicle-plan/${id}/goal/generate`, { method: 'POST', body: JSON.stringify({ goal: analysis.goal, levers: activeLevers }) })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) { toast.error(extractError(json, 'Erro ao gerar')); return }
-      const result = json as GoalGenerationResult
+      const jobId = crypto.randomUUID()
+      const res   = await apiFetch(`/transit/vehicle-plan/${id}/goal/generate/start`, {
+        method: 'POST',
+        body:   JSON.stringify({
+          jobId, goal: analysis.goal, levers: activeLevers,
+          interleave: confirmedTrunks.map(r => ({ lineId: r.trunk.lineId, partnerLineId: r.trunk.partnerLineId })),
+        }),
+      })
+      if (!res.ok) {
+        toast.error(extractError(await res.json().catch(() => ({})), 'Erro ao gerar'))
+        setProgress(null)
+        return
+      }
+      const result = await followGeneration(jobId)
+      if (!result) return
       setGeneration(result)
       setAnalysis(null)
       setLevers([])
@@ -233,6 +312,36 @@ export default function VehiclePlanGoalPage() {
     } finally {
       setIsPending(false)
     }
+  }
+
+  // the job's progress until it ends — the result, or null when it failed (the error stays shown)
+  function followGeneration(jobId: string): Promise<GoalGenerationResult | null> {
+    return new Promise(resolve => {
+      streamRef.current?.close()
+      const es = new EventSource(`/api/transit/vehicle-plan/${id}/goal/generate/stream?jobId=${jobId}&token=${encodeURIComponent(getToken())}`)
+      streamRef.current = es
+      const fail = (message: string) => {
+        es.close()
+        setProgress(p => (p ? { ...p, error: message } : p))
+        toast.error(message)
+        resolve(null)
+      }
+      es.onmessage = ev => {
+        const msg = JSON.parse(ev.data) as GenerationEvent
+        if (msg.type === 'stage') setProgress(p => (p ? { ...p, stage: msg.stage } : p))
+        if (msg.type === 'line') {
+          setProgress(p => p && {
+            ...p, index: msg.index, total: msg.total,
+            lines:   msg.line    ? [...p.lines, msg.line]       : p.lines,
+            skipped: msg.skipped ? [...p.skipped, msg.skipped]  : p.skipped,
+          })
+        }
+        if (msg.type === 'write') setProgress(p => (p ? { ...p, write: { label: msg.label, done: msg.done, total: msg.total } } : p))
+        if (msg.type === 'done') { es.close(); setProgress(null); resolve(msg.result) }
+        if (msg.type === 'error') fail(msg.message)
+      }
+      es.onerror = () => fail('Conexão com a geração perdida — confira o plano antes de gerar de novo')
+    })
   }
 
   function toggleLine(lineId: string) {
@@ -313,6 +422,7 @@ export default function VehiclePlanGoalPage() {
         lineOptions={lineOptions} branchOptions={branchOptions}
       />
 
+      {progress && <GenerationProgressPanel progress={progress} onClose={() => setProgress(null)} />}
       {generation && <GenerationResult result={generation} onOpenPlan={backToPlan} />}
 
       {analysis && evaluation && (
@@ -325,6 +435,13 @@ export default function VehiclePlanGoalPage() {
             onGenerate={generate}
             isPending={isPending}
           />
+          {trunkRows.length > 0 && (
+            <TrunkPanel
+              rows={trunkRows}
+              rejected={rejectedTrunks}
+              onToggle={key => setRejectedTrunks(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))}
+            />
+          )}
           <GoalSummary evaluation={evaluation} goal={analysis.goal} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
           <LeverList
             context={analysis.context}
@@ -788,6 +905,99 @@ function GenerationBar({ canGenerate, isDraft, optimizeAfter, onToggleOptimize, 
   )
 }
 
+const DIRECTION_LABEL: Record<string, string> = { OUTBOUND: 'ida', INBOUND: 'volta', CIRCULAR: 'circular' }
+
+function TrunkPanel({ rows, rejected, onToggle }: {
+  rows: { key: string; aligner: string; base: string; baseRegenerated: boolean; stretch: { direction: string; stops: string[] } }[]
+  rejected: string[]
+  onToggle: (key: string) => void
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border px-4 py-3">
+      <div className="flex flex-col">
+        <span className="text-sm font-medium">Intercalação</span>
+        <span className="text-xs text-muted-foreground">
+          Linhas com paradas cadastradas em comum. A geração desloca as partidas de uma para passar entre as da outra no trecho comum. Desmarque o que não deve ser intercalado.
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1 text-sm">
+        {rows.map(r => (
+          <li key={r.key} className={cn('flex flex-wrap items-center gap-2', rejected.includes(r.key) && 'opacity-50')}>
+            <input type="checkbox" checked={!rejected.includes(r.key)} onChange={() => onToggle(r.key)} className="h-4 w-4 accent-current cursor-pointer" />
+            <span><span className="font-semibold">{r.aligner}</span> se encaixa no <span className="font-semibold">{r.base}</span></span>
+            <span className="text-xs text-muted-foreground">
+              {r.stretch.stops.join(' → ')} ({DIRECTION_LABEL[r.stretch.direction] ?? r.stretch.direction} do {r.aligner})
+              {' · '}{r.baseRegenerated ? `o ${r.base} é gerado primeiro` : `o ${r.base} mantém os horários atuais`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function GenerationProgressPanel({ progress, onClose }: { progress: GenerationProgress; onClose: () => void }) {
+  const current = STAGES.findIndex(s => s.stage === progress.stage)
+  const write   = progress.stage === 'write' ? progress.write : null
+  const pct     = progress.stage === 'lines'
+    ? (progress.total > 0 ? Math.round(progress.index / progress.total * 100) : 0)
+    : write && write.total > 0 ? Math.round(write.done / write.total * 100) : null
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold">Gerando tabelas</h2>
+        {progress.error && (
+          <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={onClose}>Fechar</Button>
+        )}
+      </div>
+      <ol className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+        {STAGES.map((s, i) => {
+          const failed = progress.error != null && i === current
+          const done   = i < current
+          return (
+            <li key={s.stage} className={cn('flex items-center gap-1.5', i > current && 'text-muted-foreground', failed && 'text-destructive')}>
+              {failed ? <Icons.AlertCircle className="w-3.5 h-3.5" />
+                : done ? <Icons.CheckCircle className="w-3.5 h-3.5 text-emerald-500" />
+                : i === current ? <Icons.Loader2 className="w-3.5 h-3.5 animate-spin" />
+                : <span className="w-3.5 h-3.5 rounded-full border border-border" />}
+              {s.label}
+              {s.stage === 'lines' && i <= current && <span className="text-muted-foreground tabular-nums">({progress.index} de {progress.total})</span>}
+            </li>
+          )
+        })}
+      </ol>
+      {write && (
+        <p className="text-xs text-muted-foreground tabular-nums">
+          {write.label}{write.total > 0 && ` (${write.done} de ${write.total})`}
+        </p>
+      )}
+      {pct != null && !progress.error && (
+        <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
+          <div className="h-full bg-primary transition-all duration-300" style={{ width: `${pct}%` }} />
+        </div>
+      )}
+      {progress.error && <p className="text-sm text-destructive">{progress.error}</p>}
+      {(progress.lines.length > 0 || progress.skipped.length > 0) && (
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {progress.lines.map(l => (
+            <span key={l.lineId} className="rounded-sm border border-border px-2 py-0.5 tabular-nums"
+              title={[`${l.trips} viagens em ${l.blocks} carros`, ...l.warnings].join('\n')}>
+              <span className="font-semibold">{l.code}</span>
+              <span className="text-muted-foreground"> · {l.trips} viagens · {l.blocks} carros</span>
+              {l.warnings.length > 0 && <Icons.AlertTriangle className="inline w-3 h-3 ml-1 text-yellow-600 dark:text-yellow-300" />}
+            </span>
+          ))}
+          {progress.skipped.map(sk => (
+            <span key={sk.lineId} className="rounded-sm border border-yellow-500/40 px-2 py-0.5 text-yellow-700 dark:text-yellow-300" title={sk.reason}>
+              <span className="font-semibold">{sk.code}</span> · não gerada
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult; onOpenPlan: () => void }) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
@@ -837,8 +1047,11 @@ function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult
                   </div>
                 ))}
               </td>
-              <td className="px-2 py-1.5 text-xs text-yellow-700 dark:text-yellow-300">
-                {l.warnings.map(w => <div key={w}>{w}</div>)}
+              <td className="px-2 py-1.5 text-xs">
+                {l.interleaved.map(i => (
+                  <div key={i.partnerCode} className="text-muted-foreground">Intercalada no {i.partnerCode}: {i.moved} volta(s) deslocada(s)</div>
+                ))}
+                {l.warnings.map(w => <div key={w} className="text-yellow-700 dark:text-yellow-300">{w}</div>)}
               </td>
             </tr>
           ))}

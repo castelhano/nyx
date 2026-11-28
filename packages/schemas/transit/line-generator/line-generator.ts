@@ -1061,15 +1061,20 @@ export function assignRoundsToBlocks(
   for (const round of rounds) {
     const anchorDep = round.legs[0].departureMinutes
 
+    // the vehicle must be where the round starts: a round's first leg leaves from where the block's
+    // last leg arrived — the opposite direction (a lone leg starting at the other end opens a block)
+    const lastDirection = (ob: OpenBlock) => { const r = ob.block.rounds[ob.block.rounds.length - 1]; return r.legs[r.legs.length - 1].direction }
+    const there = (ob: OpenBlock) => round.legs[0].direction === 'CIRCULAR' || lastDirection(ob) !== round.legs[0].direction
+
     let chosen: OpenBlock | null = null
     for (const ob of open) {
-      if (!ob.closed && ob.availableFrom <= anchorDep && (!chosen || ob.availableFrom > chosen.availableFrom)) chosen = ob
+      if (!ob.closed && there(ob) && ob.availableFrom <= anchorDep && (!chosen || ob.availableFrom > chosen.availableFrom)) chosen = ob
     }
 
     if (!chosen) {
       for (const ob of open) {
         // a round covering a service requirement only waits as long as it stays in its window
-        if (!ob.closed && ob.availableFrom > anchorDep && ob.availableFrom - anchorDep <= Math.min(maneuverMarginMinutes, round.slack?.late ?? Infinity)) {
+        if (!ob.closed && there(ob) && ob.availableFrom > anchorDep && ob.availableFrom - anchorDep <= Math.min(maneuverMarginMinutes, round.slack?.late ?? Infinity)) {
           if (!chosen || ob.availableFrom < chosen.availableFrom) chosen = ob
         }
       }

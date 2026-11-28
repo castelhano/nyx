@@ -1,7 +1,7 @@
 # Plano — Planejamento por meta (frota ou km)
 
-**Status: etapas 0 a 3 feitas (2026-11-28). Etapa 4a feita (primeira e última viagem fixas); próxima, 4b
-(frequência combinada por tronco).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
+**Status: etapas 0 a 3 feitas (2026-11-28). Etapas 4a a 4c feitas (viagens fixas, progresso da geração e
+intercalação); próxima, 4d (frequência combinada do tronco no custo).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
 
 Convenções: comentários em snippets TS em inglês; texto em pt-BR; minutos do dia operacional
 (`> 1440` = madrugada seguinte); "faixa" = intervalo do dia com frota constante numa linha
@@ -507,7 +507,9 @@ primeira versão: a meta fica registrada no log de geração de cada linha.
 | 2 | Geração no plano rascunho (blocos com empresa e garagem) + verificação + "otimizar após" | Feita: `POST :id/goal/generate`, `goal-generation.ts`, passo 3 da tela |
 | 3 | Meta de km (filtros de faixa) e aumentos | Feita: os quatro tipos de meta na análise, na geração e na tela |
 | 4a | Primeira e última viagem fixas (seção 16.1) | Feita: a geração mantém a abertura e o fechamento de cada ponta |
-| 4b | Frequência combinada por tronco, detectado automaticamente (seção 16.2) | Sugestão que enxerga o corredor, não só a linha |
+| 4b | Progresso da geração (16.4) | Feita: a tela mostra a etapa, as linhas prontas e o andamento da gravação |
+| 4c | Tronco pelas paradas cadastradas e intercalação confirmada pelo planejador (16.2, 16.3) | Feita: a geração mantém as linhas do tronco intercaladas |
+| 4d | Frequência combinada do tronco no custo (16.2) | Sugestão que enxerga o trecho comum |
 
 Testes: a análise é pura e cabe em spec com planos sintéticos (frota por frequência, curva,
 seleção, linhas sem demanda, marco bloqueando alavanca, linha de duas empresas). A etapa 2 pode
@@ -662,12 +664,79 @@ Resultado na meta de −15% fora do pico: em todas as linhas geradas, a primeira
 dia ficaram iguais às do plano. A abertura na outra ponta também se manteve (308 ida 05:00, 410 volta
 05:00, A10 volta 05:12, C01 ida 05:30). O resto segue o ciclo. Km: −14,1% contra −15% previstos.
 
-### 16.2 Frequência combinada por tronco
+### 16.2 Tronco pelas paradas cadastradas
 
-Linhas que fazem juntas um trecho relevante do caminho (variantes como 206, 206B e 206C, ou o
-mesmo corredor) servem o mesmo passageiro nesse trecho. O motor detecta o tronco sozinho, pela
-sequência de localidades das rotas no mesmo sentido. O custo passa a considerar a frequência e a
-ocupação do trecho comum: um corte compensado por outra linha do tronco sai mais barato, e cortes
-que somados esvaziam o corredor saem mais caros. A tela mostra o tronco na linha. Um cadastro
-manual só entra se a dedução errar em casos reais.
+O tronco vem das paradas cadastradas nas rotas, não do traçado do mapa. Inferir pelo mapa não acerta
+o sentido do fluxo, e as linhas que o planejador intercala hoje (308 e 308B, por exemplo) são as que
+têm paradas cadastradas. Duas linhas formam tronco quando as rotas, no mesmo sentido, passam por
+pelo menos duas paradas cadastradas em comum, na mesma ordem. O trecho comum vai da primeira à
+última parada compartilhada.
+
+Duas coisas usam o tronco:
+
+1. **Intercalação na geração (16.3), primeiro.** É o que o planejador faz hoje à mão, e a geração
+   desfaz.
+2. **Frequência combinada no custo, depois.** Um corte compensado pela linha parceira sai mais
+   barato; cortes que somados esvaziam o trecho comum saem mais caros.
+
+### 16.3 Intercalação
+
+Depois da análise, a tela lista os troncos das linhas que serão geradas: o par, o trecho comum e
+quem se encaixa em quem. Cada par vem marcado e o planejador desmarca o que estiver equivocado.
+
+Na geração, uma linha com par confirmado tem as partidas deslocadas para que, no trecho comum, as
+passagens caiam entre as da linha parceira:
+
+- A passagem pela primeira parada comum é a partida mais o tempo até ela: a fração da parada na rota
+  (`routeStopFractions`) vezes a duração da viagem.
+- As passagens da parceira são convertidas para o horário de partida da linha, ou seja, o horário em
+  que a linha teria de partir para passar junto. Com várias parceiras, entra a união delas.
+- Em cada intervalo da parceira, as passagens da linha que caem nele são distribuídas por igual. Com
+  frequências iguais, isso dá o meio do intervalo.
+- Uma partida só se desloca até meio intervalo próprio. A primeira e a última viagem fixas (16.1) e
+  os marcos não se movem.
+- Se a parceira não é regenerada, a linha se encaixa nos horários atuais dela. Se as duas são, gera
+  primeiro a de mais partidas e a outra se encaixa nela.
+
+### 16.4 Progresso da geração
+
+A geração passa a ser um job com progresso por SSE, no mesmo padrão do gerador de escalas
+(`start` + `stream?jobId`). A tela mostra:
+
+- a etapa atual: carregar o plano, gerar as linhas, ajustar os carros de outras linhas, gravar e
+  verificar;
+- as linhas conforme ficam prontas (viagens, carros, faixas alteradas, avisos), com a contagem
+  "n de N";
+- o resultado ao final, como hoje.
+
+### 16.5 Resultado das etapas 4b e 4c
+
+**Progresso.** O job (`VehiclePlanGoalJobsService`) transmite as etapas, cada linha pronta ou
+pulada e o andamento da gravação. Na meta de −15% fora do pico, as 29 linhas ficam prontas em 0,1 s.
+A gravação leva cerca de 11 s, e por isso reporta as viagens incluídas de 50 em 50 (`applyDiff`
+recebeu um retorno de progresso opcional). Uma segunda geração no mesmo plano é recusada enquanto a
+primeira roda.
+
+**Intercalação.** No plano de dia útil, os troncos detectados pelas paradas cadastradas são 308B com
+308, 309, 313 e 340; 107 com 323; 203 com 204; 330 com 313; 410 com 308. Com uma meta que mexe só no
+308 e o par 308 × 308B confirmado:
+
+| | Passagens por Term Cpa 3, 05:00–07:45 |
+|---|---|
+| Original | 308 e 308B alternando a cada 9′ |
+| Gerado sem intercalação | 308 passando 3′ depois do 308B às 05:27, 05:48 e 06:06 |
+| Gerado com intercalação | alternando a cada 9′ até 07:15, como no original |
+
+Duas correções saíram desse teste:
+
+- **Carros que iniciam na outra ponta.** O 308 abre três carros em Cpa 3 (05:00, 05:18, 05:36). A
+  4a mantinha só o primeiro, e as idas seguintes só vinham com o ciclo, deixando um vão de 36′ no
+  início do pico. Agora, dentro de um ciclo da abertura na outra ponta, os vãos daquele sentido
+  ganham carros abrindo ali no intervalo da faixa (`fillOtherEnds`). O fechamento é o espelho disso.
+- **A alocação nos blocos olha a ponta.** Uma volta só segue um carro que terminou de onde ela sai.
+  Antes, uma viagem solta da outra ponta podia ir para um carro na ponta errada.
+
+A intercalação desloca a volta inteira. Quando a primeira perna é fixa (primeira viagem, marco), a
+segunda ainda pode atrasar, com mais espera no terminal, mas nunca adiantar. Antes da primeira
+passagem da parceira e depois da última, só a passagem mais próxima se move.
 

@@ -142,6 +142,66 @@ export function trimRoundsToService(rounds: GeneratedRound[], opStart: number, o
   return out
 }
 
+/** Cars starting (or ending) at the other end, beyond the one goalLineEnds keeps. The other
+ *  direction's legs come from the cycle, half a cycle behind: right after the other end opens they
+ *  still carry the lower frequency before it, and the direction has gaps until the cars come round.
+ *  Within a cycle of the other end's first opening, those gaps get lone legs at the band's headway —
+ *  the cars the plan pulls out at that end; the mirror at the end of the day, cars that recolhe from
+ *  there. */
+export function fillOtherEnds(rounds: GeneratedRound[], windows: GenWindow[], ends: GoalLineEnds): GeneratedRound[] {
+  const windowAt = (m: number) => windows.find(w => m / 60 >= w.from && m / 60 < w.to) ?? windows.find(w => m / 60 >= w.from && m / 60 <= w.to)
+  const headwayAt = (m: number) => {
+    const w = windowAt(m)
+    const cycle = w ? totalCycleMinutes(w) : 0
+    return w && w.fleetCount > 0 && cycle > 0 ? cycle / w.fleetCount : null
+  }
+  const lone = (direction: Direction, dep: number, closes: boolean): GeneratedRound | null => {
+    const w = windowAt(dep)
+    if (!w) return null
+    const minutes  = direction === 'INBOUND' ? w.inboundMinutes : w.outboundMinutes
+    const turnback = direction === 'INBOUND' ? w.inboundInterval : w.outboundInterval
+    const leg = { direction, departureMinutes: dep, arrivalMinutes: dep + minutes, isDeadrun: false }
+    return { id: crypto.randomUUID(), legs: [leg], readyAgainMinutes: leg.arrivalMinutes + turnback, ...(closes ? { closesBlock: true } : {}) }
+  }
+  const depsOf = (direction: Direction) => rounds.flatMap(r => r.legs).filter(l => l.direction === direction && !l.isDeadrun).map(l => l.departureMinutes)
+  const added: GeneratedRound[] = []
+
+  // within a cycle of the other end's opening (closing), every gap of that direction longer than
+  // 1.5 headways gets cars starting (ending) there at the headway
+  const fill = (direction: Direction, from: number, to: number, closes: boolean) => {
+    const deps = [...new Set([...depsOf(direction).filter(d => d >= from - 0.5 && d <= to + 0.5), from, to])].sort((a, b) => a - b)
+    for (let i = 0; i + 1 < deps.length; i++) {
+      const a = deps[i], b = deps[i + 1]
+      let t = a
+      for (let guard = 0; guard < 50; guard++) {
+        const h = headwayAt(t)
+        if (h == null || b - a <= 1.5 * h || t + h >= b - h / 2) break
+        t += h
+        const r = lone(direction, t, closes)
+        if (r) added.push(r)
+      }
+    }
+  }
+  const cycleAt = (m: number) => { const w = windowAt(m); return w ? totalCycleMinutes(w) : 0 }
+  const opening = ends.anchors.find(a => a.id === 'end:first-other')
+  if (opening) {
+    const at = (opening.from + opening.to) / 2
+    // through the first leg past a cycle — a gap starting within it is filled whole
+    const deps = depsOf(opening.direction).filter(d => d > at + 0.5).sort((a, b) => a - b)
+    const past = deps.find(d => d > at + cycleAt(at))
+    fill(opening.direction, at, Math.max(at, ...deps.filter(d => d <= at + cycleAt(at)), ...(past != null ? [past] : [])), false)
+  }
+  const closing = ends.anchors.find(a => a.id === 'end:last-other')
+  if (closing) {
+    const at = (closing.from + closing.to) / 2
+    const deps = depsOf(closing.direction).filter(d => d < at - 0.5).sort((a, b) => b - a)
+    const past = deps.find(d => d < at - cycleAt(at))
+    fill(closing.direction, Math.min(at, ...deps.filter(d => d >= at - cycleAt(at)), ...(past != null ? [past] : [])), at, true)
+  }
+  if (added.length === 0) return rounds
+  return [...rounds, ...added].sort((a, b) => a.legs[0].departureMinutes - b.legs[0].departureMinutes)
+}
+
 // ── empresa and depot of each generated block ────────────────────────────────
 
 const blockLegs = (b: GeneratedBlock) => b.rounds.flatMap(r => r.legs)

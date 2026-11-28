@@ -928,7 +928,11 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // leaving isStale blocks with no guaranteed follow-up recalculation. Replaces the
   // old N-HTTP-calls-plus-final-rescore flow. See docs/proposal/vehicle-plan-
   // summary-score-consolidation.md §2.4.
-  async applyDiff(planId: string, diff: VehiclePlanDiff): Promise<{ blockIdMap: Record<string, string>; removedDuties: number }> {
+  // onProgress: where the write is, for a caller that shows it (the goal generation job)
+  async applyDiff(
+    planId: string, diff: VehiclePlanDiff,
+    onProgress?: (step: 'remove' | 'add' | 'recalculate', done: number, total: number) => void,
+  ): Promise<{ blockIdMap: Record<string, string>; removedDuties: number }> {
     const plan = await this.prisma.vehiclePlan.findUnique({
       where:  { id: planId },
       select: { id: true, dayTypeId: true, baseDayTypeId: true, status: true, scopeId: true },
@@ -1106,6 +1110,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       }
 
       // 4. trip deletes — in one batch; their lines' drift is recomputed in step 9
+      onProgress?.('remove', 0, diff.tripDeletes.length)
       await applyTripRemovals(tx, diff.tripDeletes)
 
       // 5. deadrun deletes
@@ -1134,7 +1139,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       // 7. adds — walked in order so a 'new' entry's server-assigned block id is
       // available to any later 'pending:<tempId>' entry in the same batch that
       // references it (mirrors the old client-side newBlockIds map).
-      for (const entry of diff.adds) {
+      for (const [addIndex, entry] of diff.adds.entries()) {
+        if (addIndex % 50 === 0) onProgress?.('add', addIndex, diff.adds.length)
         // a trip's line and route pick a new block's empresa and depot (resolveOrCreateBlock)
         const route = entry._kind === 'trip'
           ? await tx.transitRoute.findUnique({
@@ -1277,6 +1283,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
           maxContinuousDriving: crew.maxContinuousDrivingMinutes,
         })
       }
+
+      onProgress?.('recalculate', 0, 0)
 
       // 9. recompute isDrifted for every line whose trip coverage this diff could
       // have changed — one final, authoritative re-derivation per line (see
