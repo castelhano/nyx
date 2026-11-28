@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CrewRole, ReliefPoint } from '@nyx/schemas'
+import { isVehicleBlockIssuePending } from '@nyx/schemas'
 import { Icons }            from '@/lib/icons'
 import { AutoBreadcrumb }   from '@/core/AutoBreadcrumb'
 import { usePageGuard }     from '@/core/usePageGuard'
@@ -617,7 +618,7 @@ export default function CrewPlanPage() {
   if (guardNode) return guardNode
 
   const summary = data?.plan.summary
-  const flaggedBlocks = data?.blocks.filter(b => b.issues.length > 0).length ?? 0
+  const flaggedBlocks = data?.blocks.filter(b => b.issues.some(isVehicleBlockIssuePending)).length ?? 0
   // stale pieces "Ajustar" can move to their events' new times
   const adjustableCount = data?.duties.reduce((n, d) => n + d.pieces.filter(p => p.adjust?.ok).length, 0) ?? 0
 
