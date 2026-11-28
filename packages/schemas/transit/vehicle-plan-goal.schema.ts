@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-// Goal planning (docs/proposal/plan_goal_planning_v1.md) — what the user asks for.
+// Goal planning (docs/architecture/transit/goal-planning.md) — what the user asks for.
 export const GOAL_KINDS = ['FLEET_REDUCE', 'FLEET_INCREASE', 'KM_REDUCE', 'KM_INCREASE'] as const
 export type GoalKind = (typeof GOAL_KINDS)[number]
 

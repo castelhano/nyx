@@ -12,7 +12,7 @@ interface GoalJob {
 // a finished job stays this long for a stream that (re)connects late
 const KEEP_FINISHED_MS = 10 * 60_000
 
-// "Gerar tabelas" as a job (docs/proposal/plan_goal_planning_v1.md §16.4): the generation runs in the
+// "Gerar tabelas" as a job (docs/architecture/transit/goal-planning.md, Progress): the generation runs in the
 // background and its progress goes out over SSE — the roster generator's start + stream pattern.
 // In memory: one API instance, a job lost on restart.
 @Injectable()

@@ -644,7 +644,7 @@ export default function VehiclePlanPage() {
         onClick:  () => setOptimizeTab(solverJob ? 'scenarios' : 'panel'),
         disabled: isPending || pendingCount > 0,
       }] : []),
-      // goal planning (docs/proposal/plan_goal_planning_v1.md) — only on a draft, like the other generators
+      // goal planning (docs/architecture/transit/goal-planning.md) — only on a draft, like the other generators
       ...(!isNew && canUpdate ? [{
         label:    'Planejar por meta',
         icon:     Icons.Target,

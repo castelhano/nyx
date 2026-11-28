@@ -1,4 +1,4 @@
-// Goal planning generation (docs/proposal/plan_goal_planning_v1.md §7.3) — pure parts: the line's
+// Goal planning generation (docs/architecture/transit/goal-planning.md, Generation) — pure parts: the line's
 // generation windows with the cuts applied, the empresa and depot of each generated block, and the
 // generated blocks as a VehiclePlanDiff (the API applies it with VehiclePlanService.applyDiff).
 
@@ -83,8 +83,8 @@ export interface GoalLineEnds {
 // the block assignment's shift within its slack never rounds to another minute
 const END_ANCHOR_HALF_WIDTH = 0.4
 
-/** The departures a line's new OSO keeps from the plan (docs/proposal/plan_goal_planning_v1.md
- *  §16.1): the day's first trip, in its direction, and the day's last one; the first trip of the
+/** The departures a line's new OSO keeps from the plan (docs/architecture/transit/goal-planning.md,
+ *  Generation): the day's first trip, in its direction, and the day's last one; the first trip of the
  *  other direction only when a car starts there (the line's first trip in its block — not the
  *  return of a car that ran the first leg), and the other direction's last trip only when a car
  *  ends there (the line's last trip in its block). The generation starts at the first, ends at the

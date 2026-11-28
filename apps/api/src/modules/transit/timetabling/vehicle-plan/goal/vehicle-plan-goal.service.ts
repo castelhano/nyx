@@ -89,7 +89,7 @@ interface LoadedContext {
   planCode:   string
 }
 
-// Goal planning (docs/proposal/plan_goal_planning_v1.md) — the analysis only reads the plan; the
+// Goal planning (docs/architecture/transit/goal-planning.md) — the analysis only reads the plan; the
 // generation regenerates the lines with cuts in it (a draft) through applyDiff.
 @Injectable()
 export class VehiclePlanGoalService {
@@ -161,7 +161,7 @@ export class VehiclePlanGoalService {
 
     const leverLines = [...new Set(levers.map(l => l.lineId))]
 
-    // interleaving (§16.3): each confirmed trunk's aligner fits into its base; a regenerated base is
+    // interleaving (goal-planning.md, Generation): each confirmed trunk's aligner fits into its base; a regenerated base is
     // generated first, so its new times are the ones fitted into
     const generable  = new Set(leverLines.filter(id => {
       const l = context.lines.find(x => x.lineId === id)

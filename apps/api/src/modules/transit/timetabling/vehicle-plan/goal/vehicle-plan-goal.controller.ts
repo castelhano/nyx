@@ -6,7 +6,7 @@ import { JwtOrQueryGuard } from '../../../../../auth/policies.guard'
 import { VehiclePlanGoalService } from './vehicle-plan-goal.service'
 import { VehiclePlanGoalJobsService } from './vehicle-plan-goal-jobs.service'
 
-// Goal planning — docs/proposal/plan_goal_planning_v1.md. The analysis only reads the plan; the
+// Goal planning — docs/architecture/transit/goal-planning.md. The analysis only reads the plan; the
 // generation rewrites the lines with cuts in a draft.
 @Controller('transit/vehicle-plan')
 @UseGuards(JwtOrQueryGuard)

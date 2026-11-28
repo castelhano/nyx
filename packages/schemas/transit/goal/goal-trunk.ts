@@ -1,4 +1,4 @@
-// Goal planning trunks (docs/proposal/plan_goal_planning_v1.md §16.2–16.3): two lines whose routes
+// Goal planning trunks (docs/architecture/transit/goal-planning.md, Trunks): two lines whose routes
 // pass the same registered stops in the same order share a stretch — the planner interleaves them so
 // that, there, their departures alternate. Taken from the stops the planner registers on the routes,
 // never inferred from the map: the stop order gives the flow's direction.

@@ -1,6 +1,6 @@
 'use client'
 
-// Goal planning (docs/proposal/plan_goal_planning_v1.md): the goal (step 1), the suggestion (step 2)
+// Goal planning (docs/architecture/transit/goal-planning.md): the goal (step 1), the suggestion (step 2)
 // and the generation (step 3). The API builds the context and the suggested levers; every edit of a
 // lever is re-evaluated here with the same pure functions (evaluateGoal). Generating rewrites the
 // lines with cuts in the plan (a draft); optimizing afterwards is optional.

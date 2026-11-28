@@ -1,4 +1,4 @@
-// Goal planning analysis (docs/proposal/plan_goal_planning_v1.md) — pure, shared by the API
+// Goal planning analysis (docs/architecture/transit/goal-planning.md) — pure, shared by the API
 // (builds the context from the plan and suggests) and the goal screen (re-evaluates the levers
 // the user edits). Goals: fleet or productive km, to reduce or to increase.
 //
