@@ -1,7 +1,7 @@
 # Plano — Planejamento por meta (frota ou km)
 
-**Status: etapas 0 a 3 feitas (2026-11-28). Etapas 4a a 4c feitas (viagens fixas, progresso da geração e
-intercalação); próxima, 4d (frequência combinada do tronco no custo).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
+**Status: etapas 0 a 3 feitas (2026-11-28). Etapa 4 feita (viagens fixas, progresso da geração, intercalação e
+tronco no custo).** A fórmula do custo foi validada só no banco de teste (seções 13 a 15).
 
 Convenções: comentários em snippets TS em inglês; texto em pt-BR; minutos do dia operacional
 (`> 1440` = madrugada seguinte); "faixa" = intervalo do dia com frota constante numa linha
@@ -509,7 +509,7 @@ primeira versão: a meta fica registrada no log de geração de cada linha.
 | 4a | Primeira e última viagem fixas (seção 16.1) | Feita: a geração mantém a abertura e o fechamento de cada ponta |
 | 4b | Progresso da geração (16.4) | Feita: a tela mostra a etapa, as linhas prontas e o andamento da gravação |
 | 4c | Tronco pelas paradas cadastradas e intercalação confirmada pelo planejador (16.2, 16.3) | Feita: a geração mantém as linhas do tronco intercaladas |
-| 4d | Frequência combinada do tronco no custo (16.2) | Sugestão que enxerga o trecho comum |
+| 4d | Frequência combinada do tronco no custo (16.6) | Feita: a sugestão enxerga o trecho comum |
 
 Testes: a análise é pura e cabe em spec com planos sintéticos (frota por frequência, curva,
 seleção, linhas sem demanda, marco bloqueando alavanca, linha de duas empresas). A etapa 2 pode
@@ -739,4 +739,33 @@ Duas correções saíram desse teste:
 A intercalação desloca a volta inteira. Quando a primeira perna é fixa (primeira viagem, marco), a
 segunda ainda pode atrasar, com mais espera no terminal, mas nunca adiantar. Antes da primeira
 passagem da parceira e depois da última, só a passagem mais próxima se move.
+
+### 16.6 Tronco no custo (etapa 4d)
+
+A **fatia do tronco** é quanto do percurso de ida e volta da linha é feito junto com a parceira: o
+maior trecho comum de cada sentido, em média dos dois sentidos (`trunkShares`). No custo de um
+corte (`cutCost`), com as parceiras da faixa (`trunkPartners`):
+
+- **Intervalo:** na fatia do tronco vale o intervalo combinado (as partidas da linha mais as da
+  parceira); no resto do percurso, o da linha.
+- **Frequência:** a perda relativa de carros considera, na fatia do tronco, os ônibus da parceira
+  convertidos em carros no ciclo da linha.
+- **Cortes já feitos:** a parceira entra com os cortes que já recebeu naquele passo da seleção.
+  Cortar as duas linhas de um tronco encarece o segundo corte.
+- **Fica de fora:** a ocupação continua por linha, e o intervalo máximo continua valendo sobre o
+  intervalo da própria linha.
+
+A tela mostra, abaixo do intervalo de cada faixa, o intervalo do tronco antes e depois. Um tronco
+desmarcado na intercalação também sai do custo na avaliação da tela.
+
+No plano de dia útil o efeito é pequeno, e é o esperado com os dados de hoje:
+
+- As fatias ficam entre 3% e 30%. O 308 divide 24% com o 308B, que só roda nos picos, e 26% com o
+  410.
+- Um corte no 308 fica de 5% a 10% mais barato, o que raramente muda a escolha. Nas metas de −5 e
+  −10 carros e de −5% e −15% de km, a sugestão muda no máximo 1 carro.
+
+Variantes que dividem quase todo o percurso (206 e 206B, por exemplo) passam a ter efeito forte
+quando as paradas forem cadastradas. O teste com fatia de 90% mostra isso: o corte sai das linhas
+do tronco e deixa de lado a linha que roda sozinha.
 

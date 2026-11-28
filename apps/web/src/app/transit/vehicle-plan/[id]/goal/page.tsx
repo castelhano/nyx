@@ -172,8 +172,6 @@ export default function VehiclePlanGoalPage() {
   const [optimizeAfter, setOptimizeAfter] = useState(false)
   const [generation, setGeneration]       = useState<GoalGenerationResult | null>(null)
   const [progress, setProgress]           = useState<GenerationProgress | null>(null)
-  // trunks the planner unchecked (`${lineId}|${partnerLineId}`) — the rest are interleaved
-  const [rejectedTrunks, setRejectedTrunks] = useState<string[]>([])
   const streamRef = useRef<EventSource | null>(null)
   useEffect(() => () => streamRef.current?.close(), [])
 
@@ -186,10 +184,16 @@ export default function VehiclePlanGoalPage() {
     },
   })
 
+  const [rejectedTrunks, setRejectedTrunks] = useState<string[]>([])
   const activeLevers = useMemo(() => levers.filter(l => !excludedLines.includes(l.lineId)), [levers, excludedLines])
+  // a trunk the planner unchecked is a mistaken one: it doesn't relieve the cost either
+  const context = useMemo(
+    () => (analysis ? { ...analysis.context, trunks: analysis.trunks.filter(t => !rejectedTrunks.includes(`${t.lineId}|${t.partnerLineId}`)) } : null),
+    [analysis, rejectedTrunks],
+  )
   const evaluation = useMemo(
-    () => (analysis ? evaluateGoal(analysis.context, analysis.goal, activeLevers) : null),
-    [analysis, activeLevers],
+    () => (analysis && context ? evaluateGoal(context, analysis.goal, activeLevers) : null),
+    [analysis, context, activeLevers],
   )
 
   // the trunks touching a line the generation regenerates, with who fits into whom
@@ -350,9 +354,9 @@ export default function VehiclePlanGoalPage() {
 
   // fills what the dropped lines left of the goal with other lines, keeping the cuts in place
   function completeGoal() {
-    if (!analysis) return
+    if (!analysis || !context) return
     const goal  = { ...analysis.goal, lockedLineIds: [...analysis.goal.lockedLineIds, ...excludedLines] }
-    const next  = suggestGoalLevers(analysis.context, goal, activeLevers)
+    const next  = suggestGoalLevers(context, goal, activeLevers)
     const added = [...new Set(next.map(l => l.lineId))].filter(lineId => !activeLevers.some(l => l.lineId === lineId))
     if (next.length === activeLevers.length && next.every(n => activeLevers.some(a => a.lineId === n.lineId && a.bandIndex === n.bandIndex && a.cut === n.cut))) {
       toast.error('Nenhuma outra linha consegue completar a meta dentro das restrições')
@@ -828,7 +832,14 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
                     : <Stepper value={-cut} min={0} max={maxChange ?? 20} onChange={v => onCut(line.lineId, i, -v)} />}
                 </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{band.fleet} → {band.fleet - cut}</td>
-                <td className="px-2 py-1.5 whitespace-nowrap">{fmtMin(band.cycleMinutes / band.fleet)} → {d ? fmtMin(d.after.headway) : fmtMin(band.cycleMinutes / band.fleet)}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">
+                  {fmtMin(band.cycleMinutes / band.fleet)} → {d ? fmtMin(d.after.headway) : fmtMin(band.cycleMinutes / band.fleet)}
+                  {d?.after.trunkHeadway != null && (
+                    <span className="block text-xs text-muted-foreground" title="Intervalo que o passageiro vê com as linhas do tronco: no trecho comum o combinado, no resto o da linha">
+                      tronco {fmtMin(d.trunkHeadwayBefore ?? d.after.trunkHeadway)} → {fmtMin(d.after.trunkHeadway)}
+                    </span>
+                  )}
+                </td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{d ? `${fmtPct(d.occBefore)} → ${fmtPct(d.after.occupancy)}` : '—'}</td>
                 <td className="px-2 py-1.5 whitespace-nowrap">{d ? `${d.kmDelta > 0 ? '−' : '+'}${fmtKm(Math.abs(d.kmDelta))}` : '—'}</td>
                 <td className="px-2 py-1.5 whitespace-nowrap text-xs">

@@ -139,6 +139,7 @@ export class VehiclePlanGoalService {
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map(i => i.message))
     const goal = parsed.data
     const [{ context }, trunks] = await Promise.all([this.loadContext(planId, goalBandSplits(goal)), this.loadTrunks(planId)])
+    context.trunks = trunks
     const levers = suggestGoalLevers(context, goal)
     return { goal, context, levers, evaluation: evaluateGoal(context, goal, levers), trunks }
   }

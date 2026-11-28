@@ -19,9 +19,11 @@ export interface GoalTrunkStretch {
   direction:        Direction
   partnerDirection: Direction
   stops:            string[]
-  // where the first shared stop sits along each line's trip
-  fraction:         number
-  partnerFraction:  number
+  // where the first and the last shared stop sit along each line's trip
+  fraction:           number
+  partnerFraction:    number
+  fractionEnd:        number
+  partnerFractionEnd: number
 }
 
 /** Two lines with at least one shared stretch — lineId < partnerLineId; `stretches` as seen from
@@ -72,8 +74,10 @@ export function detectGoalTrunks(routes: TrunkRouteInput[]): GoalTrunk[] {
         direction:        a.direction,
         partnerDirection: b.direction,
         stops:            shared.map(([i]) => a.stops[i].name),
-        fraction:         a.stops[shared[0][0]].fraction,
-        partnerFraction:  b.stops[shared[0][1]].fraction,
+        fraction:           a.stops[shared[0][0]].fraction,
+        partnerFraction:    b.stops[shared[0][1]].fraction,
+        fractionEnd:        a.stops[shared[shared.length - 1][0]].fraction,
+        partnerFractionEnd: b.stops[shared[shared.length - 1][1]].fraction,
       })
       byPair.set(key, trunk)
     }
@@ -98,13 +102,35 @@ export function trunkRoles(
     : { aligner: trunk.partnerLineId, base: trunk.lineId }
 }
 
+/** A stretch seen from the partner's side. */
+const flip = (s: GoalTrunkStretch): GoalTrunkStretch => ({
+  direction: s.partnerDirection, partnerDirection: s.direction, stops: s.stops,
+  fraction: s.partnerFraction, partnerFraction: s.fraction, fractionEnd: s.partnerFractionEnd, partnerFractionEnd: s.fractionEnd,
+})
+
 /** The stretch an aligner uses: the longest one, seen from the aligner's side. */
 export function alignerStretch(trunk: GoalTrunk, aligner: string): GoalTrunkStretch {
   const best = [...trunk.stretches].sort((x, y) => y.stops.length - x.stops.length)[0]
-  return aligner === trunk.lineId ? best : {
-    direction: best.partnerDirection, partnerDirection: best.direction, stops: best.stops,
-    fraction: best.partnerFraction, partnerFraction: best.fraction,
+  return aligner === trunk.lineId ? best : flip(best)
+}
+
+/** How much of the line's round trip runs in a trunk with each partner (0–1): per direction, the
+ *  longest shared stretch's part of the trip, averaged over the two directions — the part of the
+ *  line's passengers who also have the partner's buses. */
+export function trunkShares(trunks: GoalTrunk[], lineId: string): { partnerLineId: string; share: number }[] {
+  const out: { partnerLineId: string; share: number }[] = []
+  for (const t of trunks) {
+    if (t.lineId !== lineId && t.partnerLineId !== lineId) continue
+    const mine = t.lineId === lineId
+    const byDirection = new Map<Direction, number>()
+    for (const raw of t.stretches) {
+      const s = mine ? raw : flip(raw)
+      byDirection.set(s.direction, Math.max(byDirection.get(s.direction) ?? 0, Math.max(0, s.fractionEnd - s.fraction)))
+    }
+    const share = [...byDirection.values()].reduce((a, b) => a + b, 0) / 2
+    if (share > 0) out.push({ partnerLineId: mine ? t.partnerLineId : t.lineId, share: Math.min(1, share) })
   }
+  return out
 }
 
 /** The leg is the one an anchor holds (first/last trip, a marco): same direction, its time at the

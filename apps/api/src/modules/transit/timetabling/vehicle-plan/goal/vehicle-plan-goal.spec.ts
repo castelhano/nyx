@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildGoalContext, suggestGoalLevers, bandDepartures, serviceSpan, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema, goalBandSplits, bandInKmWindow,
-  type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction,
+  buildGoalContext, suggestGoalLevers, bandDepartures, serviceSpan, cutCost, trunkPartners, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema, goalBandSplits, bandInKmWindow,
+  type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction, type GoalTrunk,
 } from '@nyx/schemas'
 
 const L1 = '00000000-0000-4000-8000-000000000001'
@@ -190,6 +190,27 @@ describe('goal analysis — fleet by frequency', () => {
     expect(ctx.lines[0].alerts).not.toContain('ONE_WAY')
     expect(ctx.lines[1].alerts).toContain('ONE_WAY')
     expect(suggestGoalLevers(ctx, g).every(l => l.lineId === L1)).toBe(true)
+  })
+
+  it('weighs a trunk: a cut the partner covers costs less, cutting both lines costs more', () => {
+    // L1 and L2 share 90% of the trip both ways; L3 runs alone — the same fleet and demand everywhere
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), 200]))
+    const stretch = (direction: Direction) => ({ direction, partnerDirection: direction, stops: ['A', 'B'], fraction: 0, partnerFraction: 0, fractionEnd: 0.9, partnerFractionEnd: 0.9 })
+    const trunk: GoalTrunk = { lineId: L1, code: 'L1', partnerLineId: L2, partnerCode: 'L2', stretches: [stretch('OUTBOUND'), stretch('INBOUND')] }
+    // L3 first: on a tie the suggestion takes the first line, so without the trunk it would be L3
+    const ctx = buildGoalContext([...shuttle(L3, 6), ...shuttle(L1, 6), ...shuttle(L2, 6)],
+      [line(L3, metrics(demand)), line(L1, metrics(demand)), line(L2, metrics(demand))], criteria)
+    ctx.trunks = [trunk]
+    const [l3, l1] = ctx.lines
+    const i = l1.bands.findIndex(b => b.fleet === 6)
+    const cost = (l: typeof l1, cuts = new Map<string, number>()) =>
+      cutCost(l, l.bands[i], 5, criteria, 999, trunkPartners(ctx, l, l.bands[i], cuts)).cost
+    expect(cost(l1)).toBeLessThan(cost(l3))
+    // with L2 already cut in that band, cutting L1 there costs more
+    expect(cost(l1, new Map([[`${L2}#${i}`, 3]]))).toBeGreaterThan(cost(l1))
+
+    expect(suggestGoalLevers({ ...ctx, trunks: [] }, goal(2)).every(l => l.lineId === L3)).toBe(true)
+    expect(suggestGoalLevers(ctx, goal(2)).every(l => l.lineId !== L3)).toBe(true)
   })
 
   it('FLEET_INCREASE adds cars only where the supply is short, up to the ceiling', () => {

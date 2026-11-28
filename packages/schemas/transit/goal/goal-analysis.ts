@@ -25,6 +25,8 @@ import { seedLineWindows, totalCycleMinutes } from '../line-generator/line-gener
 import type { RangeCriterion } from '../settings-planning.schema'
 import type { VehiclePlanGoal, GoalKmWindow, GoalKind } from '../vehicle-plan-goal.schema'
 import { isReduceGoal } from '../vehicle-plan-goal.schema'
+import type { GoalTrunk } from './goal-trunk'
+import { trunkShares } from './goal-trunk'
 
 export const GOAL_SLOT_MINUTES = 30
 export const GOAL_SLOTS        = 48
@@ -138,6 +140,9 @@ export interface GoalLine {
 export interface GoalContext {
   lines:    GoalLine[]
   criteria: GoalCriteria
+  // trunks among the lines (stops registered on the routes): on the shared stretch a cut's headway
+  // counts with the partner's buses (cutCost)
+  trunks?:  GoalTrunk[]
 }
 
 // a cut band's headway (cycle ÷ fleet) is made whole by moving the cycle: up to this much up,
@@ -489,6 +494,16 @@ export interface GoalCutCost {
   headway:    number
   occupancy:  number | null
   components: { occupancy: number | null; headway: number; frequency: number }
+  // the headway the line's passengers see with the trunk partners' buses — on the shared part of
+  // the trip the combined one, elsewhere the line's own; null: no trunk
+  trunkHeadway: number | null
+}
+
+/** A trunk partner of a band: the share of the line's trip in the trunk and the partner's
+ *  departures per minute over the band (with its own changes). */
+export interface TrunkPartner {
+  share: number
+  rate:  number
 }
 
 /** Grows slowly up to idealMax (the more slack, the cheaper), then OVER_IDEAL_FACTOR times
@@ -512,12 +527,32 @@ export const bandHeadway = (band: GoalBand, fleet: number) => {
   return (fleet === band.fleet ? band.cycleMinutes : integerHeadwayCycle(band.cycleMinutes, fleet)) / fleet
 }
 
-/** Cost of leaving the band with `fleetAfter` vehicles (one less than the step before). */
-export function cutCost(line: GoalLine, band: GoalBand, fleetAfter: number, criteria: GoalCriteria, maxHeadway: number): GoalCutCost {
+/** Cost of leaving the band with `fleetAfter` vehicles (one less than the step before). With trunk
+ *  `partners`, the headway criterion weighs the headway the passengers see: on the trunk's share of
+ *  the trip the combined one (the line's and the partners' departures), elsewhere the line's own —
+ *  so a cut the partner covers costs less, and cutting both lines of a trunk costs more. The
+ *  occupancy stays the line's (its demand isn't split by stretch), and the maximum headway is the
+ *  line's own. */
+export function cutCost(
+  line: GoalLine, band: GoalBand, fleetAfter: number, criteria: GoalCriteria, maxHeadway: number,
+  partners: TrunkPartner[] = [],
+): GoalCutCost {
   const headway   = bandHeadway(band, fleetAfter)
   const occupancy = bandOccupancy(line, band, fleetAfter)
-  const frequency = 1 / (fleetAfter + 1)
-  const headwayC  = criterionCost(headway, criteria.maxGap)
+  let frequency = 1 / (fleetAfter + 1)
+  let trunkHeadway: number | null = null
+  if (partners.length > 0 && Number.isFinite(headway)) {
+    const total = partners.reduce((s, p) => s + p.share, 0)
+    const scale = total > 1 ? 1 / total : 1
+    trunkHeadway = (1 - Math.min(1, total)) * headway
+      + partners.reduce((s, p) => s + p.share * scale / (1 / headway + p.rate), 0)
+    // the relative frequency loss too: on the shared part the partner's buses count, as the
+    // vehicles they'd be on this line's cycle
+    const cycle = fleetAfter * headway
+    frequency = (1 - Math.min(1, total)) * frequency
+      + partners.reduce((s, p) => s + p.share * scale / (fleetAfter + p.rate * cycle + 1), 0)
+  }
+  const headwayC  = criterionCost(trunkHeadway ?? headway, criteria.maxGap)
   const occC      = occupancy == null ? null : criterionCost(occupancy, criteria.demandMatch)
 
   let weighted = criteria.maxGap.modifier * headwayC + FREQUENCY_WEIGHT * frequency
@@ -532,7 +567,38 @@ export function cutCost(line: GoalLine, band: GoalBand, fleetAfter: number, crit
     headway,
     occupancy,
     components: { occupancy: occC, headway: headwayC, frequency },
+    trunkHeadway,
   }
+}
+
+// trunk shares per line, once per context
+const sharesCache = new WeakMap<GoalContext, Map<string, { partnerLineId: string; share: number }[]>>()
+
+/** The band's trunk partners with their departures per minute over it, as `cuts` leave them. */
+export function trunkPartners(context: GoalContext, line: GoalLine, band: GoalBand, cuts: CutMap): TrunkPartner[] {
+  if (!context.trunks?.length) return []
+  let byLine = sharesCache.get(context)
+  if (!byLine) {
+    byLine = new Map(context.lines.map(l => [l.lineId, trunkShares(context.trunks!, l.lineId)]))
+    sharesCache.set(context, byLine)
+  }
+  const shares = byLine.get(line.lineId) ?? []
+  if (shares.length === 0) return []
+  const minutes = bandMinutes(band)
+  if (minutes <= 0) return []
+  const out: TrunkPartner[] = []
+  for (const { partnerLineId, share } of shares) {
+    const partner = context.lines.find(l => l.lineId === partnerLineId)
+    if (!partner) continue
+    let departures = 0
+    partner.bands.forEach((pb, i) => {
+      if (!measurable(pb)) return
+      const overlap = Math.max(0, Math.min(band.serviceTo, pb.serviceTo) - Math.max(band.serviceFrom, pb.serviceFrom))
+      if (overlap > 0) departures += bandRate(pb, cuts.get(leverKey(partnerLineId, i)) ?? 0, null) * overlap
+    })
+    out.push({ share, rate: departures / minutes })
+  }
+  return out
 }
 
 const maxHeadwayOf = (goal: VehiclePlanGoal, criteria: GoalCriteria) => goal.maxHeadwayMinutes ?? criteria.maxGap.ceiling
@@ -660,7 +726,7 @@ function greedyCuts(context: GoalContext, goal: VehiclePlanGoal, start: CutMap, 
         let tier: number, rank: number, score: number
 
         if (reduce) {
-          const step = cutCost(line, band, fleetAfter, context.criteria, maxHeadway)
+          const step = cutCost(line, band, fleetAfter, context.criteria, maxHeadway, trunkPartners(context, line, band, cuts))
           if (step.blocked || (step.tier === 2 && !goal.useLinesWithoutDemand)) return
           const ideal = withinIdeal(line, band, fleetAfter, context.criteria)
           if (opts.onlyWithinIdeal && !ideal) return
@@ -692,8 +758,9 @@ function greedyCuts(context: GoalContext, goal: VehiclePlanGoal, start: CutMap, 
           if (kind === 'FLEET_INCREASE' && !atPeak) return
           const short   = shortage(line, band, fleetNow, context.criteria)
           if (kind === 'FLEET_INCREASE' && short == null) return
-          const benefit = cutCost(line, band, fleetNow, context.criteria, Infinity).cost
-            - cutCost(line, band, fleetAfter, context.criteria, Infinity).cost
+          const partners = trunkPartners(context, line, band, cuts)
+          const benefit = cutCost(line, band, fleetNow, context.criteria, Infinity, partners).cost
+            - cutCost(line, band, fleetAfter, context.criteria, Infinity, partners).cost
           tier = short ?? 3
           rank = opts.preferTaken && taken.has(line.lineId) ? 0 : 1
           let progress = 1
@@ -777,6 +844,8 @@ export interface GoalLeverDetail extends GoalLever {
   fleetBefore:   number
   fleetAfter:    number
   headwayBefore: number
+  // the trunk headway before any change (cutCost.trunkHeadway) — null: no trunk
+  trunkHeadwayBefore: number | null
   occBefore:     number | null
   byBranchBefore: Record<string, number>
   byBranchAfter:  Record<string, number>
@@ -832,7 +901,8 @@ export function evaluateGoal(context: GoalContext, goal: VehiclePlanGoal, levers
     const fleetAfter     = band.fleet - lever.cut
     const byBranchBefore = splitBandFleet(band, band.fleet)
     const byBranchAfter  = splitBandFleet(band, fleetAfter)
-    const after          = cutCost(line, band, fleetAfter, context.criteria, maxHeadway)
+    const partners       = trunkPartners(context, line, band, cuts)
+    const after          = cutCost(line, band, fleetAfter, context.criteria, maxHeadway, partners)
     const minutes        = bandMinutes(band)
     const kmDelta        = (bandRate(band, 0, filter) - bandRate(band, lever.cut, filter)) * minutes * line.roundKm
     const lo = band.from * 60, hi = band.to * 60
@@ -847,6 +917,7 @@ export function evaluateGoal(context: GoalContext, goal: VehiclePlanGoal, levers
       code: line.code, from: band.from, to: band.to,
       fleetBefore: band.fleet, fleetAfter,
       headwayBefore: bandHeadway(band, band.fleet),
+      trunkHeadwayBefore: cutCost(line, band, band.fleet, context.criteria, Infinity, trunkPartners(context, line, band, new Map())).trunkHeadway,
       occBefore:     bandOccupancy(line, band, band.fleet),
       byBranchBefore, byBranchAfter,
       gain: sumFiltered(byBranchBefore, filter) - sumFiltered(byBranchAfter, filter),
