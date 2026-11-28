@@ -53,12 +53,15 @@ export function RowList({ rows, scrollY, height, onInfoClick, showPinToggle, pin
 
               {/* icon column: pin, info, lock — side by side */}
               <div className="flex flex-row items-center gap-0.5 shrink-0 ml-1">
-                {showPinToggle && onTogglePin && (() => {
+                {onTogglePin && (() => {
+                  // a pinned block shows its eye even with the filter bar closed — it may be on
+                  // the board only because of the pin (off the selected lines)
                   const pinned = pinnedBlockIds?.has(block.id) ?? false
+                  if (!showPinToggle && !pinned) return null
                   return (
                     <button
                       onClick={() => onTogglePin(block.id)}
-                      title={pinned ? 'Desafixar bloco (some ao aplicar o filtro)' : 'Fixar bloco (sempre visível, mesmo filtrado)'}
+                      title={pinned ? 'Desafixar bloco (some se não atender ao filtro ou às linhas selecionadas)' : 'Fixar bloco (sempre visível, mesmo filtrado)'}
                       className={[
                         'p-1 rounded',
                         pinned ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',

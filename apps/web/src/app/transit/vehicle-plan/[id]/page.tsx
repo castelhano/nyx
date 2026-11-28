@@ -140,7 +140,7 @@ export default function VehiclePlanPage() {
     mergedPlottedData,
     navBlocks, tripSeqRangeIds, headwayRangeInfo, freqData, freqIndex, deltaGroups,
     addTripReference, moveTargetBlocks, moveTargetHints,
-    blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearPinnedBlocks, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
+    blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearFilterPins, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
     pendingCount, isSaving,
     stepMoveTarget,
     handleSelectionChange, handlePendingAdd, queueTripDeletes, clearAllPending, handleToggleEditBar,
@@ -209,7 +209,7 @@ export default function VehiclePlanPage() {
     pendingCount, freqPanelOpen, setFreqPanelOpen, setFreqDeltaView, deltaGroups,
     setAddTripOpen, setLineFreqOpen, setLinesPanelOpen,
     setSummaryLineIds, setRedistributeModal,
-    blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearPinnedBlocks, setGotoMode,
+    blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearFilterPins, setGotoMode,
     clearAllPending, handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory, handleToggleEditBar,
     handleSelectionChange, vehiclesActionSpec, stepMoveTarget, handleConfirmMove, handleDistributeHeadway,
     handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, handleCreateEmptyBlock,
@@ -504,7 +504,7 @@ export default function VehiclePlanPage() {
       icon:     Icons.Filter,
       size:     'icon' as const,
       onClick:  () => setBlockFilterOpen(v => {
-        if (v) { setBlockFilter(null); clearPinnedBlocks() }
+        if (v) { setBlockFilter(null); clearFilterPins() }
         return !v
       }),
       variant:  (blockFilterOpen ? 'default' : 'ghost') as 'default' | 'ghost',
@@ -1071,7 +1071,7 @@ export default function VehiclePlanPage() {
                     matchCount={filterMatchCount}
                     branches={filterBranches}
                     depots={filterDepots}
-                    onClose={() => { setBlockFilterOpen(false); setBlockFilter(null); clearPinnedBlocks() }}
+                    onClose={() => { setBlockFilterOpen(false); setBlockFilter(null); clearFilterPins() }}
                   />
                 )}
 

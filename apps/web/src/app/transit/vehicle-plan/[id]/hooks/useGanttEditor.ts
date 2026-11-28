@@ -227,7 +227,7 @@ interface UseGanttEditorParams {
   // opens BlockFilterBar (its open state lives in page.tsx) — "Filtrar encaixes" sets a filter
   onOpenBlockFilter: () => void
   ganttData:    VehiclePlanGanttData | undefined
-  refetchGantt: () => Promise<unknown>
+  refetchGantt: () => Promise<{ data?: VehiclePlanGanttData }>
   setIsPending: (v: boolean) => void
 }
 
@@ -311,10 +311,12 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
   const [selectedLineIds, setSelectedLineIds] = useState<Set<string>>(new Set())
 
   // Block filter by schedule (docs/proposal/plan_vehicle_plan_block_filter_v1.md)
-  // — UI-only, resets on reload/plan change, never persisted. Pins survive
-  // *clearing* the filter criteria while the bar stays open (so a refined
-  // search keeps what you'd already marked) but reset when the bar is
-  // actually closed (X) — that's a deliberate "start fresh" action.
+  // — UI-only, resets on reload/plan change, never persisted. A pin keeps its block
+  // on the board past both the filter bar and the line filter (Linhas panel). Pins
+  // survive *clearing* the filter criteria while the bar stays open (so a refined
+  // search keeps what you'd already marked); closing the bar drops only the pins
+  // that were there for the bar — those holding a block off the selected lines stay
+  // until unpinned or the page is left.
   const [blockFilter,    setBlockFilterState] = useState<BlockFilter | null>(null)
   const [pinnedBlockIds, setPinnedBlockIds] = useState<Set<string>>(new Set())
 
@@ -327,21 +329,29 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     })
   }
 
-  function clearPinnedBlocks() {
-    setPinnedBlockIds(new Set())
+  const onSelectedLines = (block: GanttBlock) => block.blockTrips.some(bt => selectedLineIds.has(bt.trip.route.line.id))
+
+  function clearFilterPins() {
+    setPinnedBlockIds(prev => {
+      const next = new Set([...prev].filter(id => {
+        const block = ganttData?.blocks.find(b => b.id === id)
+        return !!block && !onSelectedLines(block)
+      }))
+      return next.size === prev.size ? prev : next
+    })
   }
 
-  // Filtered data: only blocks that have at least one productive trip from a selected line
+  // Filtered data: only blocks that have at least one productive trip from a selected line,
+  // plus the pinned ones
   const plottedData = useMemo<VehiclePlanGanttData | null>(() => {
     if (!ganttData) return null
-    if (selectedLineIds.size === 0) return { ...ganttData, blocks: [] }
     return {
       ...ganttData,
       blocks: ganttData.blocks.filter(b =>
-        b.blockTrips.some(bt => selectedLineIds.has(bt.trip.route.line.id))
+        pinnedBlockIds.has(b.id) || b.blockTrips.some(bt => selectedLineIds.has(bt.trip.route.line.id))
       ),
     }
-  }, [ganttData, selectedLineIds])
+  }, [ganttData, selectedLineIds, pinnedBlockIds])
 
   // Merges pending local overrides and additions into the plotted data before rendering
   const mergedPlottedData = useMemo<VehiclePlanGanttData | null>(() => {
@@ -1254,8 +1264,9 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
 
     // Process per block: a block = one vehicle.
     // Merge trips, deadruns and breaks into chronological order so deadruns/breaks
-    // shift automatically when the preceding trip's arrival extends.
-    for (const block of plottedData.blocks) {
+    // shift automatically when the preceding trip's arrival extends. A block pinned off the
+    // selected lines is on the board only for reference — left alone.
+    for (const block of plottedData.blocks.filter(onSelectedLines)) {
       type TripItem    = { kind: 'trip';    dep: number; bt: typeof block.blockTrips[0] }
       type DrItem      = { kind: 'deadrun'; dep: number; dr: typeof block.blockDeadruns[0] }
       type BkItem      = { kind: 'break';   dep: number; bi: typeof block.blockIntervals[0] }
@@ -2060,7 +2071,13 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       }
       const { removedDuties = 0 } = await res.json().catch(() => ({})) as { removedDuties?: number }
 
-      await refetchGantt()
+      // a block on the board that survives the save but no longer has a trip of the selected
+      // lines (e.g. its trips of a regenerated line were removed) gets pinned, so it doesn't
+      // vanish while the user looks for where its gaps can be filled
+      const shownBlockIds = new Set(plottedData?.blocks.map(b => b.id))
+      const { data: saved } = await refetchGantt()
+      const leftLines = (saved?.blocks ?? []).filter(b => shownBlockIds.has(b.id) && !pinnedBlockIds.has(b.id) && !onSelectedLines(b))
+      if (leftLines.length > 0) setPinnedBlockIds(prev => new Set([...prev, ...leftLines.map(b => b.id)]))
       setPendingChanges(new Map())
       setPendingDeadrunChanges(new Map())
       setPendingIntervalChanges(new Map())
@@ -2754,7 +2771,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     plottedData, mergedPlottedData,
     allTrips, navBlocks, tripSeqRangeIds, headwayRangeInfo, freqData, freqIndex, deltaGroups,
     addTripReference, moveTargetBlocks, moveTargetHints,
-    blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearPinnedBlocks, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
+    blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearFilterPins, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
     pendingCount, isSaving,
     stepMoveTarget,
     handleSelectionChange, handlePendingAdd, queueTripDeletes, clearAllPending, handleToggleEditBar,

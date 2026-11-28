@@ -92,7 +92,7 @@ interface UseVehiclePlanShortcutsParams {
   setBlockFilterOpen:   Dispatch<SetStateAction<boolean>>
   setGotoMode:          (mode: GotoMode | null) => void
   setBlockFilter:       (next: BlockFilter | null) => void
-  clearPinnedBlocks:    () => void
+  clearFilterPins:      () => void
 
   clearAllPending:            () => void
   handleSavePendingWithConfirm:    () => void
@@ -120,7 +120,7 @@ export function useVehiclePlanShortcuts({
   pendingCount, freqPanelOpen, setFreqPanelOpen, setFreqDeltaView, deltaGroups,
   setAddTripOpen, setLineFreqOpen, setLinesPanelOpen,
   setSummaryLineIds, setRedistributeModal,
-  blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearPinnedBlocks, setGotoMode,
+  blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearFilterPins, setGotoMode,
   clearAllPending, handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory, handleToggleEditBar,
   handleSelectionChange, vehiclesActionSpec, stepMoveTarget, handleConfirmMove, handleDistributeHeadway,
   handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, handleCreateEmptyBlock,
@@ -301,12 +301,12 @@ export function useVehiclePlanShortcuts({
     section: SEC_PAINEIS,
   })
 
-  // Closing the bar (F7 again, or Esc below) clears the filter and any pins
-  // too — simpler than keeping an "invisible" filter running in the
-  // background, or letting pins outlive the session that created them.
+  // Closing the bar (F7 again, or Esc below) clears the filter and the pins made
+  // for it — simpler than keeping an "invisible" filter running in the
+  // background. Pins holding a block off the selected lines stay (see clearFilterPins).
   useShortcut('f7', () => {
     setBlockFilterOpen(v => {
-      if (v) { setBlockFilter(null); clearPinnedBlocks() }
+      if (v) { setBlockFilter(null); clearFilterPins() }
       return !v
     })
   }, {
@@ -320,7 +320,7 @@ export function useVehiclePlanShortcuts({
   useShortcut('esc', () => {
     setBlockFilterOpen(false)
     setBlockFilter(null)
-    clearPinnedBlocks()
+    clearFilterPins()
   }, {
     desc:    'Fecha e limpa o filtro de blocos',
     icon:    Icons.X,
