@@ -1,0 +1,4 @@
+data.json
+*.pkl
+last_crewplan.txt
+__pycache__/
