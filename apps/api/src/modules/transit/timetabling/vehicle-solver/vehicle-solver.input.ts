@@ -33,7 +33,7 @@ export async function loadVehicleSolverInput(
 
   const general = await generalConfig.get()
   const lineSelect = { select: { code: true, metrics: true, vehicleTypes: true } } as const
-  const [tripRows, blockRows, matrixRows, depotRows, standRows, intervalType, operatorRows] = await Promise.all([
+  const [tripRows, blockRows, matrixRows, depotRows, standRows, noLineChangeRows, intervalType, operatorRows] = await Promise.all([
     prisma.transitTrip.findMany({
       where:  { vehiclePlanId: planId },
       select: {
@@ -65,6 +65,7 @@ export async function loadVehicleSolverInput(
     prisma.travelTimeMatrix.findMany({ select: { originId: true, destinationId: true, baseMinutes: true, speedRatio: true, distanceKm: true } }),
     prisma.transitLocality.findMany({ where: { isDepot: true }, select: { id: true, depot: true } }),
     prisma.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true } }),
+    prisma.routeLocality.findMany({ where: { allowsLineChange: false, localityId: { not: null } }, select: { routeId: true, localityId: true } }),
     general.defaultIntervalTypeId
       ? prisma.intervalType.findUnique({ where: { id: general.defaultIntervalTypeId }, select: { minMinutes: true, maxMinutes: true } })
       : Promise.resolve(null),
@@ -105,6 +106,7 @@ export async function loadVehicleSolverInput(
   }))
 
   const standPoints = new Set(standRows.map(r => `${r.routeId}:${r.localityId}`))
+  const noLineChange = new Set(noLineChangeRows.map(r => `${r.routeId}:${r.localityId}`))
   const free: SolverTrip[] = tripRows.filter(t => !lockedTripIds.has(t.id)).map(t => {
     const vt = lineVehicleTypesSchema.safeParse(t.route.line.vehicleTypes ?? {})
     const lineTypes = vt.success ? vt.data : { allowed: [], preferred: null }
@@ -115,6 +117,7 @@ export async function loadVehicleSolverInput(
       preferred: lineTypes.preferred,
       standAtOrigin: standPoints.has(`${t.routeId}:${t.route.originLocalityId}`),
       standAtDest:   standPoints.has(`${t.routeId}:${t.route.destinationLocalityId}`),
+      lineChangeAtDest: !noLineChange.has(`${t.routeId}:${t.route.destinationLocalityId}`),
     }
   })
   const trips = bundleUnits(free, tripRows, withTrips, lockedTripIds, matrix)
@@ -200,6 +203,7 @@ function bundleUnits(
       allowed,
       preferred: trips.find(t => t.preferred)?.preferred ?? null,
       standAtDest: last.standAtDest,
+      lineChangeAtDest: last.lineChangeAtDest,
       bundle: {
         trips: trips.map(t => ({ id: t.id, lineId: t.lineId, lineCode: t.lineCode, origin: t.origin, dest: t.dest, dep: t.dep, arr: t.arr, direction: t.direction, line: t.line })),
         rows, fromDepot, toDepot,

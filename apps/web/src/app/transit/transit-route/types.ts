@@ -25,6 +25,7 @@ export interface RouteLocality {
   allowsCrewChange: boolean
   allowsMealBreak: boolean
   allowsVehicleStand: boolean
+  allowsLineChange: boolean
   includeInOso: boolean
   updatedAt: string
   locality: RouteLocalityLocality | null

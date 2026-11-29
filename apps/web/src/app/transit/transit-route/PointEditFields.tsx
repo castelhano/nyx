@@ -23,6 +23,7 @@ export function PointEditFields({ rl, isOrigin, isDestination }: Props) {
   const [allowsCrewChange, setAllowsCrewChange] = useState(rl.allowsCrewChange)
   const [allowsMealBreak,  setAllowsMealBreak]  = useState(rl.allowsMealBreak)
   const [allowsVehicleStand, setAllowsVehicleStand] = useState(rl.allowsVehicleStand)
+  const [allowsLineChange, setAllowsLineChange] = useState(rl.allowsLineChange)
   const [includeInOso,     setIncludeInOso]     = useState(rl.includeInOso)
   const [saving, setSaving] = useState(false)
 
@@ -31,6 +32,7 @@ export function PointEditFields({ rl, isOrigin, isDestination }: Props) {
   const showControlPoint = !isOrigin && !isDestination
   const dirty = allowsCrewChange !== rl.allowsCrewChange || allowsMealBreak !== rl.allowsMealBreak
     || allowsVehicleStand !== rl.allowsVehicleStand
+    || (isDestination && allowsLineChange !== rl.allowsLineChange)
     || (showControlPoint && includeInOso !== rl.includeInOso)
 
   async function handleSave() {
@@ -38,6 +40,7 @@ export function PointEditFields({ rl, isOrigin, isDestination }: Props) {
     try {
       const body: Record<string, unknown> = { allowsCrewChange, allowsMealBreak, allowsVehicleStand }
       if (showControlPoint) body.includeInOso = includeInOso
+      if (isDestination) body.allowsLineChange = allowsLineChange
       await apiPatch(`/transit/route-locality/${rl.id}`, body)
       await queryClient.invalidateQueries({ queryKey: ['transit', 'trajectory', rl.routeId] })
     } finally {
@@ -74,6 +77,17 @@ export function PointEditFields({ rl, isOrigin, isDestination }: Props) {
         />
         Permite parada (carro)
       </label>
+      {isDestination && (
+        <label className="flex items-center gap-2 text-xs cursor-pointer" title="O carro que chega por este sentido pode seguir como outra linha — desligado onde o passageiro continua a bordo para a volta. Só o otimizador de veículos respeita: a troca manual continua permitida">
+          <input
+            type="checkbox"
+            className="h-3.5 w-3.5 rounded-sm border-input"
+            checked={allowsLineChange}
+            onChange={(e) => setAllowsLineChange(e.target.checked)}
+          />
+          Troca de linha (carro)
+        </label>
+      )}
       {showControlPoint && (
         <label className="flex items-center gap-2 text-xs cursor-pointer">
           <input

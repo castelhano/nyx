@@ -25,7 +25,10 @@ import type { DeadrunKind, ProposalBlock, VehicleSolverSummary } from './vehicle
 //    terminal turnaround) only stays where the vehicle may stand (RouteLocality
 //    .allowsVehicleStand of the arriving trip's destination or the next trip's origin);
 //    anywhere else it goes back to the depot and out again, and with no time for that round
-//    trip the two trips can't follow each other.
+//    trip the two trips can't follow each other;
+//  - a vehicle arriving where its route doesn't allow a line change (RouteLocality
+//    .allowsLineChange off — passengers stay aboard for the way back) only goes on as another
+//    line through the depot, unless the seed already has that link (a planner made it by hand).
 //
 // A trip group (bundleId) is one SolverTrip: it moves as a unit, from its first trip's
 // departure to its last one's arrival, and its inside — the trips and the deadruns / intervals
@@ -66,6 +69,9 @@ export interface SolverTrip {
   // RouteLocality.allowsVehicleStand there
   standAtOrigin: boolean
   standAtDest:   boolean
+  // the vehicle may go on as another line after this trip (a group: after its last trip) — the
+  // route's RouteLocality.allowsLineChange at its destination
+  lineChangeAtDest: boolean
   // a trip group: its trips in order and its rows, kept as they are; fromDepot / toDepot: the
   // depot of the group's own ACCESS / RETURN
   bundle?:   { trips: BundleTrip[]; rows: Rows; fromDepot?: string; toDepot?: string }
@@ -188,6 +194,10 @@ export class VehicleModel {
   // allowed below the minimum layover — the plan has it on purpose (e.g. a trip that runs on as
   // another line), and splitting it would cost a vehicle
   private readonly keptLinks = new Set<string>()
+  // `${prev.id}>${cur.id}` of every consecutive pair in a seed block — made by hand, so it stays
+  // allowed: a line change where the route doesn't allow one, and a displacement faster than the
+  // matrix (DEADRUN_TOO_SHORT is only info), squeezed into the time the plan gives it
+  private readonly seedLinks = new Set<string>()
 
   constructor(readonly input: VehicleSolverInput) {
     this.tripById  = new Map(input.trips.map(t => [t.id, t]))
@@ -202,7 +212,11 @@ export class VehicleModel {
     }
     for (const s of input.seed) {
       const units = [...new Set(s.tripIds.flatMap(id => this.unitOf.get(id) ?? []))].sort((a, b) => a.dep - b.dep)
-      for (let i = 1; i < units.length; i++) if (units[i - 1].dest === units[i].origin) this.keptLinks.add(`${units[i - 1].id}>${units[i].id}`)
+      for (let i = 1; i < units.length; i++) {
+        const link = `${units[i - 1].id}>${units[i].id}`
+        this.seedLinks.add(link)
+        if (units[i - 1].dest === units[i].origin) this.keptLinks.add(link)
+      }
     }
   }
 
@@ -242,10 +256,18 @@ export class VehicleModel {
   // stop between them can't stay where it is (the block's depot is checked when materialized)
   canFollow(prev: SolverTrip, cur: SolverTrip): boolean {
     if (prev.bundle?.toDepot || cur.bundle?.fromDepot) return false // the group ends / starts its block
+    if (this.viaDepotOnly(prev, cur)) return this.input.depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
     const stand = this.standMinutes(prev, cur)
     if (stand == null) return false
     if (stand < this.input.standThreshold || prev.standAtDest || cur.standAtOrigin) return true
     return this.input.depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+  }
+
+  // `cur` runs another line than the one `prev` arrived on, where that route keeps its passengers
+  // aboard: the vehicle has to go back to the depot in between
+  private viaDepotOnly(prev: SolverTrip, cur: SolverTrip): boolean {
+    if (prev.lineChangeAtDest || this.seedLinks.has(`${prev.id}>${cur.id}`)) return false
+    return expand(prev)[expand(prev).length - 1].lineId !== expand(cur)[0].lineId
   }
 
   // the stop between two trips: same place, at least the minimum layover; elsewhere, what's
@@ -258,7 +280,9 @@ export class VehicleModel {
     const e = this.edge(prev.dest, cur.origin)
     if (!e) return null
     const stop = cur.dep - prev.arr - DEADRUN_GAP - e.minutes
-    return stop >= 0 ? stop : null
+    if (stop >= 0) return stop
+    // the seed's displacement, faster than the matrix: no stop left (it needs a minute at each end)
+    return cur.dep - prev.arr >= 2 * DEADRUN_GAP && this.seedLinks.has(`${prev.id}>${cur.id}`) ? 0 : null
   }
 
   // RETURN after `prev` and ACCESS before `cur` through this depot — null when they don't fit
@@ -316,8 +340,10 @@ export class VehicleModel {
     }
     for (let i = 1; i < trips.length; i++) {
       const prev = trips[i - 1], cur = trips[i]
-      const stand = this.standMinutes(prev, cur)!
-      const long  = stand >= this.input.standThreshold
+      const viaDepot = this.viaDepotOnly(prev, cur)
+      // null only when the link holds through the depot alone (viaDepotOnly)
+      const stand = this.standMinutes(prev, cur)
+      const long  = stand != null && stand >= this.input.standThreshold
       // a trip ending / starting at the depot: the vehicle waits parked there — it leaves through
       // an ACCESS (not a displacement) and comes back through a RETURN, no interval
       const fromDepot = prev.dest === depotId, toDepot = cur.origin === depotId
@@ -326,7 +352,7 @@ export class VehicleModel {
         if (toDepot && !fromDepot) deadrun('RETURN', prev.dest, depotId, prev.arr + DEADRUN_GAP, prev.arr + DEADRUN_GAP + this.edge(prev.dest, depotId)!.minutes)
         continue
       }
-      if (long && !prev.standAtDest && !cur.standAtOrigin) {
+      if (viaDepot || (long && !prev.standAtDest && !cur.standAtOrigin)) {
         const rt = this.depotRoundTrip(prev, cur, depotId)
         if (!rt) return null
         deadrun('RETURN', prev.dest, depotId, prev.arr + DEADRUN_GAP, rt.retArr)
@@ -342,7 +368,8 @@ export class VehicleModel {
           standTo = cur.dep - DEADRUN_GAP - e.minutes
           deadrun('DISPLACEMENT', prev.dest, cur.origin, standTo, cur.dep - DEADRUN_GAP)
         } else {
-          standFrom = prev.arr + DEADRUN_GAP + e.minutes
+          // a seed displacement faster than the matrix takes just the time there is (standMinutes)
+          standFrom = Math.min(prev.arr + DEADRUN_GAP + e.minutes, cur.dep - DEADRUN_GAP)
           deadrun('DISPLACEMENT', prev.dest, cur.origin, prev.arr + DEADRUN_GAP, standFrom)
         }
       }
@@ -496,7 +523,9 @@ function placeChains(model: VehicleModel, chains: SolverTrip[][], placed: WorkBl
 
 // The plan's current blocks as the starting point: each one split where a link breaks a rule
 // (too short a layover — except the ones it already has back to back at the same place, see
-// keptLinks —, an impossible displacement, no common vehicle type), kept in its depot when that
+// keptLinks —, a displacement the matrix has no pair for, a stop where the vehicle may not stand
+// and no time for the depot, no common vehicle type; a displacement faster than the matrix stays,
+// see seedLinks), kept in its depot when that
 // still holds, else placed again (each split costs a vehicle: joining the piece to another block
 // was tried and scored worse). Trips no block has (added since) are chained and placed like the
 // construction does. A string when a block can't be placed anywhere.

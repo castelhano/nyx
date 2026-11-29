@@ -22,12 +22,13 @@ export interface RouteLocalityWithLocality {
   allowsCrewChange: boolean
   allowsMealBreak: boolean
   allowsVehicleStand: boolean
+  allowsLineChange: boolean
   createdAt: Date
   updatedAt: Date
   locality: { id: string; name: string; code: string; lat: number | null; lng: number | null } | null
 }
 
-interface StopFlags { allowsCrewChange?: boolean; allowsMealBreak?: boolean; allowsVehicleStand?: boolean }
+interface StopFlags { allowsCrewChange?: boolean; allowsMealBreak?: boolean; allowsVehicleStand?: boolean; allowsLineChange?: boolean }
 export interface RouteEndpointFlags { origin?: StopFlags; destination?: StopFlags }
 
 // the primary route's official extension changed — see syncOfficialExtension
@@ -393,7 +394,11 @@ export class RouteService extends BaseService<Route, CreateRouteDto, UpdateRoute
   }
 }
 
-// only real booleans reach the database — anything else falls back to false
+// only real booleans reach the database — anything else falls back to the column's default
+// (false; allowsLineChange: true)
 function stopFlags(flags: StopFlags | undefined) {
-  return { allowsCrewChange: flags?.allowsCrewChange === true, allowsMealBreak: flags?.allowsMealBreak === true, allowsVehicleStand: flags?.allowsVehicleStand === true }
+  return {
+    allowsCrewChange: flags?.allowsCrewChange === true, allowsMealBreak: flags?.allowsMealBreak === true, allowsVehicleStand: flags?.allowsVehicleStand === true,
+    allowsLineChange: flags?.allowsLineChange !== false,
+  }
 }

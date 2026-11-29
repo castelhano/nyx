@@ -129,7 +129,7 @@ async function main() {
       lineCode: rl.route.line.code, direction: rl.route.direction, routeOrdinal: rl.route.ordinal, routeName: rl.route.name, sequence: rl.sequence,
       localityCode: rl.locality?.code ?? null, lat: rl.lat, lng: rl.lng,
       deltaMinutes: rl.deltaMinutes, deltaKm: rl.deltaKm, deltaSource: rl.deltaSource,
-      geometry: rl.geometry, allowsCrewChange: rl.allowsCrewChange, allowsMealBreak: rl.allowsMealBreak, allowsVehicleStand: rl.allowsVehicleStand,
+      geometry: rl.geometry, allowsCrewChange: rl.allowsCrewChange, allowsMealBreak: rl.allowsMealBreak, allowsVehicleStand: rl.allowsVehicleStand, allowsLineChange: rl.allowsLineChange,
       includeInOso: rl.includeInOso,
     })),
     lineGroups: lineGroups.map(g => ({

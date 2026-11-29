@@ -86,6 +86,15 @@ export const routeLocalitySchema = withMeta(
       filter:         true,
     }),
 
+    // a vehicle arriving here on this route may go on as another line — off where passengers
+    // stay aboard for the way back. Read on the route's destination by the vehicle solver only
+    allowsLineChange: z.boolean().default(true).meta({
+      label:          'Troca de Linha (carro)',
+      widget:         'switch',
+      listVisibility: 'hidden',
+      filter:         true,
+    }),
+
     // marks this stop as a reference point that gets its own column in the OSO export
     // (docs/proposal/plan_oso_export_v1.md). The unconditional baseline is one departure
     // column per direction the carro runs (two for a round trip, one for CIRCULAR) — every

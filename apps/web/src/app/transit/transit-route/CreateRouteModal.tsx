@@ -44,8 +44,8 @@ export function CreateRouteModal({ lineId, route, onClose, onSaved }: Props) {
   const [originRl, setOriginRl] = useState<RouteLocality | null>(null)
   const [destRl,   setDestRl]   = useState<RouteLocality | null>(null)
   const [destIncludeInOso, setDestIncludeInOso] = useState(false)
-  const [originFlags, setOriginFlags] = useState<StopFlags>({ allowsCrewChange: !route, allowsMealBreak: false, allowsVehicleStand: false })
-  const [destFlags,   setDestFlags]   = useState<StopFlags>({ allowsCrewChange: !route, allowsMealBreak: false, allowsVehicleStand: false })
+  const [originFlags, setOriginFlags] = useState<StopFlags>({ allowsCrewChange: !route, allowsMealBreak: false, allowsVehicleStand: false, allowsLineChange: true })
+  const [destFlags,   setDestFlags]   = useState<StopFlags>({ allowsCrewChange: !route, allowsMealBreak: false, allowsVehicleStand: false, allowsLineChange: true })
   const [destLoaded,  setDestLoaded]  = useState(false)
   const flagsReady = !route || destLoaded
 
@@ -53,8 +53,8 @@ export function CreateRouteModal({ lineId, route, onClose, onSaved }: Props) {
     if (!route) return
     apiFetch(`/transit/transit-route/${route.id}/trajectory`).then((r) => r.json()).then((rows: RouteLocality[]) => {
       const first = rows[0], last = rows[rows.length - 1]
-      if (first) { setOriginRl(first); setOriginFlags({ allowsCrewChange: first.allowsCrewChange, allowsMealBreak: first.allowsMealBreak, allowsVehicleStand: first.allowsVehicleStand }) }
-      if (last)  { setDestRl(last); setDestIncludeInOso(last.includeInOso); setDestFlags({ allowsCrewChange: last.allowsCrewChange, allowsMealBreak: last.allowsMealBreak, allowsVehicleStand: last.allowsVehicleStand }) }
+      if (first) { setOriginRl(first); setOriginFlags({ allowsCrewChange: first.allowsCrewChange, allowsMealBreak: first.allowsMealBreak, allowsVehicleStand: first.allowsVehicleStand, allowsLineChange: first.allowsLineChange }) }
+      if (last)  { setDestRl(last); setDestIncludeInOso(last.includeInOso); setDestFlags({ allowsCrewChange: last.allowsCrewChange, allowsMealBreak: last.allowsMealBreak, allowsVehicleStand: last.allowsVehicleStand, allowsLineChange: last.allowsLineChange }) }
       setDestLoaded(true)
     }).catch(() => setDestLoaded(true))
   }, [route])
@@ -237,6 +237,13 @@ export function CreateRouteModal({ lineId, route, onClose, onSaved }: Props) {
             <p className="text-xs text-muted-foreground">Rota circular — o destino é o mesmo ponto de origem.</p>
           )}
           <StopFlagsRow flags={originFlags} onChange={setOriginFlags} disabled={!flagsReady} />
+          {/* circular: the origin is the destination too, so the line change lives here */}
+          {isCircular && (
+            <>
+              <div className="border-t border-border mt-3" />
+              <LineChangeRow flags={originFlags} onChange={setOriginFlags} disabled={!flagsReady} />
+            </>
+          )}
         </div>
 
         {!isCircular && (
@@ -255,11 +262,10 @@ export function CreateRouteModal({ lineId, route, onClose, onSaved }: Props) {
             />
 
             <StopFlagsRow flags={destFlags} onChange={setDestFlags} disabled={!flagsReady} />
+            <div className="border-t border-border mt-3" />
+            <LineChangeRow flags={destFlags} onChange={setDestFlags} disabled={!flagsReady} />
             {isEditing && (
-              <>
-                <div className="border-t border-border mt-3" />
-                <SwitchRow label="Listar chegada na OSO" checked={destIncludeInOso} onToggle={() => setDestIncludeInOso(v => !v)} disabled={!destLoaded} />
-              </>
+              <SwitchRow label="Listar chegada na OSO" checked={destIncludeInOso} onToggle={() => setDestIncludeInOso(v => !v)} disabled={!destLoaded} />
             )}
           </div>
         )}
@@ -277,7 +283,7 @@ export function CreateRouteModal({ lineId, route, onClose, onSaved }: Props) {
   )
 }
 
-type StopFlags = Pick<RouteLocality, 'allowsCrewChange' | 'allowsMealBreak' | 'allowsVehicleStand'>
+type StopFlags = Pick<RouteLocality, 'allowsCrewChange' | 'allowsMealBreak' | 'allowsVehicleStand' | 'allowsLineChange'>
 
 function SwitchRow({ label, checked, onToggle, disabled }: { label: string; checked: boolean; onToggle: () => void; disabled: boolean }) {
   return (
@@ -296,5 +302,12 @@ function StopFlagsRow({ flags, onChange, disabled }: { flags: StopFlags; onChang
       <SwitchRow label="Refeição"    checked={flags.allowsMealBreak}  onToggle={() => onChange({ ...flags, allowsMealBreak: !flags.allowsMealBreak })}   disabled={disabled} />
       <SwitchRow label="Intervalo" checked={flags.allowsVehicleStand} onToggle={() => onChange({ ...flags, allowsVehicleStand: !flags.allowsVehicleStand })} disabled={disabled} />
     </div>
+  )
+}
+
+// the destination's allowsLineChange — one per route: the vehicle solver reads it on the arrival only
+function LineChangeRow({ flags, onChange, disabled }: { flags: StopFlags; onChange: (next: StopFlags) => void; disabled: boolean }) {
+  return (
+    <SwitchRow label="Permite troca de linha no destino" checked={flags.allowsLineChange} onToggle={() => onChange({ ...flags, allowsLineChange: !flags.allowsLineChange })} disabled={disabled} />
   )
 }

@@ -305,6 +305,10 @@ model RouteLocality {
   // longer than a turnaround (the default interval type's min) goes back to the depot.
   // Read by the vehicle solver and the schedule generator (docs/proposal/plan_vehicle_solver_v2.md)
   allowsVehicleStand Boolean        @default(false)
+  // a vehicle arriving here on this route may go on as another line ("T Linha") — off where
+  // passengers stay aboard for the way back. Read on the route's destination by the vehicle
+  // solver only: it never generates a line change there (a planner may still make one by hand)
+  allowsLineChange Boolean          @default(true)
   // marks this stop as a reference point that gets its own column in the OSO export. The
   // unconditional baseline is one departure column per direction the carro runs (two for a
   // round trip, one for CIRCULAR) — every other column, arrival endpoints included (e.g.
