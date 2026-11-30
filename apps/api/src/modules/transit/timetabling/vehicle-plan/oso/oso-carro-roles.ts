@@ -14,6 +14,10 @@ import type { OsoCarro, OsoEvent, OsoTripEvent } from './oso-assembler'
 // tolerance between the arrival and the next departure — the plan's usual layover
 const CONTINUATION_MAX_GAP_MINUTES = 5
 
+// a continuation across a pause at a different terminal — the morning peak carro picking the
+// line up again in the afternoon peak
+const PAUSE_OTHER_TERMINAL_MIN_GAP = 120
+
 // filling a pause across different terminals needs time to get from one to the other
 const PAUSE_FILL_MIN_GAP_OTHER_TERMINAL = 30
 
@@ -33,14 +37,22 @@ export function hasSeveralRoutesPerDirection(carros: OsoCarro[]): boolean {
   return [...routesByDirection.values()].some(routes => routes.size > 1)
 }
 
-function continuationGap(from: OsoCarro, to: OsoCarro, allowPause: boolean): number | null {
+// otherTerminal: the second pass (mergeContinuations), for what the same-terminal pass left
+function continuationGap(from: OsoCarro, to: OsoCarro, allowPause: boolean, otherTerminal: boolean): number | null {
   if (from.operatorLabel !== to.operatorLabel) return null
   const last  = tripsOf(from).at(-1)
   const first = tripsOf(to)[0]
-  if (!last || !first || last.destinationLocalityId !== first.originLocalityId) return null
+  if (!last || !first) return null
+  if ((last.destinationLocalityId !== first.originLocalityId) !== otherTerminal) return null
   const gap = first.departureMinutes - last.arrivalMinutes
   if (gap < 0) return null
-  if (gap <= CONTINUATION_MAX_GAP_MINUTES) return gap
+  if (gap <= CONTINUATION_MAX_GAP_MINUTES && !otherTerminal) return gap
+
+  // across a long pause the carro is away on another line, so it needn't come back to the
+  // terminal it left from: 308B's morning idas end where its afternoon voltas don't start. A
+  // short one at another terminal is no carro's trip (206: an ida ending 12:58, another ida
+  // leaving the opposite terminal 13:20, 55' away)
+  if (otherTerminal && gap < PAUSE_OTHER_TERMINAL_MIN_GAP) return null
 
   const swapsLines = from.leavesForOtherLine && to.comesFromOtherLine
   const bothRealCarros = tripsOf(from).length >= 2 && tripsOf(to).length >= 2
@@ -61,9 +73,17 @@ function joinCarros(head: OsoCarro, tail: OsoCarro, gap: number): OsoCarro {
 }
 
 // expects carros in chronological order — a continuation always starts after its head, so
-// every head is reached before anything that could join it
+// every head is reached before anything that could join it. Joins at the same terminal go
+// first, over every carro: a head reached earlier must not take, at another terminal, a tail
+// that a later head picks up right where it is (206: the 21:00 block continues the carro
+// arriving 20:42 at its terminal, not the one that left the line at 12:58 at the other end)
 export function mergeContinuations(carros: OsoCarro[]): OsoCarro[] {
   const allowPause = !hasSeveralRoutesPerDirection(carros)
+  const merged = joinPass(joinPass(carros, allowPause, false), allowPause, true)
+  return allowPause ? fillPauses(merged) : merged
+}
+
+function joinPass(carros: OsoCarro[], allowPause: boolean, otherTerminal: boolean): OsoCarro[] {
   const absorbed = new Set<string>()
   const merged: OsoCarro[] = []
 
@@ -74,7 +94,7 @@ export function mergeContinuations(carros: OsoCarro[]): OsoCarro[] {
     for (;;) {
       const next = carros
         .filter(c => c !== carro && !absorbed.has(c.blockId))
-        .map(c => ({ carro: c, gap: continuationGap(head, c, allowPause) }))
+        .map(c => ({ carro: c, gap: continuationGap(head, c, allowPause, otherTerminal) }))
         .filter((c): c is { carro: OsoCarro; gap: number } => c.gap !== null)
         .sort((a, b) => a.gap - b.gap)[0]
       if (!next) break
@@ -83,8 +103,7 @@ export function mergeContinuations(carros: OsoCarro[]): OsoCarro[] {
     }
     merged.push(head)
   }
-
-  return allowPause ? fillPauses(merged) : merged
+  return merged
 }
 
 interface Pause {

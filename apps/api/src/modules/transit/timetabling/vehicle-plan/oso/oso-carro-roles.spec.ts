@@ -70,9 +70,19 @@ describe('mergeContinuations across a pause', () => {
     expect(mergeContinuations([lone, afternoon()])).toHaveLength(2)
   })
 
-  it('needs the same terminal', () => {
+  it('joins at another terminal only across a long pause (308B)', () => {
     const elsewhere = afternoon({ events: [trip(970, 1030, 'X', 'S'), trip(1040, 1100, 'S', 'V')] })
-    expect(mergeContinuations([morning(), elsewhere])).toHaveLength(2)
+    expect(mergeContinuations([morning(), elsewhere])).toHaveLength(1)
+    const soon = afternoon({ events: [trip(600, 660, 'X', 'S'), trip(670, 730, 'S', 'V')] })
+    expect(mergeContinuations([morning(), soon])).toHaveLength(2)
+  })
+
+  it('leaves a tail to the head at its own terminal, even when a head at another one comes first (206)', () => {
+    const evening = { ...carro('ev', [trip(900, 960, 'V', 'S'), trip(970, 1030, 'S', 'X'), reco(1030)]), leavesForOtherLine: true }
+    const night   = afternoon({ blockId: 'night', events: [trip(1050, 1110, 'X', 'S'), trip(1120, 1180, 'S', 'X')] })
+    const result  = mergeContinuations([morning(), evening, night])
+    expect(result.map(c => c.blockId)).toEqual(['am', 'ev'])
+    expect(result[1].events.filter(e => e.kind === 'trip')).toHaveLength(4)
   })
 
   it('stays off for a line with several routes per direction', () => {
