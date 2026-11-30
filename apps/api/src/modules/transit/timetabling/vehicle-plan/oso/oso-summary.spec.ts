@@ -11,6 +11,7 @@ const volta = (departureMinutes: number, arrivalMinutes: number, routeId = 'volt
 })
 const reco = (at: number): OsoEvent => ({ kind: 'deadrun', id: `r${at}`, type: 'RETURN', departureMinutes: at, arrivalMinutes: at })
 const interv = (from: number, to: number): OsoEvent => ({ kind: 'interval', id: `i${from}`, intervalTypeId: 't', departureMinutes: from, arrivalMinutes: to })
+const displacement = (from: number, to: number): OsoEvent => ({ kind: 'deadrun', id: `d${from}`, type: 'DISPLACEMENT', departureMinutes: from, arrivalMinutes: to })
 const carro = (events: OsoEvent[]): OsoCarro => ({
   blockId: 'b', blockNumber: 0, ordinal: 1, operatorLabel: 'VPAR', operatorFullName: null, leavesForOtherLine: false, comesFromOtherLine: false, events,
 })
@@ -47,5 +48,28 @@ describe('computeCycleTimes', () => {
   it('keeps no fallback when a cluster exists', () => {
     const c = carro([...cycle(0), ...cycle(90), ...cycle(180), ...cycle(270), reco(355), ...cycle(600), reco(685)])
     expect(computeCycleTimes([c])).toEqual([90])
+  })
+
+  it('measures a one-way leg plus its reserved return up to the next departure (308B)', () => {
+    const oneWay = carro([
+      ida(0, 43, 'b'), displacement(43, 60), ida(70, 113, 'b'), displacement(113, 130), ida(141, 184, 'b'), displacement(184, 200), ida(211, 254, 'b'), reco(254),
+      volta(600, 634, 'bv'), displacement(634, 650), volta(660, 694, 'bv'), displacement(694, 710), volta(721, 755, 'bv'), displacement(755, 770), volta(781, 815, 'bv'), reco(815),
+    ])
+    expect(computeCycleTimes([oneWay])).toEqual([60, 70])
+  })
+
+  it('shows every line of the family, each with its own cap', () => {
+    const child = (t: number, lineId: string): OsoTripEvent => ({ ...ida(t, t + 40, `${lineId}-ida`), lineId })
+    const parent = carro([...[0, 90, 180, 270, 360, 450, 540].flatMap(cycle)])
+    const sibling = carro([child(0, 'l2'), displacement(40, 55), child(60, 'l2'), displacement(100, 115), child(120, 'l2'), displacement(160, 175), child(180, 'l2')])
+    expect(computeCycleTimes([parent, sibling])).toEqual([60, 90])
+  })
+
+  it('shows a line without any cycle by its loose legs (206C, A22C)', () => {
+    const lone = (t: number, lineId: string): OsoTripEvent => ({ ...volta(t, t + 14, `${lineId}-v`), lineId })
+    const feeders = [0, 30, 60].map(t => carro([lone(t, 'c'), reco(t + 14)]))
+    const oneIda  = carro([{ ...ida(400, 445, 'x'), lineId: 'x' }, displacement(445, 460), ...cycle(464)])
+    expect(computeCycleTimes(feeders)).toEqual([14])
+    expect(computeCycleTimes([oneIda, carro([...cycle(0), ...cycle(90), ...cycle(180), ...cycle(270)])])).toEqual([64, 90])
   })
 })

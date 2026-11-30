@@ -1,5 +1,5 @@
 import { PrismaService } from '../../../../../prisma/prisma.service'
-import type { OsoAssembled, OsoCarro, OsoDirection, OsoTripEvent } from './oso-assembler'
+import type { OsoAssembled, OsoCarro, OsoDirection, OsoEvent, OsoTripEvent } from './oso-assembler'
 import { hasSeveralRoutesPerDirection, operatingMinutes as carroOperatingMinutes } from './oso-carro-roles'
 
 // Layer 4 of the OSO export pipeline (docs/proposal/plan_oso_export_v1.md) — recomputes in
@@ -21,9 +21,8 @@ export interface OsoOperatorSummary {
 export interface OsoSummary {
   operators: OsoOperatorSummary[]
   totals:    { trips: number; fleet: number; operatingMinutes: number; km: number }
-  // rule 10 — at most 6 values, deduped: full round-trip cycle time (ida+folga+volta+folga,
-  // not one leg), the mode per pattern actually run by the family, keeping the 6 patterns
-  // with the most cycles
+  // rule 10 — deduped full cycle times (ida+folga+volta+folga, or a one-way leg plus its
+  // reserved return), up to the 6 most frequent per line of the family (computeCycleTimes)
   cycleTimesMinutes: number[]
   // TransitLine.metrics.extensionKm of the family's root line, as-is (no field new needed —
   // see "What already exists" in the plan doc)
@@ -210,9 +209,20 @@ export async function computeOsoSummary(
 // falls back to volta-arrival, since there's no next departure to measure against. CIRCULAR
 // has no separate legs, so its own trip duration already is the full cycle.
 //
+// A one-way service (308B) has no volta: the carro goes back empty on a DISPLACEMENT, the
+// slot reserved in the counterflow. Its cycle is the leg plus that reserved return, up to
+// the next departure the same way — the same "up to the next departure" measure as a round
+// trip, with the DISPLACEMENT standing in for the volta. It's a pattern of its own, apart from
+// the route's round trips: a lone repositioning on a round-trip line (340) is then an outlier
+// dropped by CLUSTER_MIN_TRIPS instead of shifting the round trips' clusters.
+//
 // A cycle whose volta is followed by a RECO or an INTERV before the next trip isn't measured
 // to that trip, the pause isn't folga. Ending it at the volta's arrival would leave it without
-// its folga instead, so it's set aside and only used by the fallback below.
+// its folga instead, so it's set aside and only used by the fallback below. An ida and a volta
+// with such a pause between them aren't one cycle at all (the last morning ida and the first
+// afternoon volta of a peak-only carro; 032/033 at night: ida, INTERV, volta), and neither are
+// an ida and a volta with a DISPLACEMENT between them (206C's lone ida, displaced, then the
+// 206's volta).
 //
 // A pattern isn't one number — a line can genuinely run more than one cycle time (peak vs.
 // off-peak, say), and the OSO is meant to show that (confirmed: a real RESUMO prints "84'
@@ -222,58 +232,98 @@ export async function computeOsoSummary(
 // CLUSTER_MIN_TRIPS is a stray outlier and is dropped, matching how the user does this by
 // hand today.
 //
-// A line with too few trips to reach CLUSTER_MIN_TRIPS anywhere (R03: three round trips, each
-// ending in a RECO) shows the mode of every sample, set-aside ones included, rather than
-// nothing — except a line with several routes per direction (F01), whose mixed routes have no
-// single cycle to show
+// Each line of the family shows its own most frequent clusters, up to
+// MAX_CYCLE_TIMES_PER_LINE — a cap shared by the whole family let the parent's clusters crowd
+// a child line out (308B), so the cell wraps instead (oso-workbook.renderer.ts). A line with
+// too few trips to reach CLUSTER_MIN_TRIPS (R03: three round trips, each ending in
+// a RECO) shows the mode of all its samples, set-aside ones included, rather than nothing —
+// except a line with several routes per direction (F01), whose mixed routes have no single
+// cycle to show. A line without a single cycle — loose legs only (206C: one ida, A22C: feeder
+// legs each ending in a RECO) — shows its legs instead: the leg plus its reserved return up to
+// the next departure when a DISPLACEMENT follows it, the leg alone otherwise
+const MAX_CYCLE_TIMES_PER_LINE = 6
+
 export function computeCycleTimes(carros: OsoCarro[]): number[] {
-  const byPattern = new Map<string, number[]>()
-  const beforePause: number[] = []
+  const byPattern   = new Map<string, number[]>()
+  const lineOfPattern = new Map<string, string>()
+  const beforePause = new Map<string, number[]>() // by lineId
+  const looseLegs   = new Map<string, number[]>() // by lineId
+  const addSample = (map: Map<string, number[]>, key: string, minutes: number) => {
+    if (!map.has(key)) map.set(key, [])
+    map.get(key)!.push(minutes)
+  }
+  const addCycle = (trip: OsoTripEvent, minutes: number, pattern = trip.routeId) => {
+    lineOfPattern.set(pattern, trip.lineId)
+    addSample(byPattern, pattern, minutes)
+  }
 
   for (const carro of carros) {
     const tripEvents = carro.events.filter((e): e is OsoTripEvent => e.kind === 'trip')
+    const between = (from: OsoEvent, to: OsoEvent) => carro.events.slice(carro.events.indexOf(from) + 1, carro.events.indexOf(to))
+    const isPause = (e: OsoEvent) => e.kind === 'interval' || (e.kind === 'deadrun' && e.type === 'RETURN')
 
-    for (const e of tripEvents.filter(e => e.direction === 'CIRCULAR')) {
-      if (!byPattern.has(e.routeId)) byPattern.set(e.routeId, [])
-      byPattern.get(e.routeId)!.push(e.arrivalMinutes - e.departureMinutes)
-    }
+    for (const e of tripEvents.filter(e => e.direction === 'CIRCULAR')) addCycle(e, e.arrivalMinutes - e.departureMinutes)
 
     // one round trip per carro is enough to start (a lone-cycle carro still contributes),
     // starting the pair only from whichever direction this carro's day begins on
     const legs           = tripEvents.filter(e => e.direction !== 'CIRCULAR')
     const anchorDirection = legs.find(e => e.direction === 'OUTBOUND') ? 'OUTBOUND' : 'INBOUND'
 
+    for (const [i, leg] of legs.entries()) {
+      const after   = legs[i + 1]
+      const gap     = after ? between(leg, after) : []
+      const reserved = gap.some(e => e.kind === 'deadrun' && e.type === 'DISPLACEMENT') && !gap.some(isPause)
+      addSample(looseLegs, leg.lineId, (reserved ? after.departureMinutes : leg.arrivalMinutes) - leg.departureMinutes)
+    }
+
     for (let i = 0; i < legs.length - 1; i++) {
       const a = legs[i]
-      if (a.direction !== anchorDirection) continue
       const b = legs[i + 1]
-      if (b.direction === anchorDirection) continue // two idas in a row, no volta between
+      const gap = between(a, b)
+      if (gap.some(isPause)) continue
+
+      if (gap.some(e => e.kind === 'deadrun' && e.type === 'DISPLACEMENT')) {
+        if (b.direction === a.direction) addCycle(a, b.departureMinutes - a.departureMinutes, `${a.routeId}:reserved`)
+        continue
+      }
+
+      if (a.direction !== anchorDirection || b.direction === anchorDirection) continue
 
       const next = legs[i + 2]
-      const pausesBeforeNext = next !== undefined && carro.events
-        .slice(carro.events.indexOf(b) + 1, carro.events.indexOf(next))
-        .some(e => e.kind === 'interval' || (e.kind === 'deadrun' && e.type === 'RETURN'))
-      if (pausesBeforeNext) {
-        beforePause.push(b.arrivalMinutes - a.departureMinutes)
+      if (next !== undefined && between(b, next).some(isPause)) {
+        addSample(beforePause, a.lineId, b.arrivalMinutes - a.departureMinutes)
         continue
       }
 
       const cycleEnd = next ? next.departureMinutes : b.arrivalMinutes
-      if (!byPattern.has(a.routeId)) byPattern.set(a.routeId, [])
-      byPattern.get(a.routeId)!.push(cycleEnd - a.departureMinutes)
+      addCycle(a, cycleEnd - a.departureMinutes)
     }
   }
 
-  const clusters = [...byPattern.values()].flatMap(clusterDurations)
-  if (clusters.length === 0) {
-    const samples = [...[...byPattern.values()].flat(), ...beforePause]
-    return samples.length > 0 && !hasSeveralRoutesPerDirection(carros) ? [mode(samples)] : []
+  const clusters = [...byPattern]
+    .flatMap(([pattern, durations]) => clusterDurations(durations).map(c => ({ ...c, lineId: lineOfPattern.get(pattern)! })))
+    .sort((a, b) => b.count - a.count)
+
+  const shown   = new Set<number>()
+  const lineIds = [...new Set(carros.flatMap(c => c.events).flatMap(e => (e.kind === 'trip' ? [e.lineId] : [])))]
+  for (const lineId of lineIds) {
+    // clusters of different patterns (a route's round trips and its reserved one-way legs, or
+    // ida and volta of a one-way service) can land a minute or two apart: the more frequent wins
+    const own: number[] = []
+    for (const c of clusters) {
+      if (c.lineId !== lineId || own.length >= MAX_CYCLE_TIMES_PER_LINE) continue
+      if (!own.some(v => Math.abs(v - c.value) <= CLUSTER_GAP_MINUTES)) own.push(c.value)
+    }
+    if (own.length > 0) { for (const v of own) shown.add(v); continue }
+
+    const cycles = [
+      ...[...byPattern].filter(([pattern]) => lineOfPattern.get(pattern) === lineId).flatMap(([, d]) => d),
+      ...(beforePause.get(lineId) ?? []),
+    ]
+    const samples = cycles.length > 0 ? cycles : (looseLegs.get(lineId) ?? [])
+    const lineCarros = carros.map(c => ({ ...c, events: c.events.filter(e => e.kind !== 'trip' || e.lineId === lineId) }))
+    if (samples.length > 0 && !hasSeveralRoutesPerDirection(lineCarros)) shown.add(mode(samples))
   }
 
-  return [...new Set(
-    clusters
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6)
-      .map(c => c.value),
-  )].sort((a, b) => a - b)
+  return [...shown].sort((a, b) => a - b)
 }

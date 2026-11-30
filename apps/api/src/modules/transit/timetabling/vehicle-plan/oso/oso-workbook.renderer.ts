@@ -760,12 +760,20 @@ function renderOsoSheet(
   resumoTriplet(0, 'Viagens Programadas', op1?.trips, op2?.trips, summary.totals.trips, '0.0')
 
   const tvRow = resumoStart + 3
-  setCell(ws, addr(2, tvRow), 'Tempo de Viagem (minutos)', { font: baseFont({ bold: true }), align: { horizontal: 'left' }, border: { top: THIN, bottom: THIN, left: MEDIUM } })
+  setCell(ws, addr(2, tvRow), 'Tempo de Viagem (minutos)', { font: baseFont({ bold: true }), align: { horizontal: 'left', vertical: 'middle' }, border: { top: THIN, bottom: THIN, left: MEDIUM } })
   setCell(ws, addr(3, tvRow), '', { border: { top: THIN, bottom: THIN } })
   setCell(ws, addr(4, tvRow), '', { border: { top: THIN, bottom: THIN } })
   setCell(ws, addr(5, tvRow), '', { border: { top: THIN, bottom: THIN, left: THIN } })
   setCell(ws, addr(6, tvRow), '', { border: { top: THIN, bottom: THIN } })
-  setCell(ws, addr(7, tvRow), summary.cycleTimesMinutes.map(m => `${m}'`).join(' '), { font: baseFont({ bold: true }), border: { top: THIN, bottom: THIN, left: HAIR, right: MEDIUM }, merge: rangeAddr(7, tvRow, 8, tvRow) })
+  // G:H fits 5 values per line. The breaks are explicit and the row grows by hand: neither
+  // Excel nor LibreOffice auto-fits the height of a merged cell
+  const CYCLE_TIMES_PER_LINE = 5
+  const cycleTimeLines: string[] = []
+  for (let i = 0; i < summary.cycleTimesMinutes.length; i += CYCLE_TIMES_PER_LINE) {
+    cycleTimeLines.push(summary.cycleTimesMinutes.slice(i, i + CYCLE_TIMES_PER_LINE).map(m => `${m}'`).join(' '))
+  }
+  setCell(ws, addr(7, tvRow), cycleTimeLines.join('\n'), { font: baseFont({ bold: true }), align: { vertical: 'middle', wrapText: true }, border: { top: THIN, bottom: THIN, left: HAIR, right: MEDIUM }, merge: rangeAddr(7, tvRow, 8, tvRow) })
+  if (cycleTimeLines.length > 1) ws.getRow(tvRow).height = ws.properties.defaultRowHeight * cycleTimeLines.length
 
   resumoTriplet(4, 'Frota Operacional', op1?.fleet, op2?.fleet, summary.totals.fleet, '0')
   resumoTriplet(7, 'Horas Operadas', op1 ? duration(op1.operatingMinutes) : undefined, op2 ? duration(op2.operatingMinutes) : undefined, duration(summary.totals.operatingMinutes), '[h]:mm')
