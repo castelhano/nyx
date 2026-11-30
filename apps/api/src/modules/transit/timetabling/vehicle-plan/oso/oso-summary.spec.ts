@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OsoCarro, OsoEvent, OsoTripEvent } from './oso-assembler'
-import { computeCycleTimes } from './oso-summary'
+import { buildKmDetail, computeCycleTimes } from './oso-summary'
 
 const ida = (departureMinutes: number, arrivalMinutes: number, routeId = 'ida'): OsoTripEvent => ({
   kind: 'trip', tripId: `t${departureMinutes}`, routeId, lineId: 'l', direction: 'OUTBOUND', sheetDirection: 'OUTBOUND',
@@ -71,5 +71,41 @@ describe('computeCycleTimes', () => {
     const oneIda  = carro([{ ...ida(400, 445, 'x'), lineId: 'x' }, displacement(445, 460), ...cycle(464)])
     expect(computeCycleTimes(feeders)).toEqual([14])
     expect(computeCycleTimes([oneIda, carro([...cycle(0), ...cycle(90), ...cycle(180), ...cycle(270)])])).toEqual([64, 90])
+  })
+})
+
+describe('buildKmDetail', () => {
+  const leg = (lineId: string, direction: 'OUTBOUND' | 'INBOUND'): OsoTripEvent => ({ ...(direction === 'OUTBOUND' ? ida(0, 40) : volta(0, 40)), lineId })
+  const ext: Record<string, Record<string, number>> = { p: { OUTBOUND: 21.99, INBOUND: 22.61 }, b: { OUTBOUND: 12.03, INBOUND: 12.22 }, c: { OUTBOUND: 10.67 } }
+  const tripKm = (t: OsoTripEvent) => ext[t.lineId][t.direction]
+  const operators = [{ operatorLabel: 'VPAR', trips: 44, fleet: 10, operatingMinutes: 0, km: 0 }]
+  const repeat = <T>(n: number, f: () => T) => Array.from({ length: n }, f)
+
+  it('closes the 308 + 308B sheet: ida + volta per viagem, reserved returns per distance', () => {
+    const trips = [
+      ...repeat(35, () => leg('p', 'OUTBOUND')), ...repeat(35, () => leg('p', 'INBOUND')),
+      ...repeat(9, () => leg('b', 'OUTBOUND')), ...repeat(9, () => leg('b', 'INBOUND')),
+    ]
+    const returns = [...repeat(6, () => ({ lineId: 'b', km: 8.37 })), ...repeat(6, () => ({ lineId: 'b', km: 8.08 }))]
+    const detail = buildKmDetail([{ id: 'p', code: '308' }, { id: 'b', code: '308B' }], trips, returns, tripKm, operators, () => 13.94)
+    expect(detail.productive.map(r => [r.label, r.km, r.quantity, r.unit, r.total])).toEqual([
+      ['Extensão produtiva 308', 44.6, 35, 'viagens', 1561],
+      ['Extensão produtiva 308B', 24.25, 9, 'viagens', 218.25],
+      ['Retorno reservado 308B', 8.37, 6, 'retornos', 50.22],
+      ['Retorno reservado 308B', 8.08, 6, 'retornos', 48.48],
+    ])
+    expect(detail.productiveTotal).toBe(1877.95)
+    expect(detail.ociosa).toEqual([{ label: 'Extensão ociosa VPAR', km: 13.94, quantity: 10, unit: 'carros', total: 139.4 }])
+  })
+
+  it('shows a line not running as many idas as voltas by direction (206C)', () => {
+    const detail = buildKmDetail([{ id: 'c', code: '206C' }], [leg('c', 'OUTBOUND')], [], tripKm, operators, () => 0)
+    expect(detail.productive).toEqual([{ label: 'Extensão produtiva 206C (ida)', km: 10.67, quantity: 1, unit: 'trechos', total: 10.67 }])
+  })
+
+  it('lumps reserved returns of many distances into one total (F01)', () => {
+    const returns = [8, 9, 10].map(km => ({ lineId: 'p', km }))
+    const detail = buildKmDetail([{ id: 'p', code: 'F01' }], [leg('p', 'OUTBOUND'), leg('p', 'INBOUND')], returns, tripKm, operators, () => 0)
+    expect(detail.productive.at(-1)).toEqual({ label: 'Retorno reservado F01', km: null, quantity: 3, unit: 'retornos', total: 27 })
   })
 })

@@ -5,7 +5,7 @@ import { PrismaService } from '../../../../../prisma/prisma.service'
 import type { OsoAssembled, OsoCarro, OsoDirection, OsoEvent, OsoTripEvent } from './oso-assembler'
 import type { OsoBand } from './oso-banding'
 import type { OsoCarroLayout, OsoColumn } from './oso-layout.resolver'
-import type { OsoSummary } from './oso-summary'
+import type { OsoKmDetail, OsoKmDetailRow, OsoSummary } from './oso-summary'
 import type { OsoObservations } from './oso-observations'
 import { operatingMinutes } from './oso-carro-roles'
 import { buildFrequencyPanels, type OsoFrequencyColumn, type OsoFrequencyPanel } from './oso-frequency'
@@ -57,6 +57,16 @@ const INTERV_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: 
 // a variant's trips (206B) — fixed, not one of the user-picked marking colors below
 const DARK_FILL:   ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF404040' } }
 const DARK_FONT:   Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFFFFFFF' } }
+
+// one style per variant of the family (OsoTripEvent.variantRank), kept apart on a black-and-
+// white copy by both the shade and the text: dark with white text, then mid gray with black
+// bold — the light gray with italic underline is the reserved return's (DISPLACEMENT_MARKING).
+// A third variant (none today) reuses the last style.
+const VARIANT_STYLES: { fill: ExcelJS.Fill; font: Partial<ExcelJS.Font> }[] = [
+  { fill: DARK_FILL, font: DARK_FONT },
+  { fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFA6A6A6' } }, font: { bold: true, color: { argb: 'FF000000' } } },
+]
+const variantStyle = (variant: number) => VARIANT_STYLES[Math.min(variant, VARIANT_STYLES.length - 1)]
 
 // Trip markings palette (docs/proposal/plan_trip_markings_v1.md, regra 5) — fechada, 6
 // cores, deliberadamente fora da família amarelo/laranja/bege de RECO_FILL/INTERV_FILL/
@@ -275,13 +285,13 @@ interface SlotValue {
   minutes:    number
   fontStyle?: TripMarkingFontStyle
   bgColor?:   TripMarkingBgColor
-  dark?:      boolean
+  variant?:   number
 }
 type Slot = SlotValue | 'RECO' | 'INTERV' | null
 
 function tripSlot(col: OsoColumn, e: OsoTripEvent, minutesBeforeDestination: Map<string, number>): SlotValue {
-  const dark = col.timing !== 'ARRIVAL' && e.childLineCode !== undefined
-  return { minutes: columnValue(col, e, minutesBeforeDestination), ...resolveMarkingStyle(e.markings), dark }
+  const variant = col.timing !== 'ARRIVAL' ? e.variantRank : undefined
+  return { minutes: columnValue(col, e, minutesBeforeDestination), ...resolveMarkingStyle(e.markings), variant }
 }
 
 // blank spacer row after an INTERV, or after a RECO that still has events following it
@@ -418,14 +428,14 @@ const PANEL_TITLE_ROW   = HEADER_ROWS - 1
 const PANEL_SPACER_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD8E4BC' } }
 const PANEL_DIRECTION_LABELS: Record<OsoDirection, string> = { OUTBOUND: 'IDA', INBOUND: 'VOLTA', CIRCULAR: 'CIRCULAR' }
 
-function renderFrequencyPanels(ws: ExcelJS.Worksheet, panels: OsoFrequencyPanel[]): void {
+function renderFrequencyPanels(ws: ExcelJS.Worksheet, panels: OsoFrequencyPanel[], variantOf: Map<string, number>): void {
   if (panels.length === 0) return
 
   const headerCell = (col: number, label: string) => setCell(ws, addr(col, PANEL_TITLE_ROW + 1), label, { font: baseFont({ bold: true, size: 9 }), fill: TAN_FILL, border: { top: THIN, bottom: THIN, left: THIN, right: THIN } })
   const dataCell   = (col: number, row: number, value: ExcelJS.CellValue, opts: Parameters<typeof setCell>[3] = {}) => setCell(ws, addr(col, row), value, { border: { left: THIN, right: THIN }, ...opts })
   const firstDataRow = PANEL_TITLE_ROW + 2
 
-  function renderColumn(column: OsoFrequencyColumn, freqCol: number, timeCol: number, dark: boolean) {
+  function renderColumn(column: OsoFrequencyColumn, freqCol: number, timeCol: number, variant: number | undefined) {
     headerCell(freqCol, 'FREQ')
     headerCell(timeCol, PANEL_DIRECTION_LABELS[column.direction])
     ws.getColumn(freqCol).width = 8
@@ -433,25 +443,25 @@ function renderFrequencyPanels(ws: ExcelJS.Worksheet, panels: OsoFrequencyPanel[
     column.departures.forEach((minutes, i) => {
       const previous = column.departures[i - 1]
       dataCell(freqCol, firstDataRow + i, previous === undefined ? '' : duration(minutes - previous), { font: baseFont(), numFmt: 'hh:mm' })
-      dataCell(timeCol, firstDataRow + i, timeOfDay(minutes), { font: dark ? { ...baseFont(), ...DARK_FONT } : baseFont({ bold: true }), fill: dark ? DARK_FILL : undefined, numFmt: 'hh:mm' })
+      dataCell(timeCol, firstDataRow + i, timeOfDay(minutes), { font: variant !== undefined ? { ...baseFont(), ...variantStyle(variant).font } : baseFont({ bold: true }), fill: variant !== undefined ? variantStyle(variant).fill : undefined, numFmt: 'hh:mm' })
     })
   }
 
   let col = PANELS_FIRST_COL
   let lastCol = col
   for (const panel of panels) {
-    const dark  = panel.title !== null
+    const variant = panel.title !== null ? (variantOf.get(panel.title) ?? 0) : undefined
     const [first, second] = panel.columns
     const width = second ? 6 : 2
     const end   = col + width - 1
     const rows  = Math.max(...panel.columns.map(c => c.departures.length))
     const title = panel.title ?? 'FREQUENCIA'
 
-    setCell(ws, addr(col, PANEL_TITLE_ROW), title, { font: { ...baseFont({ size: 10 }), ...DARK_FONT }, fill: DARK_FILL, merge: rangeAddr(col, PANEL_TITLE_ROW, end, PANEL_TITLE_ROW) })
+    setCell(ws, addr(col, PANEL_TITLE_ROW), title, { font: { ...baseFont({ size: 10 }), ...variantStyle(variant ?? 0).font }, fill: variantStyle(variant ?? 0).fill, merge: rangeAddr(col, PANEL_TITLE_ROW, end, PANEL_TITLE_ROW) })
 
     if (second) {
-      renderColumn(first, col, col + 2, dark)
-      renderColumn(second, col + 5, col + 3, dark)
+      renderColumn(first, col, col + 2, variant)
+      renderColumn(second, col + 5, col + 3, variant)
       for (const spacer of [col + 1, col + 4]) {
         ws.getColumn(spacer).width = 2.5
         headerCell(spacer, '::')
@@ -461,7 +471,7 @@ function renderFrequencyPanels(ws: ExcelJS.Worksheet, panels: OsoFrequencyPanel[
       setCell(ws, addr(col + 3, PANEL_TITLE_ROW - 1), second.departures.length, { font: baseFont({ bold: true }) })
       setCell(ws, addr(end, PANEL_TITLE_ROW - 1), panel.trips, { font: baseFont(), numFmt: '0.0' })
     } else {
-      renderColumn(first, col, col + 1, dark)
+      renderColumn(first, col, col + 1, variant)
       setCell(ws, addr(end, PANEL_TITLE_ROW - 1), panel.trips, { font: baseFont(), numFmt: '0.0' })
     }
 
@@ -696,9 +706,9 @@ function renderOsoSheet(
               })
             } else if (value !== null) {
               setCell(ws, cellAddr, timeOfDay(value.minutes), {
-                font:   value.dark ? DARK_FONT : markingFontOpts(value.fontStyle),
+                font:   value.variant !== undefined ? variantStyle(value.variant).font : markingFontOpts(value.fontStyle),
                 numFmt: 'hh:mm',
-                fill:   value.dark ? DARK_FILL : value.bgColor ? BG_COLOR_FILLS[value.bgColor] : undefined,
+                fill:   value.variant !== undefined ? variantStyle(value.variant).fill : value.bgColor ? BG_COLOR_FILLS[value.bgColor] : undefined,
                 border: { left: j === 0 ? MEDIUM : THIN, right: j === G - 1 ? MEDIUM : THIN, top: THIN, bottom: THIN },
               })
             } else {
@@ -786,6 +796,7 @@ function renderOsoSheet(
     const cell = ws.getCell(addr(c, resumoStart + 12))
     cell.border = { ...cell.border, bottom: MEDIUM }
   }
+  if (summary.kmDetail) renderKmDetail(ws, summary.kmDetail, summary.totals.km, resumoStart)
 
   const r43 = resumoStart + 13
   setCell(ws, addr(2, r43), 'EXTENSÃO DA LINHA', { font: baseFont({ bold: true }), fill: TAN_FILL, border: { top: MEDIUM, bottom: THIN, left: MEDIUM, right: MEDIUM }, merge: rangeAddr(2, r43, 8, r43) })
@@ -819,7 +830,7 @@ function renderOsoSheet(
     return lines
   }
 
-  type ObsSlot = { text: string; isFirst: boolean; dark?: boolean; fontStyle?: TripMarkingFontStyle; bgColor?: TripMarkingBgColor }
+  type ObsSlot = { text: string; isFirst: boolean; variant?: number; fontStyle?: TripMarkingFontStyle; bgColor?: TripMarkingBgColor }
   const obsSlots: (ObsSlot | undefined)[] = []
   outer: for (const item of observations.lines) {
     const wrapped = wrapObsLegend(item.legendText)
@@ -829,16 +840,16 @@ function renderOsoSheet(
         prev.text = prev.text.replace(/…$/, '') + '…'
         break outer
       }
-      obsSlots.push({ text: wrapped[i], isFirst: i === 0, dark: item.dark, fontStyle: item.fontStyle, bgColor: item.bgColor })
+      obsSlots.push({ text: wrapped[i], isFirst: i === 0, variant: item.variant, fontStyle: item.fontStyle, bgColor: item.bgColor })
     }
   }
   while (obsSlots.length < OBS_SLOTS) obsSlots.push(undefined)
 
   function obsLine(row: number, slot: ObsSlot | undefined, extraBorder: Partial<ExcelJS.Borders>) {
     setCell(ws, addr(12, row), slot?.isFirst ? 'LEG' : '', {
-      font:   { ...(slot?.dark ? DARK_FONT : markingFontOpts(slot?.fontStyle)), size: 7 },
+      font:   { ...(slot?.variant !== undefined ? variantStyle(slot.variant).font : markingFontOpts(slot?.fontStyle)), size: 7 },
       align:  { horizontal: 'center', vertical: 'top' },
-      fill:   slot?.isFirst && slot.dark ? DARK_FILL : slot?.isFirst && slot.bgColor ? BG_COLOR_FILLS[slot.bgColor] : undefined,
+      fill:   slot?.isFirst && slot.variant !== undefined ? variantStyle(slot.variant).fill : slot?.isFirst && slot.bgColor ? BG_COLOR_FILLS[slot.bgColor] : undefined,
       border: extraBorder,
     })
     setCell(ws, addr(13, row), slot?.text ?? '', {
@@ -850,9 +861,8 @@ function renderOsoSheet(
   }
 
   // Extensão Útil (km) — one combined ida+volta figure, unlike the 3-row-per-operator
-  // Ociosa block below it: it's a property of the LINE (TransitLine.metrics.extensionKm),
-  // not something that varies per operator
-  const extensionUtilTotal = (summary.extensionUtilKm.OUTBOUND ?? 0) + (summary.extensionUtilKm.INBOUND ?? 0) + (summary.extensionUtilKm.CIRCULAR ?? 0)
+  // Ociosa block below it: a property of the line, or the family's average (oso-summary.ts)
+  const extensionUtilTotal = summary.extensionUtilKm
   setCell(ws, addr(2, r43 + 1), 'Extensão Útil (km)', { align: { horizontal: 'left' }, font: baseFont({ bold: true }), border: { top: THIN, bottom: THIN, left: MEDIUM } })
   setCell(ws, addr(3, r43 + 1), '', { border: { top: THIN, bottom: THIN } })
   setCell(ws, addr(4, r43 + 1), '', { border: { top: THIN, bottom: THIN } })
@@ -909,7 +919,49 @@ function renderOsoSheet(
   // exceljs only prefixes the column with $, and LibreOffice ignores the mixed reference that
   // leaves — the frequency panels below would land on the PDF
   ws.pageSetup.printArea = `${colLetter(1)}$1:${colLetter(LAST_DATA_COL)}$${sigRow + 1}`
-  renderFrequencyPanels(ws, buildFrequencyPanels(assembled))
+  const variantOf = new Map<string, number>()
+  for (const e of assembled.carros.flatMap(c => c.events)) {
+    if (e.kind === 'trip' && e.childLineCode !== undefined && e.variantRank !== undefined) variantOf.set(e.childLineCode, e.variantRank)
+  }
+  renderFrequencyPanels(ws, buildFrequencyPanels(assembled), variantOf)
+}
+
+// The RESUMO's km, worked out in the blank area to its right (I:U over its 13 rows): each
+// line "km × quantity = total", the average that becomes Extensão Útil, the ociosa per
+// operator and the Km Rodada they add up to — every figure as printed, so it closes on paper
+const KM_DETAIL_UNITS: Record<OsoKmDetailRow['unit'], [string, string]> = {
+  viagens: ['viagem', 'viagens'], trechos: ['trecho', 'trechos'], retornos: ['retorno', 'retornos'], carros: ['carro', 'carros'],
+}
+const kmDetailUnit = (r: OsoKmDetailRow) => KM_DETAIL_UNITS[r.unit][r.quantity === 1 ? 0 : 1]
+
+function renderKmDetail(ws: ExcelJS.Worksheet, detail: OsoKmDetail, kmTotal: number, top: number): void {
+  const font = (bold = false) => baseFont({ size: 9, bold })
+  let row = top
+  const lastRow = top + 12
+
+  const line = (label: string, km: number | null, operator: string, quantity: number, quantityFmt: string, unit: string, total: number, bold = false) => {
+    if (row > lastRow) return
+    setCell(ws, addr(9, row), label, { font: font(bold), align: { horizontal: 'left' }, merge: rangeAddr(9, row, 12, row) })
+    setCell(ws, addr(13, row), km ?? '', { font: font(bold), numFmt: '0.00', align: { horizontal: 'right' } })
+    setCell(ws, addr(14, row), km === null ? '' : operator, { font: font(bold) })
+    setCell(ws, addr(15, row), quantity, { font: font(bold), numFmt: quantityFmt, align: { horizontal: 'right' } })
+    setCell(ws, addr(16, row), unit, { font: font(bold), align: { horizontal: 'left' } })
+    setCell(ws, addr(17, row), '=', { font: font(bold) })
+    setCell(ws, addr(18, row), total, { font: font(bold), numFmt: '0.00', align: { horizontal: 'right' } })
+    row++
+  }
+  const quantityFmt = (r: OsoKmDetailRow) => (r.unit === 'viagens' ? '0.0' : '0')
+
+  setCell(ws, addr(9, row), 'Detalhamento da quilometragem (km)', { font: font(true), align: { horizontal: 'left' }, merge: rangeAddr(9, row, 18, row) })
+  row++
+  for (const r of detail.productive) line(r.label, r.km, '×', r.quantity, quantityFmt(r), kmDetailUnit(r), r.total)
+  line('Extensão Útil (média)', detail.productiveTotal, '÷', detail.trips, '0.0', 'viagens', detail.trips > 0 ? Math.round(detail.productiveTotal / detail.trips * 100) / 100 : 0, true)
+  row++
+  for (const r of detail.ociosa) line(r.label, r.km, '×', r.quantity, quantityFmt(r), kmDetailUnit(r), r.total)
+  if (row <= lastRow) {
+    setCell(ws, addr(9, row), 'Quilometragem Rodada', { font: font(true), align: { horizontal: 'left' }, merge: rangeAddr(9, row, 12, row) })
+    setCell(ws, addr(18, row), kmTotal, { font: font(true), numFmt: '0.00', align: { horizontal: 'right' } })
+  }
 }
 
 export async function renderOsoWorkbook(

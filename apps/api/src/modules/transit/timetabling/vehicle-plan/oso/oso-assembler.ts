@@ -36,6 +36,9 @@ export interface OsoTripEvent {
   destinationLocalityId: string
   // the variant's code when this isn't the base line — highlighted and named in the legend
   childLineCode?:   string
+  // which variant style it gets (oso-workbook.renderer.ts VARIANT_STYLES): 0 for the variant
+  // with the most trips on the sheet, 1 for the next — 206B and 206C must read apart
+  variantRank?:     number
   // TransitTrip.markings, raw (regra 3/4 of plan_trip_markings_v1.md) — un-collapsed, the
   // renderer resolves per-channel winner for the cell, oso-observations.ts flattens every
   // entry's legendText regardless of which one won a channel
@@ -52,6 +55,10 @@ export interface OsoDeadrunEvent {
   type:             'RETURN' | 'DISPLACEMENT'
   departureMinutes: number
   arrivalMinutes:   number
+  // the real deadrun's ends — absent on a synthetic RECO; a DISPLACEMENT's distance is
+  // looked up from them (oso-summary.ts)
+  originLocalityId?:      string
+  destinationLocalityId?: string
   // only ever [DISPLACEMENT_MARKING] for type 'DISPLACEMENT' — RETURN carries none (its own
   // cell keeps the plain 'RECO' treatment, unaffected by markings)
   markings?:        TripMarking[]
@@ -146,6 +153,12 @@ async function markVariantTrips(db: any, carros: OsoCarro[], family: OsoLineFami
       e.sheetDirection = opposite
     }
   }
+
+  const variantTrips = carros.flatMap(c => c.events).filter((e): e is OsoTripEvent => e.kind === 'trip' && e.childLineCode !== undefined)
+  const tripsByCode = new Map<string, number>()
+  for (const e of variantTrips) tripsByCode.set(e.childLineCode!, (tripsByCode.get(e.childLineCode!) ?? 0) + 1)
+  const ranked = [...tripsByCode].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([code]) => code)
+  for (const e of variantTrips) e.variantRank = ranked.indexOf(e.childLineCode!)
 }
 
 export async function assembleOso(
@@ -181,7 +194,7 @@ export async function assembleOso(
           },
         },
       },
-      blockDeadruns:  { select: { id: true, type: true, departureMinutes: true, arrivalMinutes: true } },
+      blockDeadruns:  { select: { id: true, type: true, departureMinutes: true, arrivalMinutes: true, originLocalityId: true, destinationLocalityId: true } },
       blockIntervals: { select: { id: true, intervalTypeId: true, departureMinutes: true, arrivalMinutes: true } },
     },
   })
@@ -263,6 +276,8 @@ export async function assembleOso(
         type:             dr.type,
         departureMinutes: dr.departureMinutes,
         arrivalMinutes:   dr.arrivalMinutes,
+        originLocalityId:      dr.originLocalityId,
+        destinationLocalityId: dr.destinationLocalityId,
         markings:         dr.type === 'DISPLACEMENT' ? [DISPLACEMENT_MARKING] : undefined,
       })
     }

@@ -15,8 +15,8 @@ import type { TripMarkingFontStyle, TripMarkingBgColor } from '@nyx/schemas'
 
 export interface OsoObservationLine {
   legendText: string
-  // a variant's line code, with the same dark swatch as its trips on the grid
-  dark?:      boolean
+  // a variant's line code, with the same swatch as its trips on the grid (OsoTripEvent.variantRank)
+  variant?:   number
   fontStyle?: TripMarkingFontStyle
   bgColor?:   TripMarkingBgColor
 }
@@ -29,9 +29,13 @@ export function computeOsoObservations(assembled: OsoAssembled): OsoObservations
   const seen  = new Set<string>()
   const lines: OsoObservationLine[] = []
 
+  const variantOf = new Map<string, number>()
+  for (const e of assembled.carros.flatMap(c => c.events)) {
+    if (e.kind === 'trip' && e.childLineCode !== undefined && e.variantRank !== undefined) variantOf.set(e.childLineCode, e.variantRank)
+  }
   for (const member of assembled.family) {
-    const runs = assembled.carros.some(c => c.events.some(e => e.kind === 'trip' && e.childLineCode === member.code))
-    if (runs) lines.push({ legendText: member.code, dark: true })
+    const variant = variantOf.get(member.code)
+    if (variant !== undefined) lines.push({ legendText: member.code, variant })
   }
 
   for (const carro of assembled.carros) {

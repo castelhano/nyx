@@ -24,9 +24,12 @@ export interface OsoSummary {
   // rule 10 — deduped full cycle times (ida+folga+volta+folga, or a one-way leg plus its
   // reserved return), up to the 6 most frequent per line of the family (computeCycleTimes)
   cycleTimesMinutes: number[]
-  // TransitLine.metrics.extensionKm of the family's root line, as-is (no field new needed —
-  // see "What already exists" in the plan doc)
-  extensionUtilKm: Partial<Record<OsoDirection, number>>
+  // the "Extensão Útil" figure: the root line's ida + volta (TransitLine.metrics.extensionKm)
+  // on a plain single-line sheet, the average of kmDetail otherwise
+  extensionUtilKm: number
+  // how the RESUMO's km is reached, printed beside it (oso-workbook.renderer.ts) — only when
+  // extensionUtilKm is an average: several lines, or reserved returns
+  kmDetail: OsoKmDetail | null
   // rule 9 — average deadhead km per carro, PER OPERATOR (the real doc reserves 3 rows for
   // up to 3 companies running the same line, each with its own figure — not one line-wide
   // average). Modeled from each carro's own depot and the canonical terminal of whichever
@@ -36,7 +39,37 @@ export interface OsoSummary {
   extensionOciosaKm: { operatorLabel: string; km: number }[]
 }
 
+// one "km × quantity = total" line of the detail, every figure as printed (2 decimals), so the
+// sheet's own arithmetic closes
+export interface OsoKmDetailRow {
+  label:    string
+  // null when the row lumps differing distances together — only the total then
+  km:       number | null
+  quantity: number
+  unit:     'viagens' | 'trechos' | 'retornos' | 'carros'
+  total:    number
+}
+
+// The managing body checks Km Rodada = Viagens × Extensão Útil + Frota × Extensão Ociosa. With
+// several lines (308 + 308B) or reserved returns there's no single extension to multiply, so
+// Extensão Útil is the average that makes it close — productive km over the family's
+// viagens — and the detail shows where it comes from.
+//
+// NOTE: the reserved return (DISPLACEMENT) runs empty, yet its km is summed into the
+// productive side here, because the managing body multiplies Extensão Útil by the viagens and
+// applies the ociosa once per carro (one access + one recolhida). Should productive and
+// unproductive ever need to be told apart, this has to be revisited.
+export interface OsoKmDetail {
+  productive:      OsoKmDetailRow[]
+  productiveTotal: number
+  trips:           number
+  ociosa:          OsoKmDetailRow[]
+}
+
 const NO_OPERATOR = 'SEM OPERADORA'
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+const DIRECTION_LABELS: Record<OsoDirection, string> = { OUTBOUND: 'ida', INBOUND: 'volta', CIRCULAR: 'circular' }
 
 function mode(values: number[]): number {
   const counts = new Map<number, number>()
@@ -148,11 +181,29 @@ export async function computeOsoSummary(
 ): Promise<OsoSummary> {
   const db = prisma as any
 
-  const [rootLine, extensionOciosaByOperator] = await Promise.all([
-    db.transitLine.findUnique({ where: { id: assembled.family[0].id }, select: { metrics: true } }),
+  const trips        = assembled.carros.flatMap(c => c.events.filter((e): e is OsoTripEvent => e.kind === 'trip'))
+  const runningLines = assembled.family.filter(l => trips.some(t => t.lineId === l.id))
+
+  // a reserved return belongs to the line of the trip it follows
+  const displacements = assembled.carros.flatMap(carro => carro.events.flatMap((e, i) => {
+    if (e.kind !== 'deadrun' || e.type !== 'DISPLACEMENT' || !e.originLocalityId || !e.destinationLocalityId) return []
+    const before = carro.events.slice(0, i).filter((x): x is OsoTripEvent => x.kind === 'trip').at(-1)
+    return before ? [{ carro, lineId: before.lineId, originId: e.originLocalityId, destinationId: e.destinationLocalityId }] : []
+  }))
+
+  const [lines, matrix, extensionOciosaByOperator] = await Promise.all([
+    db.transitLine.findMany({ where: { id: { in: assembled.family.map(l => l.id) } }, select: { id: true, metrics: true } }),
+    displacements.length === 0 ? [] : db.travelTimeMatrix.findMany({
+      where:  { OR: displacements.map(d => ({ originId: d.originId, destinationId: d.destinationId })) },
+      select: { originId: true, destinationId: true, distanceKm: true },
+    }),
     computeExtensionOciosaKm(prisma, assembled),
   ])
-  const extensionUtilKm = rootLine?.metrics?.extensionKm ?? {}
+  const extensionOf = new Map<string, Partial<Record<OsoDirection, number>>>(lines.map((l: any) => [l.id, l.metrics?.extensionKm ?? {}]))
+  const tripKm = (t: OsoTripEvent) => extensionOf.get(t.lineId)?.[t.direction] ?? 0
+  const kmByPair = new Map<string, number>(matrix.map((m: any) => [`${m.originId}:${m.destinationId}`, round2(m.distanceKm)]))
+  const displacementKm = (d: { originId: string; destinationId: string }) => kmByPair.get(`${d.originId}:${d.destinationId}`) ?? 0
+  const ociosaOf = (operatorLabel: string) => round2(extensionOciosaByOperator.get(operatorLabel) ?? 0)
 
   const byOperator = new Map<string, typeof assembled.carros>()
   for (const carro of assembled.carros) {
@@ -163,22 +214,23 @@ export async function computeOsoSummary(
 
   const operators: OsoOperatorSummary[] = []
   for (const [operatorLabel, carros] of byOperator) {
-    let trips = 0
+    let tripCount = 0
     let operatingMinutes = 0
     let km = 0
 
     for (const carro of carros) {
-      const tripEvents = carro.events.filter(e => e.kind === 'trip')
-      trips += tripEvents.length / 2
+      const tripEvents = carro.events.filter((e): e is OsoTripEvent => e.kind === 'trip')
+      tripCount += tripEvents.length / 2
       operatingMinutes += carroOperatingMinutes(carro)
-      for (const e of tripEvents) km += extensionUtilKm[e.direction] ?? 0
+      for (const e of tripEvents) km += tripKm(e)
     }
+    for (const d of displacements) if (carros.includes(d.carro)) km += displacementKm(d)
     const fleet = carros.filter(c => c.ordinal !== null).length
-    km += fleet * (extensionOciosaByOperator.get(operatorLabel) ?? 0)
+    km += fleet * ociosaOf(operatorLabel)
 
-    operators.push({ operatorLabel, trips, fleet, operatingMinutes, km })
+    operators.push({ operatorLabel, trips: tripCount, fleet, operatingMinutes, km })
   }
-  const extensionOciosaKm = operators.map(o => ({ operatorLabel: o.operatorLabel, km: extensionOciosaByOperator.get(o.operatorLabel) ?? 0 }))
+  const extensionOciosaKm = operators.map(o => ({ operatorLabel: o.operatorLabel, km: ociosaOf(o.operatorLabel) }))
 
   const totals = operators.reduce(
     (acc, o) => ({
@@ -192,7 +244,65 @@ export async function computeOsoSummary(
 
   const cycleTimesMinutes = computeCycleTimes(assembled.carros)
 
-  return { operators, totals, cycleTimesMinutes, extensionUtilKm, extensionOciosaKm }
+  const kmDetail = runningLines.length > 1 || displacements.length > 0
+    ? buildKmDetail(runningLines, trips, displacements.map(d => ({ lineId: d.lineId, km: displacementKm(d) })), tripKm, operators, ociosaOf)
+    : null
+  const root = extensionOf.get(assembled.family[0].id) ?? {}
+  const extensionUtilKm = kmDetail
+    ? (kmDetail.trips > 0 ? round2(kmDetail.productiveTotal / kmDetail.trips) : 0)
+    : (root.OUTBOUND ?? 0) + (root.INBOUND ?? 0) + (root.CIRCULAR ?? 0)
+
+  return { operators, totals, cycleTimesMinutes, extensionUtilKm, kmDetail, extensionOciosaKm }
+}
+
+// A line running as many idas as voltas shows one ida + volta extension times its viagens
+// (308B: the morning ida and the afternoon volta, 12,03 + 12,22 = 24,25 × 9,0). One that
+// doesn't (206C: a lone ida) shows each direction times its trechos instead. Reserved returns
+// go one line per distance, so no average of differing distances needs rounding — up to
+// MAX_RETURN_DISTANCE_ROWS of them; past that (F01: nine) they're lumped into one total.
+const MAX_RETURN_DISTANCE_ROWS = 2
+
+export function buildKmDetail(
+  runningLines:  { id: string; code: string }[],
+  trips:         OsoTripEvent[],
+  displacements: { lineId: string; km: number }[],
+  tripKm:        (t: OsoTripEvent) => number,
+  operators:     OsoOperatorSummary[],
+  ociosaOf:      (operatorLabel: string) => number,
+): OsoKmDetail {
+  const row = (label: string, km: number, quantity: number, unit: OsoKmDetailRow['unit']): OsoKmDetailRow =>
+    ({ label, km: round2(km), quantity, unit, total: round2(round2(km) * quantity) })
+
+  const productive: OsoKmDetailRow[] = []
+  for (const line of runningLines) {
+    const lineTrips = trips.filter(t => t.lineId === line.id)
+    const count = (direction: OsoDirection) => lineTrips.filter(t => t.direction === direction).length
+    const kmOf  = (direction: OsoDirection) => tripKm(lineTrips.find(t => t.direction === direction)!)
+
+    if (count('CIRCULAR') === 0 && count('OUTBOUND') === count('INBOUND')) {
+      productive.push(row(`Extensão produtiva ${line.code}`, kmOf('OUTBOUND') + kmOf('INBOUND'), count('OUTBOUND'), 'viagens'))
+    } else {
+      for (const direction of ['OUTBOUND', 'INBOUND', 'CIRCULAR'] as OsoDirection[]) {
+        if (count(direction) > 0) productive.push(row(`Extensão produtiva ${line.code} (${DIRECTION_LABELS[direction]})`, kmOf(direction), count(direction), 'trechos'))
+      }
+    }
+
+    const returnsByKm = new Map<number, number>()
+    for (const d of displacements) if (d.lineId === line.id) returnsByKm.set(d.km, (returnsByKm.get(d.km) ?? 0) + 1)
+    if (returnsByKm.size > MAX_RETURN_DISTANCE_ROWS) {
+      const lineReturns = displacements.filter(d => d.lineId === line.id)
+      productive.push({ label: `Retorno reservado ${line.code}`, km: null, quantity: lineReturns.length, unit: 'retornos', total: round2(lineReturns.reduce((sum, d) => sum + d.km, 0)) })
+    } else {
+      for (const [km, n] of returnsByKm) productive.push(row(`Retorno reservado ${line.code}`, km, n, 'retornos'))
+    }
+  }
+
+  return {
+    productive,
+    productiveTotal: round2(productive.reduce((sum, r) => sum + r.total, 0)),
+    trips:           operators.reduce((sum, o) => sum + o.trips, 0),
+    ociosa:          operators.filter(o => o.fleet > 0).map(o => row(`Extensão ociosa ${o.operatorLabel}`, ociosaOf(o.operatorLabel), o.fleet, 'carros')),
+  }
 }
 
 // rule 10 — cycle time: ida departure -> the departure of the carro's next trip after its
