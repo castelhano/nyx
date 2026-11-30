@@ -289,6 +289,7 @@ function markingFontClass(style?: TripMarkingFontStyle): string {
     case 'ITALIC':        return 'italic'
     case 'BOLD_ITALIC':   return 'font-bold italic'
     case 'BOLD_UNDERLINE': return 'font-bold underline'
+    case 'ITALIC_UNDERLINE': return 'italic underline'
     case 'UNDERLINE':     return 'underline'
     case 'STRIKETHROUGH': return 'line-through'
     default:              return ''

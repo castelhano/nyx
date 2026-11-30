@@ -77,6 +77,7 @@ function markingFontOpts(fontStyle?: TripMarkingFontStyle): Partial<ExcelJS.Font
     case 'ITALIC':        return { italic: true }
     case 'BOLD_ITALIC':   return { bold: true, italic: true }
     case 'BOLD_UNDERLINE': return { bold: true, underline: true }
+    case 'ITALIC_UNDERLINE': return { italic: true, underline: true }
     case 'UNDERLINE':     return { underline: true }
     case 'STRIKETHROUGH': return { strike: true }
     default:              return {}

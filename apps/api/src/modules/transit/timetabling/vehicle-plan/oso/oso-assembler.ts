@@ -9,7 +9,7 @@ import type { TripMarking } from '@nyx/schemas'
 // feeds the OBSERVAÇÃO legend (oso-observations.ts) whenever one is anchored in the recorte.
 export const DISPLACEMENT_MARKING: TripMarking = {
   legendText: 'Retorna reservado no contrafluxo',
-  fontStyle:  'ITALIC',
+  fontStyle:  'ITALIC_UNDERLINE',
   bgColor:    'CINZA',
 }
 
