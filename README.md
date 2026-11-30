@@ -389,6 +389,16 @@ Then run, each from its app folder:
 - **`/api`:** route it to the API through nginx or the load balancer and remove the rewrite in `apps/web/next.config.js`, which only exists for development.
 - **Never** run `db:migrate` (`migrate dev`) or `db:reset` in production.
 
+### Local CA certificate (client machines)
+
+The server's HTTPS certificate is signed by a local CA, so each client machine must trust that CA once. nginx serves it over plain HTTP (port 80), which works before the CA is installed:
+
+```
+http://192.168.1.144/nyx-ca.crt
+```
+
+Download it on the client and import it as a **trusted root certification authority** (Windows: double-click → Install Certificate → Local Machine → "Trusted Root Certification Authorities"; Firefox keeps its own store: Settings → Certificates → Import). On the server the file is `/etc/nyx-tls/nyx-local-ca.crt`, configured in `/etc/nginx/sites-enabled/rafaelplan`.
+
 ---
 
 ## Tech stack
