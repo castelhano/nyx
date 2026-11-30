@@ -6,13 +6,10 @@
 
 
 ## Alto
-[ ] Tela de programação de veiculo deixar eye (lock do bloco) visivel sempre, permite ao programar travar os blocos quebrados
 [ ] Ao carregar um OSO no planejamento, incluir altomaticamente retornos reservados quando for eficiente
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
-[ ] Revisar keybind, casos de tecla aparentemente presa
-[ ] Gerador, receber direcionamento (aumentar x km, ou diminuir), frota, etc... com sugestão de linhas
+[ ] Revisar keybind, casos de tecla aparentemente presa (F10)
 [ ] Edição da escala diária
-[ ] Atalho T em campos data parece estar sugeiro ao caso (caps ligado nao funciona)
 ## Medio
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
 [ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)

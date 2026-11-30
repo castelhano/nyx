@@ -31,7 +31,7 @@ export function GlobalShortcuts() {
       if (e.ctrlKey || e.metaKey || e.altKey) return
       if (!(e.target instanceof HTMLInputElement) || e.target.type !== 'date') return
 
-      const key = e.key
+      const key = e.key.toLowerCase()
       if (key !== 't' && key !== '-' && key !== '+') return
 
       const input = e.target
