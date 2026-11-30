@@ -16,6 +16,7 @@
 ## Medio
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
 [ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
+[ ] Afastamento sem data de retorno (INSS), ação de desligar funcionário, situação/filtro na lista de operadores (CSV respeitando filtros) e PDF do resumo do quadro para o RH — plano: `docs/proposal/brainchild/plan_crew_leave_termination_v1.md`
 
 ## Baixo
 [ ] Separar conceito de preparo e conclusao de servico
