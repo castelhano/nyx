@@ -146,6 +146,18 @@ Modal na lista de operadores (`useTopbarActions`, ação "Sincronizar"). Compone
 | 3 | Apply: turno e status | 2 |
 | 4 | Apply: novos | 3 |
 
-## 4. Em aberto
+## 4. Desenvolvimento sem acesso ao Globus
 
-- Padronizar os nomes já existentes (`Dos` → `dos`): script único, fora do sync, se for desejado.
+O acesso ao Oracle depende do IP (allowlist). Fora da empresa:
+
+- A comparação (registros da fonte × nyx → itens e quadro) é uma função pura, coberta por testes com dados
+  sintéticos. É a maior parte da lógica e não precisa do Globus.
+- Em dev, uma fonte `FILE` (só com `NODE_ENV !== 'production'`) lê um JSON de `SourceCrewRecord[]`, fora do
+  repositório, gerado pela própria `GlobusCrewSource` numa máquina com acesso. Serve para desenvolver o modal.
+- A `GlobusCrewSource` (consultas e normalização) é validada quando houver acesso.
+
+## 5. Em aberto
+
+- nyx `TERMINATED` e Globus `A` sem admissão nova (caso 10101): proposta, ir para a seção "Decisão", com a
+  sugestão "manter" e confirmação a cada sync, como o `INACTIVE`.
+- Instant Client no servidor de produção: já instalado? A etapa 1 não roda em produção sem ele.
