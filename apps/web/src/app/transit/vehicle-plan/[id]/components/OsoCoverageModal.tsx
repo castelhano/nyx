@@ -102,7 +102,7 @@ export function OsoCoverageModal({ lineId, lineCode, lineName, coverage, isLoadi
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
           >
             <Icons.X className="w-4 h-4" />
           </button>

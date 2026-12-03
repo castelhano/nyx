@@ -154,7 +154,7 @@ function ObjectValueEditor({
               type="button"
               onClick={() => (onChange as (v: unknown) => void)(undefined)}
               title="Limpar"
-              className="p-1 rounded-sm text-muted-foreground hover:text-destructive hover:bg-accent cursor-pointer"
+              className="p-1 rounded-sm text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
             >
               <Icons.Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -247,7 +247,7 @@ function ArrayValueEditor({
                       <button
                         type="button"
                         onClick={() => removeRow(i)}
-                        className="px-2 pt-0.5 pb-1.5 rounded-sm hover:bg-accent cursor-pointer"
+                        className="px-2 pt-0.5 pb-1.5 rounded-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
                       >x</button>
                     </td>
                   )}
@@ -334,7 +334,7 @@ function RecordValueEditor({
                   type="button"
                   onClick={() => removeKey(key)}
                   title="Remover"
-                  className="p-1 rounded-sm text-muted-foreground hover:text-destructive hover:bg-accent cursor-pointer"
+                  className="p-1 rounded-sm text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
                 >
                   <Icons.Trash2 className="w-3.5 h-3.5" />
                 </button>

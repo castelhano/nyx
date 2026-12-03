@@ -64,7 +64,7 @@ export function RowList({ rows, scrollY, height, onInfoClick, showPinToggle, pin
                       title={pinned ? 'Desafixar bloco (some se não atender ao filtro ou às linhas selecionadas)' : 'Fixar bloco (sempre visível, mesmo filtrado)'}
                       className={[
                         'p-1 rounded',
-                        pinned ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                        pinned ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
                       ].join(' ')}
                     >
                       {pinned ? <Icons.Eye className="w-3.5 h-3.5" /> : <Icons.EyeOff className="w-3.5 h-3.5" />}
@@ -74,7 +74,7 @@ export function RowList({ rows, scrollY, height, onInfoClick, showPinToggle, pin
                 {onInfoClick && (
                   <button
                     onClick={() => onInfoClick(row)}
-                    className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+                    className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
                   >
                     <Icons.Info className="w-3.5 h-3.5" />
                   </button>

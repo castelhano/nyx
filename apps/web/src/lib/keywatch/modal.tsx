@@ -111,7 +111,7 @@ function ShortcutRow({ h, core, openId, onToggle }: {
           className={cn(
             'flex h-5 w-5 items-center justify-center rounded transition-colors shrink-0',
             'focus:outline-none',
-            isOpen ? 'text-primary' : 'text-muted-foreground/40 hover:text-muted-foreground hover:bg-accent',
+            isOpen ? 'text-primary' : 'text-muted-foreground/40 hover:text-accent-foreground hover:bg-accent',
           )}
           aria-label="Detalhes do atalho"
         >

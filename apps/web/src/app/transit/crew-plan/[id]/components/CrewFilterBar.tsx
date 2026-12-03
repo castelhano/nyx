@@ -225,7 +225,7 @@ export function PinToggle({ pinned, onToggle, noun }: { pinned: boolean; onToggl
       type="button"
       onClick={(e) => { e.stopPropagation(); onToggle() }}
       title={pinned ? `Desafixar ${noun} (some ao aplicar o filtro)` : `Fixar ${noun} (sempre visível, mesmo filtrado)`}
-      className={cn('p-0.5 rounded', pinned ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}
+      className={cn('p-0.5 rounded', pinned ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground')}
     >
       {pinned ? <Icons.Eye className="w-3.5 h-3.5" /> : <Icons.EyeOff className="w-3.5 h-3.5" />}
     </button>

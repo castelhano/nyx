@@ -69,7 +69,7 @@ export function DepotConfigField({ control, readonly }: { control: Control<any>;
                         onClick={() => toggleOperator(b.id)}
                         className={cn(
                           'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 disabled:cursor-not-allowed',
-                          on ? 'border-ring bg-accent text-foreground' : 'border-border text-muted-foreground hover:bg-muted',
+                          on ? 'border-ring bg-accent text-accent-foreground' : 'border-border text-muted-foreground hover:bg-muted',
                         )}
                       >
                         {b.name}

@@ -42,7 +42,7 @@ function DropdownSegment({ label, href, items }: BreadcrumbSegment) {
               key={item.href}
               href={item.href}
               onClick={() => setOpen(false)}
-              className="block px-3 py-1.5 text-sm hover:bg-accent transition-colors"
+              className="block px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground transition-colors"
             >
               {item.label}
             </Link>

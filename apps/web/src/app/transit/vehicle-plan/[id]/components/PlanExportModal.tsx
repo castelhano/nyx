@@ -218,7 +218,7 @@ export function PlanExportModal({ planId, planName, lineIds, onClose }: Props) {
       <div className="relative z-10 bg-card border border-border rounded-lg shadow-xl w-full max-w-6xl mx-4 h-[85vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <h2 className="text-base font-semibold">Exportar Planejamento</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>
@@ -424,7 +424,7 @@ function PreviewTable({ tableFields, rowFields, fields, fallback, rows, issues, 
   return (
     <div className="rounded-sm border border-border/60">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 py-1.5 text-xs">
-        <button type="button" onClick={() => setOpen(v => !v)} className="p-0.5 rounded hover:bg-accent text-muted-foreground">
+        <button type="button" onClick={() => setOpen(v => !v)} className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
           {open ? <Icons.ChevronDown className="w-3.5 h-3.5" /> : <Icons.ChevronRight className="w-3.5 h-3.5" />}
         </button>
         {tableFields.map(f => (

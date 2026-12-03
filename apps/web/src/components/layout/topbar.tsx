@@ -174,7 +174,7 @@ function StatusActionButton({ action }: { action: TopbarAction }) {
           title={title}
           aria-label={title}
           className={cn(
-            'flex h-8 items-center gap-1 rounded-md px-2 hover:bg-accent transition-colors focus:outline-none',
+            'flex h-8 items-center gap-1 rounded-md px-2 hover:bg-muted transition-colors focus:outline-none',
             STATUS_TONE[tone],
           )}
         >

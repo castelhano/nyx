@@ -183,7 +183,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
         <button
           onClick={onClose}
           title="Voltar ao Gantt"
-          className="ml-auto p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+          className="ml-auto p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
         >
           <Icons.X className="w-4 h-4" />
         </button>

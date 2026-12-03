@@ -130,7 +130,7 @@ export const Combobox = forwardRef(function Combobox({
                   )}
                 >
                   <span className="flex-1 truncate">{opt.label}</span>
-                  {opt.secondary && <span className="text-xs text-muted-foreground flex-shrink-0">{opt.secondary}</span>}
+                  {opt.secondary && <span className={cn('text-xs flex-shrink-0', i === cursor ? 'opacity-70' : 'text-muted-foreground')}>{opt.secondary}</span>}
                 </button>
               </li>
             ))}

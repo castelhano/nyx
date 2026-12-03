@@ -678,7 +678,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
         {/* header */}
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold">{seed ? 'Converter em viagem' : 'Adicionar viagem'}</h2>
-          <button type="button" onClick={onClose} className="p-0.5 rounded hover:bg-accent text-muted-foreground">
+          <button type="button" onClick={onClose} className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>

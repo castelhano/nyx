@@ -157,7 +157,7 @@ export function BlockDetailPopover({ block, screenY, screenX, onClose, onUpdate 
         <span className="font-semibold text-sm">Bloco {block.blockNumber}</span>
         <button
           onClick={onClose}
-          className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+          className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
         >
           <Icons.X className="w-3.5 h-3.5" />
         </button>
@@ -235,7 +235,7 @@ export function BlockDetailPopover({ block, screenY, screenX, onClose, onUpdate 
           disabled={isPending}
           className={cn(
             'flex items-center gap-2 w-full text-xs rounded px-2 py-1.5',
-            'hover:bg-accent transition-colors disabled:opacity-50',
+            'hover:bg-muted transition-colors disabled:opacity-50',
             locked ? 'text-amber-500' : 'text-muted-foreground',
           )}
         >

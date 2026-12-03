@@ -1446,7 +1446,7 @@ export function LineScheduleGeneratorModal({
                 : 'Carregando…'}
             </p>
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>
@@ -1852,7 +1852,7 @@ export function LineScheduleGeneratorModal({
                                             <button
                                               type="button" title="Arredondar frequência"
                                               onClick={() => doCloseFrequency(lineId, i)}
-                                              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+                                              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
                                             >
                                               <Icons.Sparkles className="w-4 h-4" />
                                             </button>
@@ -1860,7 +1860,7 @@ export function LineScheduleGeneratorModal({
                                               type="button" title="Unir com a próxima"
                                               disabled={i === st.windows.length - 1}
                                               onClick={() => doMerge(lineId, i)}
-                                              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none"
+                                              className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground disabled:opacity-30 disabled:pointer-events-none"
                                             >
                                               <Icons.ArrowRightLeft className="w-4 h-4" />
                                             </button>
@@ -1868,7 +1868,7 @@ export function LineScheduleGeneratorModal({
                                               trigger={
                                                 <button
                                                   type="button" title="Mais opções"
-                                                  className={`p-1 rounded hover:bg-accent hover:text-foreground ${
+                                                  className={`p-1 rounded hover:bg-accent hover:text-accent-foreground ${
                                                     w.reservedFlow ? 'text-ring' : 'text-muted-foreground'
                                                   }`}
                                                 >

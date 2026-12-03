@@ -198,9 +198,9 @@ export function GlobalSearch() {
                         i === cursor ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
                       )}
                     >
-                      <Icon className="w-4 h-4 flex-shrink-0 text-muted-foreground" />
+                      <Icon className={cn('w-4 h-4 flex-shrink-0', i === cursor ? 'opacity-70' : 'text-muted-foreground')} />
                       <span className="flex-1 text-sm font-medium">{r.labelPlural}</span>
-                      <span className={cn('text-xs', active && lookupResult ? 'text-primary' : 'text-muted-foreground')}>
+                      <span className={cn('text-xs', i === cursor ? (active && lookupResult ? 'font-semibold' : 'opacity-70') : 'text-muted-foreground')}>
                         {status}
                       </span>
                     </button>

@@ -1366,7 +1366,7 @@ export default function LineScheduleDetailPage() {
                         type="button"
                         title="Fechar"
                         onClick={closeFocused}
-                        className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+                        className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
                       >
                         <Icons.X className="w-4 h-4" />
                       </button>

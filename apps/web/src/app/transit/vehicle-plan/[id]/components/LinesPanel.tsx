@@ -162,7 +162,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
         <span className="text-sm font-medium">Linhas</span>
         <button
           onClick={onClose}
-          className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+          className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
         >
           <Icons.X className="w-4 h-4" />
         </button>
@@ -188,7 +188,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
               <button
                 type="button"
                 onClick={() => allChecked ? unmarkAll() : markAll()}
-                className="p-1 hover:bg-accent transition-colors rounded-l"
+                className="p-1 hover:bg-muted transition-colors rounded-l"
                 title={allChecked ? 'Desmarcar todos' : 'Marcar todos'}
               >
                 {checkboxIcon}
@@ -196,7 +196,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
               <button
                 type="button"
                 onClick={() => setBulkOpen(v => !v)}
-                className="p-1 hover:bg-accent transition-colors border-l border-input rounded-r"
+                className="p-1 hover:bg-muted transition-colors border-l border-input rounded-r"
               >
                 <Icons.ChevronDown className="w-3 h-3 text-muted-foreground" />
               </button>
@@ -206,14 +206,14 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
                 <button
                   type="button"
                   onClick={markAll}
-                  className="w-full text-left px-3 py-1.5 hover:bg-accent transition-colors"
+                  className="w-full text-left px-3 py-1.5 hover:bg-accent hover:text-accent-foreground transition-colors"
                 >
                   Marcar todos
                 </button>
                 <button
                   type="button"
                   onClick={unmarkAll}
-                  className="w-full text-left px-3 py-1.5 hover:bg-accent transition-colors"
+                  className="w-full text-left px-3 py-1.5 hover:bg-accent hover:text-accent-foreground transition-colors"
                 >
                   Desmarcar todos
                 </button>
@@ -273,7 +273,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
           return (
             <div
               key={lineId}
-              className="flex items-center gap-2 rounded hover:bg-accent select-none group"
+              className="flex items-center gap-2 rounded hover:bg-muted select-none group"
             >
               <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer px-2 py-1.5">
                 <input
@@ -300,7 +300,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
                   type="button"
                   onClick={() => onOpenComparison(lineId)}
                   title="Comparativo de indicadores"
-                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-accent text-muted-foreground hover:text-foreground transition-opacity shrink-0"
+                  className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-accent text-muted-foreground hover:text-accent-foreground transition-opacity shrink-0"
                 >
                   <Icons.BarChart2 className="w-3.5 h-3.5" />
                 </button>

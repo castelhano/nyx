@@ -280,7 +280,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
           <h2 className="text-sm font-semibold">
             Detalhes da Viagem {tripIds.length > 1 ? `(${tripIds.length} viagens)` : ''}
           </h2>
-          <button type="button" onClick={onClose} className="p-0.5 rounded hover:bg-accent text-muted-foreground">
+          <button type="button" onClick={onClose} className="p-0.5 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>

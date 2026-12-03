@@ -125,7 +125,7 @@ function SplitButton({
     ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
     : 'bg-muted text-foreground'
   const hoverMain    = action.active ? 'hover:bg-amber-500/25' : 'hover:bg-muted/70'
-  const hoverChevron = action.active ? 'hover:bg-amber-500/30' : 'hover:bg-accent'
+  const hoverChevron = action.active ? 'hover:bg-amber-500/30' : 'hover:bg-accent hover:text-accent-foreground'
 
   return (
     <div data-action-menu className="relative flex items-center">

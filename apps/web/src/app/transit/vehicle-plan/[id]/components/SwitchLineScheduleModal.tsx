@@ -376,7 +376,7 @@ export function SwitchLineScheduleModal({
       <div className="relative z-10 bg-card border border-border rounded-lg shadow-xl w-full max-w-2xl mx-4 max-h-[85vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <h2 className="text-base font-semibold">Quadros de Horários (OSO)</h2>
-          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>
@@ -417,7 +417,7 @@ export function SwitchLineScheduleModal({
                         target="_blank"
                         rel="noopener noreferrer"
                         title="Editar OSO"
-                        className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground"
+                        className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
                       >
                         <Icons.ExternalLink className="w-3 h-3" />
                       </a>
@@ -437,7 +437,7 @@ export function SwitchLineScheduleModal({
                           <button
                             type="button"
                             onClick={() => startCreating(l.lineId)}
-                            className="w-full text-left px-3 py-1.5 hover:bg-accent transition-colors"
+                            className="w-full text-left px-3 py-1.5 hover:bg-accent hover:text-accent-foreground transition-colors"
                           >
                             Nova OSO
                           </button>
@@ -524,14 +524,14 @@ export function SwitchLineScheduleModal({
                           onClick={() => !isActive && handleSwitchTo(l, idx, h.id, h.approvalRef)}
                           className={`text-xs rounded-full border px-2.5 py-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                             isActive
-                              ? 'border-ring bg-accent font-medium'
+                              ? 'border-ring bg-accent text-accent-foreground font-medium'
                               : 'border-border hover:bg-muted/40'
                           }`}
                           title={h.dayTypeId === dayTypeId ? STATUS_LABELS[h.status] : `${STATUS_LABELS[h.status]} · ${baseDayType?.name ?? ''}`}
                         >
                           {isThisTarget ? 'Trocando…' : h.approvalRef}
                           {h.dayTypeId !== dayTypeId && baseDayType && (
-                            <span className="ml-1 text-muted-foreground">· {baseDayType.name}</span>
+                            <span className="ml-1 opacity-70">· {baseDayType.name}</span>
                           )}
                         </button>
                       )

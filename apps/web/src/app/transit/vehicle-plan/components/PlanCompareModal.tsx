@@ -182,7 +182,7 @@ export function PlanCompareModal({ planIds, onClose }: Props) {
           <Icons.GitCompare className="w-4 h-4 text-muted-foreground" />
           <h2 className="text-base font-semibold">Comparar planejamentos</h2>
           {data && <span className="text-sm text-muted-foreground">{data.scope} · {data.dayType}</span>}
-          <button onClick={onClose} title="Fechar" className="ml-auto p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+          <button onClick={onClose} title="Fechar" className="ml-auto p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>

@@ -63,7 +63,7 @@ export function SyncFromOsoModal({ planId, lineIds, lineCodeById, blocks, skipTr
             <h2 className="text-base font-semibold">Atualizar da OSO</h2>
             <p className="text-xs text-muted-foreground mt-0.5">Veículo, embarque e marcações das viagens, a partir da OSO de cada linha</p>
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground">
+          <button onClick={onClose} className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground">
             <Icons.X className="w-4 h-4" />
           </button>
         </div>
