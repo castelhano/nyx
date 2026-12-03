@@ -12,6 +12,7 @@ Globus (by Praxio) is the operation's ERP: registers of lines, localities, vehic
 | Flow | Direction | How | Status |
 |---|---|---|---|
 | Codes of lines, localities and events (`externalCodes.GLOBUS`) | nyx → Globus | Kept in nyx (`packages/schemas/transit/plan-export/external-system.ts`); localities in [mappings/localities.csv](mappings/localities.csv) | Localities mapped (2026-12-03), not loaded yet |
+| Staff: new crew, status, termination, shift ([employees.md](employees.md)) | Globus → nyx | SQL over the Oracle connection | Mapped (2026-12-03), not synced |
 | Ad hoc queries (checks, comparisons with nyx) | Globus → nyx | SQL over the Oracle connection | Access working (2026-12-03) |
 | Automated reads into nyx | Globus → nyx | API module over the Oracle connection | Not started |
 
@@ -25,6 +26,8 @@ Nothing is written to Globus through the database: the user is read-only, and ch
 |---|---|
 | `README.md` | This overview |
 | [access.md](access.md) | Connection, client requirements, local tools, and the connection problem that was fixed |
+| [employee-sync.md](employee-sync.md) | Crew sync: what the "Sincronizar" action reads, suggests and writes; normalization |
+| [employees.md](employees.md) | Staff: nyx `Employee` / `CrewMember` ↔ Globus, status rules, new crew, work shift |
 | [questions.md](questions.md) | Open questions for Praxio / SkyOne, and their answers |
 | [schema/](schema/README.md) | Map of the database: tables, columns and relationships, built up as needed |
 | [mappings/](mappings/README.md) | nyx ↔ Globus record mappings, one CSV per kind of record |

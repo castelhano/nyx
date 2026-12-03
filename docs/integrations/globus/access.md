@@ -48,6 +48,23 @@ A server that runs the nyx API against Globus needs Instant Client installed and
 
 ---
 
+## Running in the API
+
+What a server running nyx's API needs to read Globus (the crew sync, [employee-sync.md](employee-sync.md)). Not set up yet on any server.
+
+| Need | How |
+|---|---|
+| Driver | `oracledb` (node-oracledb) in `apps/api`, **thick mode**: `oracledb.initOracleClient({ libDir })` once at startup, before any connection |
+| Oracle Instant Client | Basic (19.x or later) on the server; folder in an env var (e.g. `GLOBUS_ORACLE_CLIENT_DIR`). Ubuntu 24.04+: the `libaio.so.1` link above |
+| `sqlnet.ora` | `DISABLE_OOB_AUTO = TRUE`, in the Instant Client's `network/admin/` or in a folder pointed to by `TNS_ADMIN` |
+| Credentials | `GLOBUS_DB_*` in `apps/api/.env` (see `.env.example`) |
+| Network | The production server's IP is already in SkyOne's allowlist (2026-12-03) |
+| Connections | A small pool (1–2), opened on demand; call timeout on every query. Reads only |
+
+Without Instant Client the module must fail clearly ("Globus indisponível") and the rest of the API keep running.
+
+---
+
 ## Local tools
 
 As set up on the dev machine (not in the repo):

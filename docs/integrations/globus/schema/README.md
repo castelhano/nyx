@@ -36,6 +36,19 @@ All Globus tables live in the schema **`GLOBUS45`** (6,921 tables, 2026-12-03). 
 | Companies | `CTR_CADEMP` | Company: `CODIGOEMPRESA`; name via `CODINTEMPAUT` → `CTR_EMPAUTORIZADAS.NOMEFANTASIAEMPRESA` / `RSOCIALEMPRESA` | — | `found` |
 | Companies | `CTR_FILIAL` | Branch of a company (`CODIGOEMPRESA` + `CODIGOFL`) | — | `found` |
 | Companies | `CTR_GARAGEM` | Garage: `CODIGOGA`, `NOMEGA` | — | `found` |
+| Staff | [FLP_FUNCIONARIOS](tables/GLOBUS45.FLP_FUNCIONARIOS.md) | Staff register, one row per employment; status `A`/`F`/`D` | `Employee` | `partial` |
+| Staff | [FLP_HISTORICOSALARIAL](tables/GLOBUS45.FLP_HISTORICOSALARIAL.md) | Position history; current row → function (`FLP_FUNCAO`) | `Contract.jobTitle` | `partial` |
+| Staff | [FLP_DOCUMENTOS](tables/GLOBUS45.FLP_DOCUMENTOS.md) | Documents: CPF, CNH, course | `Employee.taxId`, `CrewMember` licence | `partial` |
+| Staff | [FLP_AFASTADOS](tables/GLOBUS45.FLP_AFASTADOS.md) | Leave periods; open row = on leave | `ON_LEAVE`, `CrewOccurrence` | `partial` |
+| Staff | [FLP_QUITACAO](tables/GLOBUS45.FLP_QUITACAO.md) | Termination settlements; date and reason | `Employee.terminationDate` | `partial` |
+| Staff | [T_ESC_PARAMFUNC](tables/GLOBUS45.T_ESC_PARAMFUNC.md) | Scheduling parameters; work shift flags | `CrewMemberShift` | `partial` |
+| Staff | `FLP_FUNCAO` | Functions (cargos): `CODFUNCAO`, `DESCFUNCAO`; `240` MOTORISTA | `JobTitle` | `found` |
+| Staff | `BGM_FUFIXO_FUNCAO` | Functions each module treats as driver/conductor/mechanic | — | `found` |
+| Staff | `FLP_CONDICAO`, `FLP_MOTIVODESLIG` | Leave reasons; termination reasons | — | `found` |
+| Staff | `FLP_FERIAS` | Vacations: `GOZOINIFER`…`GOZOFINFER`, valid if `STATUSFERIAS = 'N'` | `CrewOccurrence` | `found` |
+| Staff | `T_ESC_TURNO` | Shift names per company (`1P MANHA`…) | `CrewShift` | `found` |
+| Staff | `T_ESC_SEQUENCIAFOLGAFUNC` | Day-off sequence per employee, dated | `restPattern` / `restOffset` | `found` |
+| Staff | `T_ESC_AFASTAMENTO`, `T_ESC_TIPOAFASTAMENTO` | Scheduling-side absences, with substitute | `CrewOccurrence` | `found` |
 
 ---
 
