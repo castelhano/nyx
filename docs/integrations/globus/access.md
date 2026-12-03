@@ -55,8 +55,20 @@ As set up on the dev machine (not in the repo):
 | Tool | Where |
 |---|---|
 | Instant Client 19.29 (Basic + SQL*Plus) | `~/opt/oracle/instantclient_19_29`, with `sqlnet.ora` and `tnsnames.ora` in `network/admin/` |
-| SQL*Plus shortcut | `~/opt/oracle/sqlplus-globus.sh` (reads `GLOBUS_DB_*` from `apps/api/.env`) |
+| SQL*Plus, interactive | `~/opt/oracle/sqlplus-globus.sh` (reads `GLOBUS_DB_*` from `apps/api/.env`) |
+| Query to CSV, from a script | `~/opt/oracle/globus-query.sh`: SQL on stdin, CSV on stdout |
 | Oracle SQL Developer 24.3 | `~/opt/oracle/sqldeveloper`, running on a bundled JDK 21 (it fails on Java 25). Options in `~/.sqldeveloper/24.3.1/product.conf` |
+
+Running a query:
+
+```bash
+echo "select codigolinha, nomelinha from globus45.bgm_cadlinhas where codigoempresa = 9 fetch first 5 rows only;" \
+  | ~/opt/oracle/globus-query.sh
+```
+
+Tables are in schema `GLOBUS45`; start from [schema/](schema/README.md) and [queries/discovery.sql](queries/discovery.sql).
+
+**On a new machine:** download Instant Client Basic + SQL*Plus (19.x or later) from Oracle, put `DISABLE_OOB_AUTO = TRUE` in its `network/admin/sqlnet.ora`, and recreate the two scripts above (they only export `LD_LIBRARY_PATH` / `TNS_ADMIN` and call `sqlplus` with the `.env` values).
 
 Instant Client on Ubuntu 24.04+ needs a link `libaio.so.1 → /usr/lib/x86_64-linux-gnu/libaio.so.1t64` inside its folder.
 
