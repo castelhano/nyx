@@ -7,6 +7,7 @@ import type { DayTypeService } from '../timetabling/day-type/day-type.service'
 import { addDays, dayOf, localToday, toDbDate } from '../timetabling/plan-validity'
 import { OPEN_CHANGE, changeRequestSelect, changeText, settleChangeRequests } from '../crew/crew-member/crew-change-request'
 import { parseDay } from '../timetabling/dop/dop-resolution'
+import { contractOn } from '../../hr/contract/contract-on'
 import { STANDBY_LINE } from '../daily/roster/roster-generator.calc'
 import { type ConsoleCrew, type ConsoleDuty, type ConsoleInput, type ConsolePattern } from './console.calc'
 
@@ -203,7 +204,7 @@ export async function loadConsoleInput(
       employee: {
         select: {
           code: true, fullName: true, preferredName: true, hireDate: true,
-          contracts: { where: { status: 'ACTIVE' }, orderBy: { startDate: 'desc' }, take: 1, select: { weeklyHours: true, workDaysPerWeek: true } },
+          contracts: { select: { startDate: true, endDate: true, status: true, weeklyHours: true, workDaysPerWeek: true } },
         },
       },
       restPattern: { select: patternSelect },
@@ -244,7 +245,7 @@ export async function loadConsoleInput(
     const occ = occurrences.filter(o => o.crewMemberId === m.id)
     const away = occ.find(o => o.absenceType?.effect === 'ABSENCE' && o.absenceType.systemKey !== 'VACATION' && dayOf(o.endDate) >= awayUntil)
     const vacation = occ.find(o => o.absenceType?.systemKey === 'VACATION')
-    const contract = m.employee.contracts[0]
+    const contract = contractOn(m.employee.contracts, today)
     return {
       id: m.id, code: m.employee.code, name: nameOf(m.employee), hireDate: dayOf(m.employee.hireDate),
       shiftId: link?.shift.id ?? null, shiftSince: link ? dayOf(link.validFrom) : null,

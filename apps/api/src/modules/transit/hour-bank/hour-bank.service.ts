@@ -8,9 +8,11 @@ import { resourceRegistry } from '../../../core/resource-registry'
 import { TransitRosterConfigService } from '../settings/transit-roster-config.service'
 import { addDays, dayOf, localToday, toDbDate, type Day } from '../timetabling/plan-validity'
 import { forecastDay, importedDay, lastDayOf, monthOf, nextMonth, runBank } from './hour-bank.calc'
+import { contractOn } from '../../hr/contract/contract-on'
 import { bareCode } from './timesheet-parser'
 
-type Member = HourBankMember & { branchId: string }
+// `journeyOn`: the journey of the contract in force on the day (`journey` is today's)
+type Member = HourBankMember & { branchId: string; journeyOn: (day: Day) => number }
 
 // The hour bank of an empresa's crew members. The days of an open month are read live — the
 // imported frequency (CrewTimesheetDay) where it has the day, else the roster's forecast —
@@ -93,7 +95,7 @@ export class HourBankService {
       const r = results.get(m.crewMemberId)!
       const months = r.months.map(x => ({ month: x.month, closed: x.closed, moves: r.movements.filter(v => monthOf(v.date) === x.month && v.date < day) }))
       const at = runBank(months).at(-1)!
-      out.set(m.crewMemberId, { expiring: at.expiring, lot: at.lot, negative: at.negative, journey: m.journey })
+      out.set(m.crewMemberId, { expiring: at.expiring, lot: at.lot, negative: at.negative, journey: m.journeyOn(day) })
     }
     return out
   }
@@ -225,19 +227,21 @@ export class HourBankService {
         employee: {
           select: {
             code: true, fullName: true, preferredName: true, branchId: true,
-            contracts: { where: { status: 'ACTIVE' }, orderBy: { startDate: 'desc' }, take: 1, select: { weeklyHours: true, workDaysPerWeek: true, salary: true } },
+            contracts: { select: { startDate: true, endDate: true, status: true, weeklyHours: true, workDaysPerWeek: true, salary: true } },
           },
         },
       },
     })
+    const today = localToday()
     return rows.map(r => {
-      const c = r.employee.contracts[0]
-      const weekly = r.weeklyHours ?? c?.weeklyHours ?? settings.defaultWeeklyHours
-      const days = c?.workDaysPerWeek ?? 6
+      const weeklyOn  = (day: Day) => r.weeklyHours ?? contractOn(r.employee.contracts, day)?.weeklyHours ?? settings.defaultWeeklyHours
+      const journeyOn = (day: Day) => Math.round(weeklyOn(day) * 60 / (contractOn(r.employee.contracts, day)?.workDaysPerWeek ?? 6))
+      const c = contractOn(r.employee.contracts, today)
       return {
         crewMemberId: r.id, code: r.employee.code, name: r.employee.preferredName || r.employee.fullName, branchId: r.employee.branchId,
-        journey:   Math.round(weekly * 60 / days),
-        hourValue: c ? Math.round(Number(c.salary) / (weekly * 5) * 100) / 100 : 0,
+        journey:   journeyOn(today),
+        hourValue: c ? Math.round(Number(c.salary) / (weeklyOn(today) * 5) * 100) / 100 : 0,
+        journeyOn,
       }
     })
   }
@@ -305,14 +309,14 @@ export class HourBankService {
       for (let d: Day = from; d <= to; d = addDays(d, 1)) {
         const s = sheetOf.get(`${m.crewMemberId}|${d}`)
         if (s) {
-          const x = importedDay(s, m.journey)
+          const x = importedDay(s, m.journeyOn(d))
           if (x.minutes || x.payMinutes || x.holidayMinutes) days.push({ ...x, date: d, source: 'IMPORT' })
           continue
         }
         const held = (rosterOf.get(`${m.crewMemberId}|${d}`) ?? []).map(e => ({ kind: e.kind, paid: (e.dailyDuty?.summary as DutySummary | null)?.paidMinutes ?? 0 }))
         if (!held.length) continue
         const holiday = holidays.some(h => dayOf(h.date) === d && (!h.branchId || h.branchId === m.branchId))
-        const x = forecastDay(held, m.journey, holiday)
+        const x = forecastDay(held, m.journeyOn(d), holiday)
         if (x && (x.minutes || x.payMinutes || x.holidayMinutes)) days.push({ ...x, date: d, source: 'FORECAST' })
       }
       out.set(m.crewMemberId, days)
@@ -369,7 +373,7 @@ function groupBy<T>(list: T[], key: (x: T) => string): Map<string, T[]> {
   return out
 }
 
-const publicMember = ({ branchId: _b, ...m }: Member): HourBankMember => m
+const publicMember = ({ branchId: _b, journeyOn: _j, ...m }: Member): HourBankMember => m
 const emptyMonth = (month: string): HourBankMonth => ({
   month, closed: false, opening: 0, credit: 0, debit: 0, pay: 0, holiday: 0, expiring: 0, lot: 0, payout: 0, forgiven: 0, negative: 0, balance: 0,
 })

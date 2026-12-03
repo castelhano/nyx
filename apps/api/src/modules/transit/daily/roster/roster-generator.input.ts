@@ -5,6 +5,7 @@ import type { TransitRosterConfigService } from '../../settings/transit-roster-c
 import type { BankPosition } from '../../hour-bank/hour-bank.service'
 import { addDays, dayOf, toDbDate, type Day } from '../../timetabling/plan-validity'
 import { crewLimit } from '../daily-checks'
+import { contractOn } from '../../../hr/contract/contract-on'
 import { NOT_PUBLISHED, STANDBY_LINE, isChange, signatureGroup, type RgDuty, type RgFixed, type RgInput, type RgMember, type RgStatus } from './roster-generator.calc'
 
 // Reads everything the generator needs for one empresa/role over [from, to]:
@@ -75,7 +76,7 @@ export async function loadRosterInput(
       employee: {
         select: {
           code: true, fullName: true, preferredName: true,
-          contracts: { where: { status: 'ACTIVE' }, orderBy: { startDate: 'desc' }, take: 1, select: { weeklyHours: true, workDaysPerWeek: true } },
+          contracts: { select: { startDate: true, endDate: true, status: true, weeklyHours: true, workDaysPerWeek: true } },
         },
       },
       restPattern: { select: { id: true, pattern: true, anchorDate: true, offOnHolidays: true } },
@@ -298,8 +299,9 @@ export async function loadRosterInput(
 
     // the target: weekly load spread over the calendar days of the load window (days off included,
     // so 42h → 6:00 a calendar day → 42:00 a week); an absence takes a calendar day off, a
-    // compensatory day off takes a worked day (the journey: 42h / 6 = 7:00)
-    const contract     = m.employee.contracts[0]
+    // compensatory day off takes a worked day (the journey: 42h / 6 = 7:00) — from the contract in
+    // force when the period starts
+    const contract     = contractOn(m.employee.contracts, from)
     const weekly       = m.weeklyHours ?? contract?.weeklyHours ?? settings.defaultWeeklyHours
     const calendarRate = weekly * 60 / 7
     const dayLoad      = weekly * 60 / (contract?.workDaysPerWeek ?? 6)
