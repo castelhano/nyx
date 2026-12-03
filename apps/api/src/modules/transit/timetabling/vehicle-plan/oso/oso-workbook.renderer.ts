@@ -970,8 +970,10 @@ export async function renderOsoWorkbook(
 ): Promise<ExcelJS.Workbook> {
   const workbook = new ExcelJS.Workbook()
 
+  // keyed per sheet: a block interlined across lines (e.g. a night line run by a day line's
+  // carro) has one layout per sheet, and a blockId-only key would let one overwrite the other
   const allLayouts = new Map<string, OsoCarroLayout>()
-  for (const sheet of sheets) for (const [k, v] of sheet.layouts) allLayouts.set(k, v)
+  sheets.forEach((sheet, i) => { for (const [k, v] of sheet.layouts) allLayouts.set(`${i}:${k}`, v) })
   const [labelByRouteLocalityId, minutesBeforeDestination] = await Promise.all([
     loadColumnLabels(prisma, allLayouts),
     loadMinutesBeforeDestination(prisma, allLayouts),
