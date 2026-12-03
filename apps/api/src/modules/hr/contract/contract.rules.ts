@@ -56,7 +56,8 @@ export async function assertNoConflict(
       ...base,
       OR: [
         // open contract that starts AT or AFTER newStart — can't be auto-closed, real overlap
-        { endDate: null, startDate: { gte: start } },
+        // (with newEnd, only when it starts by then: one starting after newEnd follows it)
+        { endDate: null, startDate: end ? { gte: start, lte: end } : { gte: start } },
         // open contract that starts BEFORE newStart but newEnd exists — overlaps if openStart <= newEnd
         ...(end ? [{ endDate: null, startDate: { lt: start, lte: end } }] : []),
         // closed contract: existingStart <= newEnd AND existingEnd >= newStart
