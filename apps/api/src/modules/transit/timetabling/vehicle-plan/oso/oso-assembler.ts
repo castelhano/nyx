@@ -134,6 +134,15 @@ export async function resolveLineFamily(prisma: PrismaService, lineId: string): 
 
 // tags what isn't the base line and places it on the sheet — a variant whose trip leaves from
 // the base line's terminal of the opposite direction prints on that side
+// the variant's code when every family trip of the carro runs that one child line (A06 carros
+// operating solely as A06B) — undefined for a base-line or mixed carro. Needs markVariantTrips'
+// childLineCode already set on the trips.
+export function exclusiveVariantCode(events: OsoEvent[]): string | undefined {
+  const trips = events.filter((e): e is OsoTripEvent => e.kind === 'trip')
+  const code = trips[0]?.childLineCode
+  return code !== undefined && trips.every(t => t.childLineCode === code) ? code : undefined
+}
+
 async function markVariantTrips(db: any, carros: OsoCarro[], family: OsoLineFamilyMember[], baseLineId: string | null): Promise<void> {
   if (!baseLineId || family.length === 1) return
 
@@ -145,12 +154,19 @@ async function markVariantTrips(db: any, carros: OsoCarro[], family: OsoLineFami
   const baseOrigin = new Map<OsoDirection, string>(baseRoutes.map((r: any) => [r.direction, r.originLocalityId]))
   const codeByLine = new Map(family.map(l => [l.id, l.code]))
 
-  for (const e of carros.flatMap(c => c.events)) {
-    if (e.kind !== 'trip' || e.lineId === baseLineId) continue
-    e.childLineCode = codeByLine.get(e.lineId)
-    const opposite: OsoDirection = e.direction === 'OUTBOUND' ? 'INBOUND' : 'OUTBOUND'
-    if (e.direction !== 'CIRCULAR' && baseOrigin.get(e.direction) !== e.originLocalityId && baseOrigin.get(opposite) === e.originLocalityId) {
-      e.sheetDirection = opposite
+  for (const carro of carros) {
+    for (const e of carro.events) {
+      if (e.kind === 'trip' && e.lineId !== baseLineId) e.childLineCode = codeByLine.get(e.lineId)
+    }
+    // a carro running only the variant prints under the variant's own headers
+    // (oso-layout.resolver.ts), so its trips keep their own direction
+    if (exclusiveVariantCode(carro.events)) continue
+    for (const e of carro.events) {
+      if (e.kind !== 'trip' || e.childLineCode === undefined) continue
+      const opposite: OsoDirection = e.direction === 'OUTBOUND' ? 'INBOUND' : 'OUTBOUND'
+      if (e.direction !== 'CIRCULAR' && baseOrigin.get(e.direction) !== e.originLocalityId && baseOrigin.get(opposite) === e.originLocalityId) {
+        e.sheetDirection = opposite
+      }
     }
   }
 

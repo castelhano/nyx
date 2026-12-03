@@ -1,5 +1,5 @@
 import { PrismaService } from '../../../../../prisma/prisma.service'
-import type { OsoAssembled, OsoDirection } from './oso-assembler'
+import { exclusiveVariantCode, type OsoAssembled, type OsoDirection } from './oso-assembler'
 
 // Layer 2 of the OSO export pipeline (docs/proposal/plan_oso_export_v1.md) — resolves, per
 // carro (not per line, rule 3), which columns its table needs and whether it must "break"
@@ -122,7 +122,8 @@ export async function resolveLayouts(
 ): Promise<Map<string, OsoCarroLayout>> {
   const routeMeta = await loadRouteMeta(prisma, assembled.family.map(l => l.id))
   const routeMetaById = new Map(routeMeta.map(r => [r.id, r]))
-  // headers always read the base line — a variant's own terminal goes in the legend
+  // headers read the base line — a variant's own terminal goes in the legend — unless the
+  // carro runs the variant exclusively
   const baseRoutes = routeMeta.filter(r => r.lineId === assembled.baseLineId)
   const baseRouteFor = (direction: OsoDirection) => (
     baseRoutes.find(r => r.direction === direction && r.isPrimary) ?? baseRoutes.find(r => r.direction === direction)
@@ -133,9 +134,11 @@ export async function resolveLayouts(
   const routeByDirectionPerCarro = new Map<string, Map<OsoDirection, string>>()
   for (const carro of assembled.carros) {
     const routeByDirection = new Map<OsoDirection, string>()
+    // a carro running only the variant reads its own routes (A06B's A GLÓRIA, not A06's GAMALIEL)
+    const ownHeaders = exclusiveVariantCode(carro.events) !== undefined
     for (const e of carro.events) {
       if (e.kind !== 'trip' || routeByDirection.has(e.sheetDirection)) continue
-      routeByDirection.set(e.sheetDirection, e.childLineCode ? (baseRouteFor(e.sheetDirection)?.id ?? e.routeId) : e.routeId)
+      routeByDirection.set(e.sheetDirection, e.childLineCode && !ownHeaders ? (baseRouteFor(e.sheetDirection)?.id ?? e.routeId) : e.routeId)
     }
 
     if (!routeByDirection.has('CIRCULAR')) {
