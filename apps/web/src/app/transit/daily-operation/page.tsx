@@ -489,7 +489,7 @@ export default function RosterPage() {
                       return (
                         <button key={code} type="button" title={label} onClick={() => setIssueFilter(filter === code ? null : code)}
                           className={cn('max-w-full truncate rounded-sm border px-1.5 py-0.5 text-[11px] cursor-pointer', filter === code ? 'border-primary bg-accent text-accent-foreground' : 'border-border hover:bg-muted')}>
-                          {label} <span className="tabular-nums text-muted-foreground">{n}</span>
+                          {label} <span className={cn('tabular-nums', filter === code ? 'opacity-70' : 'text-muted-foreground')}>{n}</span>
                         </button>
                       )
                     })}

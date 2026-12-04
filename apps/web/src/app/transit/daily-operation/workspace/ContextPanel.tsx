@@ -250,7 +250,7 @@ function DutySection({ board, idx, duty, canEdit, actions, onClose }: { board: R
           {suggestions?.map(sg => (
             <button
               key={sg.crewMemberId} type="button" onClick={() => actions.assign(duty, sg.crewMemberId)}
-              className="w-full rounded-sm px-2 py-1 text-left hover:bg-accent hover:text-accent-foreground cursor-pointer"
+              className="w-full rounded-sm px-2 py-1 text-left hover:bg-muted cursor-pointer"
             >
               <span className="flex items-baseline gap-1.5 text-xs">
                 <span className="tabular-nums text-muted-foreground">{sg.code}</span>

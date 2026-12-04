@@ -406,7 +406,7 @@ export default function MapCanvas({
                   disabled={isSelected}
                   title={isSelected ? 'Sentido selecionado — sempre visível' : undefined}
                   onClick={(e) => { e.stopPropagation(); onToggleRouteVisibility(route.id) }}
-                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isHidden
                     ? <Icons.EyeOff className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />

@@ -404,8 +404,8 @@ function DutyPicker({ board, idx, pos, count, rect, onClose, onPick }: {
               className={cn('flex items-baseline gap-2 px-3 py-1 cursor-pointer', i === cur && 'bg-accent text-accent-foreground')}
             >
               <span className="font-medium tabular-nums">{o.label}</span>
-              <span className="text-xs text-muted-foreground truncate">{o.detail}</span>
-              {o.taken && <span className="ml-auto text-[10px] text-muted-foreground">com {o.taken}</span>}
+              <span className={cn('text-xs truncate', i === cur ? 'opacity-70' : 'text-muted-foreground')}>{o.detail}</span>
+              {o.taken && <span className={cn('ml-auto text-[10px]', i === cur ? 'opacity-70' : 'text-muted-foreground')}>com {o.taken}</span>}
             </li>
           ))}
           {!options.length && <li className="px-3 py-2 text-xs text-muted-foreground">Nada encontrado</li>}

@@ -188,7 +188,7 @@ function StatusActionButton({ action }: { action: TopbarAction }) {
       ) : groups.filter(g => g.items.length > 0).map((g, gi) => [
         <DropdownLabel key={`l${gi}`}>{g.label}</DropdownLabel>,
         ...g.items.map((item, ii) => (
-          <DropdownItem key={`${gi}:${ii}`} onClick={item.onClick} disabled={!item.onClick}>
+          <DropdownItem key={`${gi}:${ii}`} onClick={item.onClick} disabled={!item.onClick} className="hover:bg-muted hover:text-foreground">
             <Icons.AlertCircle className={cn('h-3.5 w-3.5 shrink-0 self-start mt-0.5', STATUS_TONE[item.severity])} />
             <span className="flex flex-col min-w-0">
               <span>{item.label}</span>

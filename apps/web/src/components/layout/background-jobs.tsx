@@ -100,7 +100,7 @@ export function BackgroundJobs() {
       {SOURCES.filter(src => jobs.some(j => j.kind === src.kind)).map(src => [
         <DropdownLabel key={src.kind}>{src.label}</DropdownLabel>,
         ...jobs.filter(j => j.kind === src.kind).map(j => (
-        <DropdownItem key={j.jobId} href={j.href}>
+        <DropdownItem key={j.jobId} href={j.href} className="hover:bg-muted hover:text-foreground">
           {j.running
             ? <Icons.Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : j.error
