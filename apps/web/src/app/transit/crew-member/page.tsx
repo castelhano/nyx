@@ -11,8 +11,8 @@ import { CrewSyncModal } from './CrewSyncModal'
 const DOMAIN   = 'transit'
 const RESOURCE = 'crew-member'
 
-// The generic crew list plus "Sincronizar" (compare with an external register — Globus — and apply
-// what the user confirms). The detail page stays the generic one.
+// The generic crew list plus "Sincronizar" in Importar's dropdown (compare with an external
+// register — Globus — and apply what the user confirms). The detail page stays the generic one.
 export default function CrewMemberListPage() {
   const searchParams = useSearchParams()
   const queryClient  = useQueryClient()
@@ -35,8 +35,8 @@ export default function CrewMemberListPage() {
       meta={meta}
       filters={filters}
       contextQuery={contextQuery}
-      extraActions={canSync ? [{ label: 'Sincronizar', icon: Icons.RefreshCw, onClick: () => setSyncing(true), variant: 'ghost' as const, primary: false }] : []}
-      extraKey={String(canSync)}
+      importMenu={canSync ? [{ label: 'Sincronizar', icon: Icons.RefreshCw, onClick: () => setSyncing(true) }] : []}
+      importMenuKey={String(canSync)}
     >
       {syncing && (
         <CrewSyncModal

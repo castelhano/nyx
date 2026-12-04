@@ -6,7 +6,7 @@ import { Icons } from '@/lib/icons'
 import { AutoList } from '@/core/AutoList'
 import { AutoBreadcrumb } from '@/core/AutoBreadcrumb'
 import { ImportModal } from '@/core/ImportModal'
-import { useTopbarActions, type TopbarAction } from '@/components/layout/topbar-actions-context'
+import { useTopbarActions, type TopbarMenuItem } from '@/components/layout/topbar-actions-context'
 import { useShortcut } from '@/lib/keywatch'
 import { apiFetch } from '@/lib/auth'
 import { downloadCsv } from '@/lib/csv'
@@ -15,18 +15,19 @@ import type { ResourceMetadata } from '@nyx/types'
 
 // Renderiza a lista padrão de um recurso. Componente separado para isolar hooks
 // e permitir que [resource]/page.tsx delegue para SettingsPanel sem conflito.
-// `extraActions` (first in the topbar) and `children` (rendered below the list, e.g. their modals):
-// a static route that only adds actions to a resource's list (app/transit/crew-member/page.tsx).
-export function ResourceListContent({ domain, resource, meta, filters, contextQuery, extraActions = [], extraKey = '', children }: {
-  domain:        string
-  resource:      string
-  meta:          ResourceMetadata | undefined
-  filters:       Record<string, string>
-  contextQuery:  string
-  extraActions?: TopbarAction[]
-  // changes when extraActions do (the topbar's dependency)
-  extraKey?:     string
-  children?:     ReactNode
+// `importMenu` (extra items in Importar's dropdown, which becomes a split button) and `children`
+// (rendered below the list, e.g. their modals): a static route that only adds actions to a
+// resource's list (app/transit/crew-member/page.tsx).
+export function ResourceListContent({ domain, resource, meta, filters, contextQuery, importMenu = [], importMenuKey = '', children }: {
+  domain:         string
+  resource:       string
+  meta:           ResourceMetadata | undefined
+  filters:        Record<string, string>
+  contextQuery:   string
+  importMenu?:    TopbarMenuItem[]
+  // changes when importMenu does (the topbar's dependency)
+  importMenuKey?: string
+  children?:      ReactNode
 }) {
   const router  = useRouter()
   const newPath = `/${domain}/${resource}/new${contextQuery}`
@@ -35,6 +36,14 @@ export function ResourceListContent({ domain, resource, meta, filters, contextQu
   const canImport      = !!meta?.import && meta.permissions?.update !== false
   const childImports   = (meta?.children ?? []).filter(c => c.importable && !c.privatePermissions)
   const childImportKey = childImports.map(c => c.resource).join(',')
+  const menu: TopbarMenuItem[] = [
+    ...childImports.map(c => ({
+      label:   `Importar ${c.label}`,
+      icon:    Icons.Upload,
+      onClick: () => setImporting({ domain: c.domain ?? domain, resource: c.resource }),
+    })),
+    ...importMenu,
+  ]
 
   const bc       = meta?.breadcrumb?.[meta.breadcrumb.length - 1]
   const parentId = bc ? filters[bc.contextField] : undefined
@@ -52,25 +61,17 @@ export function ResourceListContent({ domain, resource, meta, filters, contextQu
   }
 
   useTopbarActions([
-    ...extraActions,
     ...(meta?.permissions?.create !== false ? [{ label: 'Novo', icon: Icons.Plus, onClick: () => router.push(newPath), primary: true }] : []),
-    ...(canImport || childImports.length ? [{
+    ...(canImport || menu.length ? [{
       label:    'Importar',
       icon:     Icons.Upload,
       onClick:  () => setImporting({ domain, resource }),
       variant:  'ghost' as const,
       primary:  false,
-      ...(childImports.length ? {
-        menu: childImports.map(c => ({
-          label:   `Importar ${c.label}`,
-          icon:    Icons.Upload,
-          onClick: () => setImporting({ domain: c.domain ?? domain, resource: c.resource }),
-        })),
-        menuOnly: !canImport,
-      } : {}),
+      ...(menu.length ? { menu, menuOnly: !canImport } : {}),
     }] : []),
     ...(meta?.allowCsv ? [{ label: 'CSV', icon: Icons.Download, onClick: handleDownloadCsv, variant: 'ghost' as const, primary: false }] : []),
-  ], [meta?.allowCsv, meta?.permissions?.create, newPath, canImport, childImportKey, extraKey])
+  ], [meta?.allowCsv, meta?.permissions?.create, newPath, canImport, childImportKey, importMenuKey])
 
   useShortcut('alt+n', () => { if (meta?.permissions?.create !== false) router.push(newPath) }, {
     desc:   'Novo registro',
