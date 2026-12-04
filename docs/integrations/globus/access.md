@@ -90,6 +90,21 @@ Tables are in schema `GLOBUS45`; start from [schema/](schema/README.md) and [que
 
 Instant Client on Ubuntu 24.04+ needs a link `libaio.so.1 → /usr/lib/x86_64-linux-gnu/libaio.so.1t64` inside its folder.
 
+### What the dev machine holds outside the repo
+
+Everything set up for Globus on the dev machine, and how to undo it. Keep it current.
+
+| What | Where | Undo |
+|---|---|---|
+| Instant Client 19.29, SQL*Plus, the two scripts | `~/opt/oracle/instantclient_19_29`, `~/opt/oracle/*.sh` | `rm -r` |
+| SQL Developer and its JDK | `~/opt/oracle/sqldeveloper`, `jdk-21.0.13.1+2`, `~/.sqldeveloper`, `~/.local/share/applications/sqldeveloper.desktop` | `rm -r` / `rm` |
+| Instant Client in the library path (root) | `/etc/ld.so.conf.d/oracle-instantclient.conf` | `sudo rm` it, then `sudo ldconfig` |
+| `libaio.so.1` link (root) | `/usr/lib/x86_64-linux-gnu/libaio.so.1` | `sudo rm` it, then `sudo ldconfig`. Check first that no other package owns it: `dpkg -S /usr/lib/x86_64-linux-gnu/libaio.so.1` |
+| Link made by `ldconfig` inside the Instant Client (root) | `~/opt/oracle/instantclient_19_29/libaio.so.1t64` | goes with the folder (`sudo rm` if the folder stays) |
+| Connection traces sent to SkyOne | `~/Downloads/globus-trace-2026-12-02/` | `rm -r` once ticket 1126-004516 is closed |
+
+No shell profile, environment variable or system service was changed. The API's `oracledb` package is a project dependency (`apps/api/package.json`), not a machine change.
+
 ---
 
 ## ORA-12637 on 19c+ clients (fixed 2026-12-03)
