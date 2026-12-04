@@ -50,18 +50,19 @@ A server that runs the nyx API against Globus needs Instant Client installed and
 
 ## Running in the API
 
-What a server running nyx's API needs to read Globus (the crew sync, [employee-sync.md](employee-sync.md)). Not set up yet on any server.
+What a server running nyx's API needs to read Globus (the crew sync, [employee-sync.md](employee-sync.md)). Code: `apps/api/src/modules/integrations/globus/`.
 
 | Need | How |
 |---|---|
-| Driver | `oracledb` (node-oracledb) in `apps/api`, **thick mode**: `oracledb.initOracleClient({ libDir })` once at startup, before any connection |
-| Oracle Instant Client | Basic (19.x or later) on the server; folder in an env var (e.g. `GLOBUS_ORACLE_CLIENT_DIR`). Ubuntu 24.04+: the `libaio.so.1` link above |
-| `sqlnet.ora` | `DISABLE_OOB_AUTO = TRUE`, in the Instant Client's `network/admin/` or in a folder pointed to by `TNS_ADMIN` |
+| Driver | `oracledb` (node-oracledb) in `apps/api`, **thick mode** (`GlobusDbService` calls `initOracleClient` on first use) |
+| Oracle Instant Client | Basic (19.x or later) on the server. Ubuntu 24.04+: the `libaio.so.1` link above |
+| Library path (Linux) | The Instant Client folder must be in the library path **before Node starts**: `libDir` is not enough on Linux (it fails with `DPI-1047 … libnnz19.so`). Register it once per machine: `echo <instantclient dir> \| sudo tee /etc/ld.so.conf.d/oracle-instantclient.conf && sudo ldconfig`, or set `LD_LIBRARY_PATH` in the API's service. Ubuntu 24.04+ with ldconfig: the `libaio.so.1` link inside the Instant Client folder is not enough (ldconfig registers libaio by its own name, `libaio.so.1t64`); add it where the loader always looks: `sudo ln -s libaio.so.1t64.0.2 /usr/lib/x86_64-linux-gnu/libaio.so.1` Off Linux: `GLOBUS_ORACLE_CLIENT_DIR` = the folder |
+| `sqlnet.ora` | `DISABLE_OOB_AUTO = TRUE`, in the Instant Client's `network/admin/` |
 | Credentials | `GLOBUS_DB_*` in `apps/api/.env` (see `.env.example`) |
 | Network | The production server's IP is already in SkyOne's allowlist (2026-12-03) |
-| Connections | A small pool (1–2), opened on demand; call timeout on every query. Reads only |
+| Connections | One per read, opened on demand, 120 s call timeout. Reads only |
 
-Without Instant Client the module must fail clearly ("Globus indisponível") and the rest of the API keep running.
+Without Instant Client only the calls into Globus fail ("Globus indisponível: …"); the rest of the API keeps running. Checked on the dev machine 2026-12-04: the full read of companies 7 and 9 takes ~1.5 s.
 
 ---
 

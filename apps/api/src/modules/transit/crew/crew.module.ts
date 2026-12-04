@@ -19,12 +19,19 @@ import { DailyModule } from '../daily/daily.module'
 import { VacationController } from './vacation/vacation.controller'
 import { VacationService } from './vacation/vacation.service'
 import { VacationReleaseService } from './vacation/vacation-release.service'
+import { GlobusModule } from '../../integrations/globus/globus.module'
+import { GlobusCrewSource } from '../../integrations/globus/globus-crew.source'
+import { CrewSyncController } from './crew-sync/crew-sync.controller'
+import { CrewSyncService } from './crew-sync/crew-sync.service'
+import { CREW_SOURCES } from './crew-sync/crew-sync.source'
 
 // Crew members' operational profile — the real roster's master data
 @Module({
-  imports:     [CaslModule, TransitSettingsModule, DailyModule],
-  controllers: [RestPatternController, CrewAbsenceTypeController, CrewRoleJobTitleController, CrewMemberController, CrewMemberShiftController, CrewMemberLineController, CrewOccurrenceController, VacationController],
-  providers:   [RestPatternService, CrewAbsenceTypeService, CrewRoleJobTitleService, CrewMemberService, CrewMemberShiftService, CrewMemberLineService, CrewOccurrenceService, VacationReleaseService, VacationService],
+  imports:     [CaslModule, TransitSettingsModule, DailyModule, GlobusModule],
+  controllers: [RestPatternController, CrewAbsenceTypeController, CrewRoleJobTitleController, CrewMemberController, CrewMemberShiftController, CrewMemberLineController, CrewOccurrenceController, VacationController, CrewSyncController],
+  providers:   [RestPatternService, CrewAbsenceTypeService, CrewRoleJobTitleService, CrewMemberService, CrewMemberShiftService, CrewMemberLineService, CrewOccurrenceService, VacationReleaseService, VacationService, CrewSyncService,
+    // the crew sync's sources (Sincronizar on the crew list)
+    { provide: CREW_SOURCES, useFactory: (globus: GlobusCrewSource) => [globus], inject: [GlobusCrewSource] }],
   exports:     [CrewMemberService, CrewMemberShiftService, CrewOccurrenceService, CrewMemberLineService],
 })
 export class CrewModule {}

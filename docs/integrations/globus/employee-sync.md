@@ -1,7 +1,7 @@
 # Globus — crew sync
 
 > The rules of the "Sincronizar" action on the crew list: what it reads from Globus, how it compares with nyx, what it suggests and what it writes. The data map behind it is [employees.md](employees.md).
-> Status: specified 2026-12-03, not implemented. Plan: `docs/proposal/brainchild/plan_globus_crew_sync_v1.md`.
+> Status: implemented 2026-12-04. Code: `apps/api/src/modules/transit/crew/crew-sync/` (comparison and apply), `apps/api/src/modules/integrations/globus/` (connection and source), `apps/web/src/app/transit/crew-member/` (the modal).
 
 ---
 
@@ -52,14 +52,14 @@ A Globus value with no entry in the map is never guessed: the row shows "sem map
 
 | Group | When | Suggested | Checked by default |
 |---|---|---|---|
-| **Novos** | Candidate whose chapa isn't in nyx | Create employee, contract, crew member, shift | yes |
+| **Novos** | Candidate whose chapa isn't in nyx | Create employee, contract, crew member, shift | yes; **no** when on leave in the source (likely left out on purpose) |
 | **Desligados** | Globus `D`, nyx not `TERMINATED` | `TERMINATED` on `DTDESLIGQUITA` | yes |
 | **Saíram do quadro** | Globus non-`D`, function no longer a crew function | `TERMINATED`, note "função alterada para `<DESCFUNCAO>`" | yes |
 | **Afastados** | Globus `F`, nyx `ACTIVE` | `ON_LEAVE` (reason and expected return shown, and in the note) | yes |
 | **Retornos** | Globus `A`, nyx `ON_LEAVE` | `ACTIVE` | yes |
 | **Reativação** | nyx `TERMINATED`, Globus `A` on the same chapa (the user updated it), `DTADMFUNC` after the last contract | `ACTIVE` + new contract | yes |
 | **Turno** | Globus shift ≠ current `CrewMemberShift` | New shift from the "a partir de" date | yes |
-| **Decisão** | nyx `INACTIVE` | see below | — |
+| **Decisão** | nyx `INACTIVE`; or nyx `TERMINATED` and Globus non-`D` with the same admission | see below | — |
 | **Não encontrados** | nyx chapa absent from Globus | Nothing (information only) | — |
 
 **`INACTIVE` (Decisão).** Shown on **every** sync, in its own section above the others and highlighted, so no one is forgotten there. Each row asks "manter" / "ajustar"; the suggestion follows Globus:
@@ -68,7 +68,9 @@ A Globus value with no entry in the map is never guessed: the row shows "sem map
 |---|---|
 | `A` | keep `INACTIVE` |
 | `F` | keep `INACTIVE` (out of the roster either way) |
-| `D` | terminate |
+| `D` (or no longer a crew function) | terminate |
+
+nyx `TERMINATED` while Globus is `A`/`F` with **no newer admission** (terminated in nyx by hand): also a Decisão, suggesting "manter desligado"; "reativar" restores the source's status without a new contract.
 
 ---
 

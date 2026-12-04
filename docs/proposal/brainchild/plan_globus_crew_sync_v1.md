@@ -1,6 +1,6 @@
 # Plano — Sincronizar operadores com o Globus
 
-**Status: proposta. Nada foi implementado.** Apagar este arquivo depois de implementado; as regras ficam em
+**Status: implementado em 2026-12-04, falta validar a gravação em dev** (migration `SYNC` e Instant Client no processo da API). Apagar este arquivo depois de validado; as regras ficam em
 `docs/integrations/globus/employee-sync.md` (especificação) e `employees.md` (mapa dos dados).
 
 **Produção existe:** a única migração é um valor novo no enum `EmployeeChangeOrigin` (`SYNC`); o primeiro sync
@@ -146,18 +146,9 @@ Modal na lista de operadores (`useTopbarActions`, ação "Sincronizar"). Compone
 | 3 | Apply: turno e status | 2 |
 | 4 | Apply: novos | 3 |
 
-## 4. Desenvolvimento sem acesso ao Globus
+## 4. Pendências para fechar
 
-O acesso ao Oracle depende do IP (allowlist). Fora da empresa:
-
-- A comparação (registros da fonte × nyx → itens e quadro) é uma função pura, coberta por testes com dados
-  sintéticos. É a maior parte da lógica e não precisa do Globus.
-- Em dev, uma fonte `FILE` (só com `NODE_ENV !== 'production'`) lê um JSON de `SourceCrewRecord[]`, fora do
-  repositório, gerado pela própria `GlobusCrewSource` numa máquina com acesso. Serve para desenvolver o modal.
-- A `GlobusCrewSource` (consultas e normalização) é validada quando houver acesso.
-
-## 5. Em aberto
-
-- nyx `TERMINATED` e Globus `A` sem admissão nova (caso 10101): proposta, ir para a seção "Decisão", com a
-  sugestão "manter" e confirmação a cada sync, como o `INACTIVE`.
-- Instant Client no servidor de produção: já instalado? A etapa 1 não roda em produção sem ele.
+- Migration do valor `SYNC` em `EmployeeChangeOrigin` (`pnpm db:migrate`): sem ela a prévia funciona, a gravação falha.
+- Instant Client no `ldconfig` da máquina de dev e do servidor de produção (`access.md#running-in-the-api`).
+- Fonte `FILE` para desenvolver sem acesso ao Globus: não feita (havia acesso).
+- Caso 10101 (nyx `TERMINATED`, Globus ativo, mesma admissão): implementado como "Decisão", sugestão "manter".

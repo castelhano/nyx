@@ -92,6 +92,7 @@ model Employee {
 enum EmployeeChangeOrigin {
   STAFF  // the HR screen
   PORTAL // the crew member himself, in the crew portal
+  SYNC   // the crew sync with an external register (Globus), confirmed by the user
 }
 
 // A change to a tracked field of an Employee (today only the phone) — who changed it, from what
@@ -102,7 +103,7 @@ model EmployeeChange {
   oldValue   String?
   newValue   String?
   origin     EmployeeChangeOrigin
-  // STAFF: the user who saved it
+  // STAFF / SYNC: the user who saved it
   userId     String?
   createdAt  DateTime             @default(now())
 

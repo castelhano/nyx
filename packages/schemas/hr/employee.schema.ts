@@ -231,8 +231,8 @@ export interface EmployeeChangeEntry {
   field:     string
   oldValue:  string | null
   newValue:  string | null
-  origin:    'STAFF' | 'PORTAL'
-  // STAFF: who saved it
+  origin:    'STAFF' | 'PORTAL' | 'SYNC'
+  // STAFF / SYNC: who saved it
   userName:  string | null
   createdAt: string
 }
