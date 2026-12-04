@@ -29,6 +29,8 @@ export interface DopDayTypeCount {
 }
 
 export interface DopLineDayTypeBreakdown extends DopDayTypeCount {
+  // vehicles in service at the plan's peak minute counted for this line, each on one line only —
+  // the lines sum to the peak (0: runs off the peak); null: no plan for the line on that DayType
   fleet:       number | null
   trips:       number
   kmProdutiva: number

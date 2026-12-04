@@ -60,7 +60,7 @@ export class DopCrewService {
           crewPlans: { where: { status: { in: ['ACTIVE', 'SUPERSEDED'] } }, select: { id: true, validFrom: true, validTo: true, summary: true } },
         },
       }),
-      this.dayTypeService.getCalendarComposition(from, to),
+      this.dayTypeService.getCalendarComposition(from, to, scopeId),
       this.prisma.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, branch: { select: { name: true } } } }),
       this.prisma.dayType.findMany({ where: { pattern: { not: Prisma.DbNull } }, select: { id: true, pattern: true }, orderBy: { priority: 'asc' } }),
       this.crewCost.get(scopeId),
@@ -105,7 +105,9 @@ export class DopCrewService {
     let referenceVpId: string | null = null
     let coveredMinutes   = 0
 
+    const linesWithSlices = new Set<string | null>()
     const addToLine = (lineId: string | null, code: string, name: string, dayTypeId: string, slices: Slice[]) => {
+      if (slices.length) linesWithSlices.add(lineId)
       const row = rowOf(lineId, code, name)
       let dt = row.byDayType.get(dayTypeId)
       if (!dt) { dt = emptyByRole(); row.byDayType.set(dayTypeId, dt) }
@@ -182,7 +184,8 @@ export class DopCrewService {
     }
 
     // ── costs (current parameters, proportional by days ÷ 30) ─────────────────
-    const lineList = [...lineRows.values()]
+    // with a branch filter, lines that operator never runs are noise
+    const lineList = [...lineRows.values()].filter(l => !branchId || linesWithSlices.has(l.lineId))
     const costs: Record<string, DopCrewCost> = {}
     for (const role of CREW_ROLES) {
       const p        = costSettings.byRole[role]

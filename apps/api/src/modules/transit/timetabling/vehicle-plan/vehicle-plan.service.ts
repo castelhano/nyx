@@ -17,7 +17,7 @@ import type { VehiclePlanDiff } from '@nyx/schemas'
 import type { PreviewLineScoreDto, PlanActivationPreview } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
 import { buildAggregateFromPersisted } from './scoring/block-aggregate'
-import { scoreFromAggregates, buildLineAggregates, computeLineSummary, operatorShares, planPeakFleets, type LineAggregateBlockInput } from './scoring/plan-scoring.calc'
+import { scoreFromAggregates, buildLineAggregates, computeLineSummary, operatorShares, planPeakFleets, peakFleetByLine, type LineAggregateBlockInput } from './scoring/plan-scoring.calc'
 import { attributeIdleKmByLine, type IdleTripInput, type IdleDeadrunInput } from './scoring/idle-km-rateio.calc'
 import { applyAddAccess, applyAddReturn, applyMoveTrip, type DeadrunWindow } from './block-mutation.utils'
 import { renumberBlocks } from './block-renumber.utils'
@@ -321,12 +321,25 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     const aggregates = blocksWithTrips.map((b: any) => buildAggregateFromPersisted(b, matrixKm))
     const scored      = scoreFromAggregates(aggregates, planTrips, resolvedCfg, operatorShares(plan.scope.operators))
 
-    const peakFleets = planPeakFleets(blocksWithTrips.map((b: any) => ({
-      trips:     b.blockTrips.map((bt: any) => ({ departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes })),
+    const peakInput = (b: any) => ({
+      trips:     b.blockTrips.map((bt: any) => ({ departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes, lineId: bt.trip.route.lineId })),
       deadruns:  b.blockDeadruns,
       intervals: b.blockIntervals,
-    })))
-    const planSummary: VehiclePlanSummary = { ...scored, fleetCount: blocksWithTrips.length, ...peakFleets }
+    })
+    const peakFleets = planPeakFleets(blocksWithTrips.map(peakInput))
+    const blocksByBranch = new Map<string | null, any[]>()
+    for (const b of blocksWithTrips) {
+      const key = b.branchId ?? null
+      blocksByBranch.set(key, [...(blocksByBranch.get(key) ?? []), b])
+    }
+    const peakFleetByBranch = [...blocksByBranch].map(([branchId, bs]) => {
+      const { peakFleetMorning, peakFleetAfternoon } = planPeakFleets(bs.map(peakInput))
+      return { branchId, peakFleetMorning, peakFleetAfternoon, byLine: peakFleetByLine(bs.map(peakInput)) }
+    })
+    const planSummary: VehiclePlanSummary = {
+      ...scored, fleetCount: blocksWithTrips.length, ...peakFleets,
+      peakFleetByLine: peakFleetByLine(blocksWithTrips.map(peakInput)), peakFleetByBranch,
+    }
 
     await Promise.all([
       db.vehiclePlan.update({

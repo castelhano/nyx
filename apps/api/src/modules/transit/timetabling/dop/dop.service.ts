@@ -42,7 +42,7 @@ export class DopService {
           blocks:    { select: { branchId: true, summary: true } },
         },
       }),
-      this.dayTypeService.getCalendarComposition(from, to),
+      this.dayTypeService.getCalendarComposition(from, to, scopeId),
       db.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, branch: { select: { name: true } } } }),
     ])
 
@@ -91,7 +91,11 @@ export class DopService {
           const trips  = share ? share.trips ?? 0 : summary.dailyTrips
           const km     = share ? share.kmProdutiva : summary.dailyKm
           const idleKm = share ? share.kmOciosa : summary.idleKm ?? 0
-          entry.fleet     = fleet
+          // the line's vehicles at the plan's peak minute, each vehicle on one line only — the
+          // lines then sum to the peak; the per-line count above until the plan is recalculated
+          const ps     = plan.summary as VehiclePlanSummary | null
+          const atPeak = branchId ? ps?.peakFleetByBranch?.find(b => b.branchId === branchId)?.byLine : ps?.peakFleetByLine
+          entry.fleet     = atPeak ? (atPeak.find(x => x.lineId === line.id)?.fleet ?? 0) : fleet
           entry.trips     += trips
           entry.kmProdutiva += km
           entry.kmOciosa    += idleKm
@@ -116,6 +120,8 @@ export class DopService {
         .filter(e => snapshotByDayType.has(e.dayTypeId))
         .reduce<DopLineDayTypeBreakdown | null>((a, b) => (!a || b.days > a.days ? b : a), null)
       const snap = dominant ? snapshotByDayType.get(dominant.dayTypeId)! : null
+      // with a branch filter, lines that operator never runs are noise
+      if (branchId && !snap) return null
       // with an operator filter the peaks have no per-operator split — its fleet on the day stands in
       const fleetOperacional = !snap ? null
         : branchId ? dominant!.fleet
@@ -135,9 +141,9 @@ export class DopService {
         peakFleetOffPeak:      snap?.peakFleetOffPeak ?? null,
         fleetOperacional,
       }
-    })
+    }).filter((l: any): l is NonNullable<typeof l> => l !== null)
 
-    const totals = { fleetOperacional: 0, vehicleHoursMes: 0, kmProdutivaMes: 0, kmOciosaMes: 0, tripsMes: 0 }
+    const totals: DopPeriodSummary['totals'] = { fleetOperacional: 0, vehicleHoursMes: 0, kmProdutivaMes: 0, kmOciosaMes: 0, tripsMes: 0 }
     for (const l of lineSummaries) {
       totals.kmProdutivaMes += l.kmProdutivaMes
       totals.kmOciosaMes    += l.kmOciosaMes
@@ -146,23 +152,27 @@ export class DopService {
 
     // Scope level, per day, over the plans in force: vehicles at the larger peak (each once,
     // however many lines it runs — not the lines' peaks summed) and vehicle hours. With an
-    // operator filter: the hours of its blocks, and its lines' operational fleets summed (the
-    // plan peaks have no per-operator split).
+    // operator filter: the same over that operator's blocks only.
     const fleetByDay: number[] = []
     for (const plans of plansByDay.values()) {
       let fleet = 0
       for (const plan of plans) {
-        const s = plan.summary as VehiclePlanSummary | null
+        const s      = plan.summary as VehiclePlanSummary | null
+        const blocks = plan.blocks as { branchId: string | null; summary: VehicleBlockSummary | null }[]
         if (!branchId) fleet += Math.max(s?.peakFleetMorning ?? 0, s?.peakFleetAfternoon ?? 0)
-        for (const b of plan.blocks as { branchId: string | null; summary: VehicleBlockSummary | null }[]) {
+        else if (s?.peakFleetByBranch) {
+          const p = s.peakFleetByBranch.find(b => b.branchId === branchId)
+          fleet += Math.max(p?.peakFleetMorning ?? 0, p?.peakFleetAfternoon ?? 0)
+        }
+        // summary written before peakFleetByBranch: the operator's vehicles, none at peak excluded
+        else fleet += blocks.filter(b => b.branchId === branchId && (b.summary?.totalMinutes ?? 0) > 0).length
+        for (const b of blocks) {
           if (!branchId || b.branchId === branchId) totals.vehicleHoursMes += (b.summary?.totalMinutes ?? 0) / 60
         }
       }
       if (fleet > 0) fleetByDay.push(fleet)
     }
-    totals.fleetOperacional = branchId
-      ? lineSummaries.reduce((s: number, l: { fleetOperacional: number | null }) => s + (l.fleetOperacional ?? 0), 0)
-      : mostCommon(fleetByDay)
+    totals.fleetOperacional = mostCommon(fleetByDay)
 
     const byBranch: DopBranchBreakdown[] = Array.from(branchAcc.values())
       .map(b => ({

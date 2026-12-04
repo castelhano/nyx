@@ -25,6 +25,17 @@ export const vehiclePlanSummarySchema = z.object({
   peakFleetMorning:   z.number().optional(),
   peakFleetAfternoon: z.number().optional(),
   peakFleetOffPeak:   z.number().optional(),
+  // the vehicles in service at the plan's peak minute, each counted for one line (peakFleetByLine)
+  // — sums to the larger peak. Missing until the plan is recalculated
+  peakFleetByLine: z.array(z.object({ lineId: z.string(), fleet: z.number() })).optional(),
+  // the same peaks over one operator's blocks only, byLine at that operator's own peak minute.
+  // Missing until the plan is recalculated
+  peakFleetByBranch: z.array(z.object({
+    branchId:           z.string().nullable(),
+    peakFleetMorning:   z.number(),
+    peakFleetAfternoon: z.number(),
+    byLine:             z.array(z.object({ lineId: z.string(), fleet: z.number() })).optional(),
+  })).optional(),
   errors: z.object({
     missingMatrix: z.array(z.object({ origin: z.string(), destination: z.string() })),
   }).optional(),

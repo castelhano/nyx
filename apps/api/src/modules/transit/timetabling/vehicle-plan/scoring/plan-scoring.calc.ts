@@ -203,6 +203,39 @@ export function planPeakFleets(blocks: PeakFleetBlockInput[]): { peakFleetMornin
   return bandFleets(blocks.flatMap(blockServiceSpans))
 }
 
+// The vehicles in service at the peak minute (the larger of the two peak bands, its first minute
+// at that count), each counted for one line: the trip it is running then, else its next trip,
+// else its last one. Sums to max(peakFleetMorning, peakFleetAfternoon) of the same blocks.
+export interface PeakLineBlockInput extends PeakFleetBlockInput {
+  trips: { departureMinutes: number; arrivalMinutes: number; lineId: string }[]
+}
+
+export function peakFleetByLine(blocks: PeakLineBlockInput[]): { lineId: string; fleet: number }[] {
+  const spansOf = blocks.map(blockServiceSpans)
+  const all     = spansOf.flat()
+  let best = { count: 0, minute: -1 }
+  for (const [fromHour, toHour] of PEAK_HOURS) {
+    const from = Math.round(fromHour * 60), to = Math.round(toHour * 60)
+    for (let t = from; t < to; t++) {
+      const count = all.filter(([s, e]) => s <= t && t < e).length
+      if (count > best.count) best = { count, minute: t }
+    }
+  }
+  if (best.minute < 0) return []
+
+  const t   = best.minute
+  const out = new Map<string, number>()
+  blocks.forEach((b, i) => {
+    if (!spansOf[i].some(([s, e]) => s <= t && t < e)) return
+    const trips = [...b.trips].sort((x, y) => x.departureMinutes - y.departureMinutes)
+    const trip  = trips.find(x => x.departureMinutes <= t && t < x.arrivalMinutes)
+      ?? trips.find(x => x.departureMinutes >= t)
+      ?? trips[trips.length - 1]
+    if (trip) out.set(trip.lineId, (out.get(trip.lineId) ?? 0) + 1)
+  })
+  return [...out].map(([lineId, fleet]) => ({ lineId, fleet }))
+}
+
 export interface AggregateScoreResult {
   score:             number
   fleetCount:        number

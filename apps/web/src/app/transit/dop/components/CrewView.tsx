@@ -431,7 +431,7 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
                 <tr className="[&>*]:border-b [&>*]:border-border text-[11px] text-muted-foreground">
                   <th className="text-left font-medium px-3 py-1.5">Linha</th>
                   {dayTypes.map(dt => <th key={dt.dayTypeId} className={th}>{dt.dayTypeName}</th>)}
-                  <th className={cn(th, GROUP_DIVIDER)}>Quadro-dia (mês)</th>
+                  <th className={cn(th, GROUP_DIVIDER, 'cursor-help')} title="Soma, nos dias do período, da fração de jornada atribuída à linha (proporcional aos minutos de viagem)">Quadro-dia (mês)</th>
                 </tr>
               )}
               {tab === 'horas' && (
@@ -468,7 +468,7 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
                       <div className="text-[11px] text-muted-foreground">{l.lineName}</div>
                     </td>
                     {tab === 'jornadas' && (<>
-                      {dayTypes.map(dt => <td key={dt.dayTypeId} className={td}>{bd.get(dt.dayTypeId) ? fmtNum(bd.get(dt.dayTypeId)!.dutyShare, 0) : '—'}</td>)}
+                      {dayTypes.map(dt => <td key={dt.dayTypeId} className={td}>{bd.get(dt.dayTypeId) ? fmtNum(bd.get(dt.dayTypeId)!.dutyShare) : '—'}</td>)}
                       <td className={cn(td, GROUP_DIVIDER, 'font-medium')}>{fmtNum(m.dutyShare, 0)}</td>
                     </>)}
                     {tab === 'horas' && (<>
@@ -489,7 +489,7 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
               <tr className="[&>*]:border-t [&>*]:border-border font-medium">
                 <td className="px-3 py-2">Total</td>
                 {tab === 'jornadas' && (<>
-                  {byDayType.map(dt => <td key={dt.dayTypeId} className={td}>{fmtNum(dt.dutyShare, 0)}</td>)}
+                  {byDayType.map(dt => <td key={dt.dayTypeId} className={td}>{fmtNum(dt.dutyShare)}</td>)}
                   <td className={cn(td, GROUP_DIVIDER)}>{fmtNum(total.dutyShare, 0)}</td>
                 </>)}
                 {tab === 'horas' && (<>

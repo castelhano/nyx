@@ -27,10 +27,13 @@ export function addDays(day: Day, n: number): Day {
   return dayOf(d)
 }
 
-// today on the server's local calendar (the operation's time zone)
-export function localToday(): Day {
-  const n = new Date()
+// a local Date's day on the server's local calendar (the operation's time zone)
+export function localDayOf(n: Date): Day {
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`
+}
+
+export function localToday(): Day {
+  return localDayOf(new Date())
 }
 
 // a period's start brought to today: the generator and the repair never redo the past

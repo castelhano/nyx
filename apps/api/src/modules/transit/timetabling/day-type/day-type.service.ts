@@ -4,6 +4,7 @@ import { dayTypeSchema, DayType, CreateDayTypeDto, UpdateDayTypeDto, DayTypePatt
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { BaseService } from '../../../../core/base.service'
 import { stringContains } from '../../../../core/db.utils'
+import { inForceOn, localDayOf, toDbDate } from '../plan-validity'
 
 @Injectable()
 export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, UpdateDayTypeDto> {
@@ -32,12 +33,15 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
    */
   async resolveDayType(date: Date, lineId: string): Promise<DayType> {
     const dateOnly = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+    // exception days are stored as UTC midnights — a local midnight west of Greenwich is past
+    // them, so a one-day exception would never match
+    const dbDay    = toDbDate(localDayOf(dateOnly))
 
     // Step 1 — unconditional exception (sourceDayTypeId = null overrides any day in interval)
     const unconditional = await this.prisma.lineCalendarException.findFirst({
       where: {
-        validFrom:       { lte: dateOnly },
-        OR:              [{ validTo: null }, { validTo: { gte: dateOnly } }],
+        validFrom:       { lte: dbDay },
+        OR:              [{ validTo: null }, { validTo: { gte: dbDay } }],
         sourceDayTypeId: null,
         // the line's own, or one for its whole scope
         AND:             [{ OR: [{ lines: { some: { lineId } } }, { scope: { lines: { some: { id: lineId } } } }] }],
@@ -53,8 +57,8 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
     // Step 3 — conditional exception that matches the resolved base type
     const conditional = await this.prisma.lineCalendarException.findFirst({
       where: {
-        validFrom:       { lte: dateOnly },
-        OR:              [{ validTo: null }, { validTo: { gte: dateOnly } }],
+        validFrom:       { lte: dbDay },
+        OR:              [{ validTo: null }, { validTo: { gte: dbDay } }],
         sourceDayTypeId: base.id,
         // the line's own, or one for its whole scope
         AND:             [{ OR: [{ lines: { some: { lineId } } }, { scope: { lines: { some: { id: lineId } } } }] }],
@@ -72,23 +76,50 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
    * has, ignoring per-line LineCalendarException (those are a per-line override, not
    * a property of the calendar itself). Used by DOP's "Composição do período".
    */
-  async getCalendarComposition(from: Date, to: Date): Promise<{ dayTypeId: string; code: string; name: string; days: number }[]> {
-    const patterns = await this.prisma.dayType.findMany({
-      where:   { pattern: { not: Prisma.DbNull } },
-      orderBy: { priority: 'asc' },
-    })
+  async getCalendarComposition(from: Date, to: Date, scopeId?: string): Promise<{ dayTypeId: string; code: string; name: string; days: number }[]> {
+    const [patterns, exceptions] = await Promise.all([
+      this.prisma.dayType.findMany({
+        where:   { pattern: { not: Prisma.DbNull } },
+        orderBy: { priority: 'asc' },
+      }),
+      // the scope's own exceptions (holidays) change its calendar; per-line ones don't
+      scopeId
+        ? this.prisma.lineCalendarException.findMany({
+            where: {
+              scopeId,
+              validFrom: { lte: toDbDate(localDayOf(to)) },
+              OR:        [{ validTo: null }, { validTo: { gte: toDbDate(localDayOf(from)) } }],
+            },
+            include: { overrideDayType: true },
+            orderBy: { validFrom: 'desc' },
+          })
+        : Promise.resolve([]),
+    ])
     const patternedDayTypes = patterns as unknown as DayType[]
 
-    const counts = new Map<string, number>()
+    const counts = new Map<string, DayType & { days: number }>()
     for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
-      const dt = this.pickByPattern(new Date(d), patternedDayTypes)
-      counts.set(dt.id, (counts.get(dt.id) ?? 0) + 1)
+      const dt  = this.applyExceptions(new Date(d), this.pickByPattern(new Date(d), patternedDayTypes), exceptions)
+      const cur = counts.get(dt.id) ?? { ...dt, days: 0 }
+      cur.days++
+      counts.set(dt.id, cur)
     }
 
-    return Array.from(counts.entries()).map(([dayTypeId, days]) => {
-      const dt = patternedDayTypes.find(p => p.id === dayTypeId)!
-      return { dayTypeId, code: dt.code, name: dt.name, days }
-    })
+    // the DayTypes' own order (Útil, Sábado, Domingo…), not whichever the period starts on
+    return Array.from(counts.values())
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
+      .map(dt => ({ dayTypeId: dt.id, code: dt.code, name: dt.name, days: dt.days }))
+  }
+
+  // an unconditional exception in force on the date wins, else one for the base DayType
+  private applyExceptions(
+    date: Date, base: DayType,
+    exceptions: { validFrom: Date; validTo: Date | null; sourceDayTypeId: string | null; overrideDayType: unknown }[],
+  ): DayType {
+    const day        = localDayOf(date)
+    const applicable = exceptions.filter(e => inForceOn(e, day))
+    const hit        = applicable.find(e => e.sourceDayTypeId === null) ?? applicable.find(e => e.sourceDayTypeId === base.id)
+    return hit ? hit.overrideDayType as unknown as DayType : base
   }
 
   // the DayType of the date's pattern alone (no line exception)
@@ -141,8 +172,8 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
       lineIds.length > 0
         ? this.prisma.lineCalendarException.findMany({
             where: {
-              validFrom: { lte: to },
-              OR:        [{ validTo: null }, { validTo: { gte: from } }],
+              validFrom: { lte: toDbDate(localDayOf(to)) },
+              OR:        [{ validTo: null }, { validTo: { gte: toDbDate(localDayOf(from)) } }],
               // the lines' own, or one for a whole scope of theirs
               AND:       [{ OR: [{ lines: { some: { lineId: { in: lineIds } } } }, { scopeId: { in: scopeIds } }] }],
             },
@@ -157,20 +188,14 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
       const dateOnly = new Date(date.getFullYear(), date.getMonth(), date.getDate())
 
       const applicable = exceptions.filter(e =>
-        e.validFrom <= dateOnly
-        && (e.validTo === null || e.validTo >= dateOnly)
-        && ((!!e.scopeId && e.scopeId === scopeOf.get(lineId)) || e.lines.some(l => l.lineId === lineId)),
+        (!!e.scopeId && e.scopeId === scopeOf.get(lineId)) || e.lines.some(l => l.lineId === lineId),
       )
-
-      const unconditional = applicable.find(e => e.sourceDayTypeId === null)
+      // unconditional first: it applies even where no pattern covers the date
+      const day           = localDayOf(dateOnly)
+      const unconditional = applicable.find(e => e.sourceDayTypeId === null && inForceOn(e, day))
       if (unconditional) return unconditional.overrideDayType as unknown as DayType
 
-      const base = this.pickByPattern(dateOnly, patternedDayTypes)
-
-      const conditional = applicable.find(e => e.sourceDayTypeId === base.id)
-      if (conditional) return conditional.overrideDayType as unknown as DayType
-
-      return base
+      return this.applyExceptions(dateOnly, this.pickByPattern(dateOnly, patternedDayTypes), applicable)
     }
   }
 

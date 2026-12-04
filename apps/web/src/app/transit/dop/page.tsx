@@ -548,7 +548,7 @@ export default function DopPage() {
                         {tab === 'frota' && (<>
                           {dayTypes.map(dt => {
                             const fleet = byDayType.get(dt.dayTypeId)?.fleet
-                            return <td key={`f-${dt.dayTypeId}`} className="px-2 py-2 text-right">{fleet ? fleet.toLocaleString('pt-BR') : '—'}</td>
+                            return <td key={`f-${dt.dayTypeId}`} className="px-2 py-2 text-right">{fleet != null ? fleet.toLocaleString('pt-BR') : '—'}</td>
                           })}
                           <td className={cn('px-2 py-2 text-right', GROUP_DIVIDER)}>{line.peakFleetMorning ?? '—'}</td>
                           <PeakFleetCell fleet={line.peakFleetOffPeak} morning={line.peakFleetMorning} />
