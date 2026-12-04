@@ -49,6 +49,11 @@ export const vehiclePlanLineSummarySchema = z.object({
   dailyKm:               z.number(),
   avgSpeed:              z.number(),
   occupancyIndex:        z.number(),
+  // occupancy within each band (bandOccupancy, by hour of departure) — null when no trip departs
+  // in it. Missing until the plan is recalculated
+  occupancyMorning:      z.number().nullable().optional(),
+  occupancyOffPeak:      z.number().nullable().optional(),
+  occupancyAfternoon:    z.number().nullable().optional(),
   serviceFrequencyIndex: z.number(),
   peakPassengersPerHour: z.number(),
   // Actual headway (avg gap between consecutive departures, per direction then

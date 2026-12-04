@@ -663,6 +663,19 @@ function computeLineScore(agg: LineAggregate, cfg: PlanningSettings['line']): nu
   return weightTotal > 0 ? Math.round((weightedSum / weightTotal) * SCORE_SCALE) : 0
 }
 
+// Occupancy within a band: passengers ÷ capacity offered, both by hour of departure (demand is
+// hourly). An hour belongs to the band holding its middle — so [5.5, 8) takes 5h–8h. null: no
+// trip departs in the band
+function bandOccupancy(agg: LineAggregate, [fromHour, toHour]: [number, number]): number | null {
+  const inBand = (hour: number) => hour + 0.5 >= fromHour && hour + 0.5 < toHour
+  let supply = 0, demand = 0
+  for (const [direction, trips] of Object.entries(agg.tripsByDirection)) {
+    for (const t of trips) if (inBand(Math.floor(t.departureMinutes / 60) % 24)) supply += t.supply
+    for (const [hour, v] of Object.entries(agg.demand?.[direction] ?? {})) if (inBand(Number(hour))) demand += v
+  }
+  return supply > 0 ? r2(demand / supply) : null
+}
+
 export function computeLineSummary(
   agg:      LineAggregate | undefined,
   cfg:      PlanningSettings['line'],
@@ -673,6 +686,7 @@ export function computeLineSummary(
     return {
       fleetSize: 0, dailyTrips: 0, operatingHours: 0, dailyKm: 0, avgSpeed: 0,
       occupancyIndex: 0, serviceFrequencyIndex: 0, peakPassengersPerHour: 0,
+      occupancyMorning: null, occupancyOffPeak: null, occupancyAfternoon: null,
       peakMorningInterval: null, peakAfternoonInterval: null, offPeakInterval: null,
       peakFleetMorning: 0, peakFleetAfternoon: 0, peakFleetOffPeak: 0,
       idleKm: r2(idleKm), idlePct: idleKm > 0 ? 1 : 0,
@@ -704,6 +718,9 @@ export function computeLineSummary(
     dailyKm:               r2(agg.productiveKm),
     avgSpeed:              productiveHours > 0 ? r2(agg.productiveKm / productiveHours) : 0,
     occupancyIndex:        agg.totalSupply  > 0 ? r2(totalDemand / agg.totalSupply)     : 0,
+    occupancyMorning:      bandOccupancy(agg, PEAK_HOURS[0]),
+    occupancyOffPeak:      bandOccupancy(agg, [PEAK_HOURS[0][1], PEAK_HOURS[1][0]]),
+    occupancyAfternoon:    bandOccupancy(agg, PEAK_HOURS[1]),
     serviceFrequencyIndex: operatingHours   > 0 ? r2(agg.tripCount / operatingHours)    : 0,
     peakPassengersPerHour,
     peakMorningInterval:   bandHeadway(morningTrips),

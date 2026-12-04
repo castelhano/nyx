@@ -166,7 +166,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
     'Frota Pico Manhã', 'Frota Entrepico', 'Frota Pico Tarde', 'Var. Entrepico %', 'Var. Pico Tarde %', 'Frota Operacional',
     ...dayTypes.flatMap(dt => [`Km Produtiva ${dt.dayTypeCode}`, `Km Ociosa ${dt.dayTypeCode}`, `Km % Ociosa ${dt.dayTypeCode}`]),
     'Km Produtiva Mês', 'Km Ociosa Mês', 'Km % Ociosa Mês', 'Km Total Mês',
-    'Vel. Média', 'Ocupação %', 'Headway Manhã', 'Headway Entrepico', 'Headway Tarde',
+    'Vel. Média', 'Ocupação Manhã %', 'Ocupação Entrepico %', 'Ocupação Tarde %', 'Ocupação %', 'Headway Manhã', 'Headway Entrepico', 'Headway Tarde',
   ]
 
   const rows = data.lines.map(line => {
@@ -186,7 +186,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
       }),
       Math.round(line.kmProdutivaMes), Math.round(line.kmOciosaMes), (kmPct({ kmProdutiva: line.kmProdutivaMes, kmOciosa: line.kmOciosaMes }) * 100).toFixed(1), Math.round(kmTotalMes),
       line.avgSpeed == null ? '' : line.avgSpeed.toFixed(1),
-      line.occupancyIndex == null ? '' : (line.occupancyIndex * 100).toFixed(0),
+      ...[line.occupancyMorning, line.occupancyOffPeak, line.occupancyAfternoon, line.occupancyIndex].map(v => v == null ? '' : (v * 100).toFixed(0)),
       headwayCell(line.peakMorningInterval), headwayCell(line.offPeakInterval), headwayCell(line.peakAfternoonInterval),
     ]
   })
@@ -379,7 +379,7 @@ export default function DopPage() {
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <StatTile icon={Icons.Bus}   label="Frota operacional"    value={data.totals.fleetOperacional.toLocaleString('pt-BR')} />
             <StatTile icon={Icons.Route} label="Km planejada (mês)"   value={`${fmtKm(kmTotalMes)} km`} />
-            <StatTile icon={Icons.Gauge} label="% Ociosidade"         value={fmtPct(idlePctPlan)} sub={`${fmtKm(data.totals.kmOciosaMes)} km`} />
+            <StatTile icon={Icons.Gauge} label="% Ociosidade"         value={fmtPct(idlePctPlan, 2)} sub={`${fmtKm(data.totals.kmOciosaMes)} km`} />
             <StatTile icon={Icons.ClipboardList} label="Viagens no período" value={data.totals.tripsMes.toLocaleString('pt-BR')} />
             <StatTile icon={Icons.Ruler} label="PMM" value={`${fmtKm(pmm)} km`} sub="por veículo/mês" />
             <StatTile icon={Icons.Clock} label="HVM" value={`${hvm.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} h`} sub="horas por veículo/mês" />
@@ -530,7 +530,7 @@ export default function DopPage() {
                     <tr className="[&>*]:border-b [&>*]:border-border text-[11px] text-muted-foreground">
                       <th className="text-left  font-medium px-3 py-2">Linha</th>
                       <th className="text-right font-medium px-3 py-2">Vel. média</th>
-                      <th className="text-center font-medium px-3 py-2">Ocupação</th>
+                      <th className="text-center font-medium px-3 py-2" title="Pico manhã (5h–8h) · entrepico (8h–15h) · pico tarde (15h–18h) · dia todo">Ocupação <span className="font-normal">(M · EP · T · Dia)</span></th>
                       <th className="text-left  font-medium px-3 py-2">Headway</th>
                     </tr>
                   )}
@@ -571,9 +571,9 @@ export default function DopPage() {
                         {tab === 'indicadores' && (<>
                           <td className="px-3 py-2 text-right tabular-nums">{fmtSpeed(line.avgSpeed)}</td>
                           <td className="px-3 py-2">
-                            <span className={cn('mx-auto flex w-16 items-center justify-center rounded-sm px-2 py-0.5 font-medium', STATUS_CLS[occupancyStatus(line.occupancyIndex)])}>
-                              {line.occupancyIndex == null ? '—' : `${(line.occupancyIndex * 100).toFixed(0)}%`}
-                            </span>
+                            <div className="flex justify-center gap-1">
+                              {OCCUPANCY_BANDS.map(([key, label]) => <OccupancyBadge key={key} value={line[key]} label={label} />)}
+                            </div>
                           </td>
                           <td className="px-3 py-2">
                             <HeadwayCell morning={line.peakMorningInterval} offPeak={line.offPeakInterval} afternoon={line.peakAfternoonInterval} />
@@ -612,6 +612,21 @@ export default function DopPage() {
         </>
       )}
     </div>
+  )
+}
+
+const OCCUPANCY_BANDS = [
+  ['occupancyMorning',   'Pico manhã (5h–8h)'],
+  ['occupancyOffPeak',   'Entrepico (8h–15h)'],
+  ['occupancyAfternoon', 'Pico tarde (15h–18h)'],
+  ['occupancyIndex',     'Dia todo'],
+] as const
+
+function OccupancyBadge({ value, label }: { value: number | null; label: string }) {
+  return (
+    <span title={label} className={cn('flex w-12 items-center justify-center rounded-sm py-0.5 font-medium', value == null ? 'text-muted-foreground' : STATUS_CLS[occupancyStatus(value)])}>
+      {value == null ? '—' : `${(value * 100).toFixed(0)}%`}
+    </span>
   )
 }
 

@@ -61,6 +61,10 @@ export interface DopLineSummary {
   // period (the one with most days that had an active plan covering the line).
   avgSpeed:              number | null
   occupancyIndex:        number | null
+  // the same within the peak / off-peak bands (null: no trips, or plan not recalculated)
+  occupancyMorning:      number | null
+  occupancyOffPeak:      number | null
+  occupancyAfternoon:    number | null
   peakMorningInterval:   number | null
   peakAfternoonInterval: number | null
   offPeakInterval:       number | null
