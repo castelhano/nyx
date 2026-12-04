@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import { CREW_OCCURRENCE_ORIGIN_LABEL, CREW_OCCURRENCE_STATUS_LABEL, PORTAL_QUOTA_PERIOD_LABEL, type PortalQuotaBalance } from '@nyx/schemas'
@@ -16,8 +16,7 @@ import { useShortcut }      from '@/lib/keywatch'
 import { apiFetch }         from '@/lib/auth'
 import { useToast }         from '@/lib/toast-context'
 import { cn, extractError } from '@/lib/utils'
-import { localToday }       from '@/lib/plan-vigence'
-import { WEEK, MONTHS, addDays, monthGrid } from '@/lib/calendar'
+import { MonthCalendar, spanOf as span, useMonthCalendar, type DaySpan } from '@/components/ui/month-calendar'
 
 const ORIGIN  = 'apps/web/src/app/transit/crew-occurrence/page'
 const FORM_ID = 'crew-occurrence-form'
@@ -79,12 +78,8 @@ export default function CrewOccurrencesPage() {
   const crewMemberId = searchParams.get('crewMemberId') ?? ''
   const { guardNode, canCreate, canUpdate } = usePageGuard('transit', 'crew-occurrence')
 
-  const [month, setMonth] = useState(() => localToday().slice(0, 7))
-  const grid = useMemo(() => monthGrid(month), [month])
-  const shiftMonth = (n: number) => {
-    const d = new Date(`${month}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n)
-    setMonth(d.toISOString().slice(0, 7))
-  }
+  const calendar = useMonthCalendar()
+  const { grid, sel, setSel, cursor } = calendar
 
   const { data: cal, refetch } = useQuery<Calendar>({
     queryKey: ['transit', 'crew-occurrence', 'calendar', crewMemberId, grid[0], grid[grid.length - 1]],
@@ -102,13 +97,7 @@ export default function CrewOccurrencesPage() {
   const onDay   = (d: string) => live.filter(o => dayStr(o.startDate) <= d && dayStr(o.endDate) >= d)
   const pending = (cal?.occurrences ?? []).filter(o => o.status === 'REQUESTED')
   const history = (cal?.occurrences ?? []).filter(o => o.status !== 'REQUESTED')
-
-  // ── selection: `from` is the anchor, `to` follows the mouse / the arrows ──
-  const [sel, setSel]           = useState<{ from: string; to: string } | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [cursor, setCursor]     = useState(localToday())
-  const span = (r: { from: string; to: string }) => (r.from < r.to ? [r.from, r.to] : [r.to, r.from]) as [string, string]
-  const inSel = (d: string) => !!sel && d >= span(sel)[0] && d <= span(sel)[1]
+  const isOff   = (d: string) => { const info = dayInfo.get(d); return !!info && (info.patternOff || info.entry === 'DAY_OFF' || info.entry === 'COMP_OFF') }
 
   // ── form ──
   const [form, setForm] = useState<Form | null>(null)
@@ -158,14 +147,8 @@ export default function CrewOccurrencesPage() {
     setForm(blank(a, b))
   }
   // a selection change moves an open launch along
-  function select(r: { from: string; to: string }) {
-    setSel(r)
+  function select(r: DaySpan) {
     if (form && !form.id) { const [a, b] = span(r); setForm({ ...form, startDate: a, endDate: b }) }
-  }
-  function endDrag() {
-    if (!dragging) return
-    setDragging(false)
-    if (sel) launch(sel)
   }
   // back to the saved request, or drop the launch — and the selection
   function reset() {
@@ -173,30 +156,6 @@ export default function CrewOccurrencesPage() {
     if (editing) open(editing)
     else setForm(null)
   }
-
-  // arrows move the cursor (shift extends the selection), Enter launches, Esc resets — not while
-  // a control has the focus
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement
-      if (e.altKey || e.ctrlKey || e.metaKey || t.closest('input, select, textarea, [contenteditable="true"]')) return
-      const delta = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 } as Record<string, number>)[e.key]
-      if (delta) {
-        e.preventDefault()
-        const next = addDays(cursor, delta)
-        setCursor(next)
-        if (!next.startsWith(month)) setMonth(next.slice(0, 7))
-        select(e.shiftKey ? { from: sel?.from ?? cursor, to: next } : { from: next, to: next })
-      } else if (e.key === 'Enter' && !t.closest('button, a')) {
-        e.preventDefault()
-        launch()
-      } else if (e.key === 'Escape') {
-        reset()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  })
 
   async function send(path: string, method: 'POST' | 'PATCH', body: unknown, ok: string) {
     setSaving(true)
@@ -248,78 +207,54 @@ export default function CrewOccurrencesPage() {
   useShortcut('alt+l', reset, { display: false, origin: ORIGIN })
 
   if (guardNode) return guardNode
-  const [y, m] = month.split('-').map(Number)
 
   return (
-    <div className="p-6 space-y-5" onMouseUp={endDrag} onMouseLeave={() => setDragging(false)}>
+    <div className="p-6 space-y-5">
       <AutoBreadcrumb domain="transit" resource="crew-occurrence" contextParams={{ crewMemberId }} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem] items-start">
         {/* ── calendar ── */}
-        <div className="space-y-2 select-none">
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => shiftMonth(-1)} className="p-1 rounded hover:bg-muted"><Icons.ChevronLeft className="w-4 h-4" /></button>
-            <span className="text-sm font-medium w-36 text-center">{MONTHS[m - 1]} {y}</span>
-            <button type="button" onClick={() => shiftMonth(1)} className="p-1 rounded hover:bg-muted"><Icons.ChevronRight className="w-4 h-4" /></button>
-            <button type="button" onClick={() => setMonth(localToday().slice(0, 7))} className="text-xs text-muted-foreground hover:text-foreground ml-1">hoje</button>
-            <div className="ml-auto flex flex-wrap gap-3 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-amber-500/40" />folga</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-violet-500/50" />ausência</span>
-              <span className="flex items-center gap-1"><Icons.Clock className="w-3 h-3" />restrição</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm border border-dashed border-amber-500" />solicitada</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1">
-            {WEEK.map(w => <span key={w} className="text-xs text-muted-foreground text-center">{w}</span>)}
-            {grid.map(d => {
-              const info = dayInfo.get(d)
-              const occ = onDay(d)
-              const off = info?.patternOff || info?.entry === 'DAY_OFF' || info?.entry === 'COMP_OFF'
-              const outside = !d.startsWith(month)
-              return (
-                <div
-                  key={d}
-                  onMouseDown={() => { if (!canCreate) return; setDragging(true); setCursor(d); select({ from: d, to: d }) }}
-                  onMouseEnter={() => { if (dragging && sel) { setCursor(d); select({ from: sel.from, to: d }) } }}
+        <MonthCalendar
+          cal={calendar} selectable={canCreate} onSelect={select} onCommit={r => launch(r)} onEscape={reset}
+          legend={<>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-amber-500/40" />folga</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-violet-500/50" />ausência</span>
+            <span className="flex items-center gap-1"><Icons.Clock className="w-3 h-3" />restrição</span>
+            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm border border-dashed border-amber-500" />solicitada</span>
+          </>}
+          hint={canCreate && 'Arraste sobre os dias ou use as setas (shift seleciona vários) e Enter para lançar · Esc limpa.'}
+          dayClassName={d => isOff(d) && 'bg-amber-500/15'}
+          renderTag={d => {
+            const info = dayInfo.get(d)
+            return <>
+              {isOff(d) && <span className="text-[10px] text-amber-700 dark:text-amber-300">{info?.entry === 'COMP_OFF' ? 'FC' : 'F'}</span>}
+              {info?.entry === 'DUTY' && <span className="text-[10px] text-muted-foreground">escalado</span>}
+            </>
+          }}
+          renderDay={d => {
+            const info = dayInfo.get(d)
+            return <>
+              {info?.holiday && <p className="truncate text-[10px] text-sky-600 dark:text-sky-400" title={info.holiday}>{info.holiday}</p>}
+              {onDay(d).map(o => (
+                <button
+                  key={o.id} type="button"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => open(o)}
+                  title={`${describe(o)} · ${CREW_OCCURRENCE_STATUS_LABEL[o.status]}`}
                   className={cn(
-                    'min-h-20 rounded-sm border p-1 space-y-0.5 text-xs cursor-pointer',
-                    outside ? 'border-transparent opacity-40' : 'border-border',
-                    off && 'bg-amber-500/15',
-                    inSel(d) && 'ring-2 ring-ring bg-accent/30',
-                    d === localToday() && 'border-primary',
-                    d === cursor && !inSel(d) && 'ring-1 ring-ring/60',
+                    'w-full truncate rounded-sm px-1 text-left text-[11px]',
+                    o.kind === 'ABSENCE' ? 'bg-violet-500/30' : 'bg-muted',
+                    o.status === 'REQUESTED' && 'border border-dashed border-amber-500 bg-transparent',
+                    form?.id === o.id && 'ring-1 ring-primary',
                   )}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className={cn('tabular-nums', d === localToday() && 'font-semibold text-primary')}>{Number(d.slice(8))}</span>
-                    {off && <span className="text-[10px] text-amber-700 dark:text-amber-300">{info?.entry === 'COMP_OFF' ? 'FC' : 'F'}</span>}
-                    {info?.entry === 'DUTY' && <span className="text-[10px] text-muted-foreground">escalado</span>}
-                  </div>
-                  {info?.holiday && <p className="truncate text-[10px] text-sky-600 dark:text-sky-400" title={info.holiday}>{info.holiday}</p>}
-                  {occ.map(o => (
-                    <button
-                      key={o.id} type="button"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={() => open(o)}
-                      title={`${describe(o)} · ${CREW_OCCURRENCE_STATUS_LABEL[o.status]}`}
-                      className={cn(
-                        'w-full truncate rounded-sm px-1 text-left text-[11px]',
-                        o.kind === 'ABSENCE' ? 'bg-violet-500/30' : 'bg-muted',
-                        o.status === 'REQUESTED' && 'border border-dashed border-amber-500 bg-transparent',
-                        form?.id === o.id && 'ring-1 ring-primary',
-                      )}
-                    >
-                      {o.kind === 'TIME_WINDOW' && <Icons.Clock className="inline w-3 h-3 mr-0.5 -mt-0.5" />}
-                      {o.kind === 'ABSENCE' ? o.absenceType?.name : windowText(o.startNotBefore, o.endNotAfter)}
-                    </button>
-                  ))}
-                </div>
-              )
-            })}
-          </div>
-          {canCreate && <p className="text-xs text-muted-foreground">Arraste sobre os dias ou use as setas (shift seleciona vários) e Enter para lançar · Esc limpa.</p>}
-        </div>
+                  {o.kind === 'TIME_WINDOW' && <Icons.Clock className="inline w-3 h-3 mr-0.5 -mt-0.5" />}
+                  {o.kind === 'ABSENCE' ? o.absenceType?.name : windowText(o.startNotBefore, o.endNotAfter)}
+                </button>
+              ))}
+            </>
+          }}
+        />
 
         {/* ── side: form, pending, history ── */}
         <div className="space-y-5">

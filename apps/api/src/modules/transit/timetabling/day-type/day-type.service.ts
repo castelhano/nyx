@@ -77,12 +77,30 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
    * a property of the calendar itself). Used by DOP's "Composição do período".
    */
   async getCalendarComposition(from: Date, to: Date, scopeId?: string): Promise<{ dayTypeId: string; code: string; name: string; days: number }[]> {
+    const counts = new Map<string, DayType & { days: number }>()
+    for (const { dayType } of await this.resolveScopeDays(from, to, scopeId)) {
+      const cur = counts.get(dayType.id) ?? { ...dayType, days: 0 }
+      cur.days++
+      counts.set(dayType.id, cur)
+    }
+
+    // the DayTypes' own order (Útil, Sábado, Domingo…), not whichever the period starts on
+    return Array.from(counts.values())
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
+      .map(dt => ({ dayTypeId: dt.id, code: dt.code, name: dt.name, days: dt.days }))
+  }
+
+  /**
+   * Each day of [from, to] (local midnights) with its DayType for the scope: the pattern's, then
+   * the scope's own exceptions (holidays) — per-line ones don't change the scope's calendar.
+   * `pattern` is the DayType before any exception.
+   */
+  async resolveScopeDays(from: Date, to: Date, scopeId?: string): Promise<{ date: Date; dayType: DayType; pattern: DayType }[]> {
     const [patterns, exceptions] = await Promise.all([
       this.prisma.dayType.findMany({
         where:   { pattern: { not: Prisma.DbNull } },
         orderBy: { priority: 'asc' },
       }),
-      // the scope's own exceptions (holidays) change its calendar; per-line ones don't
       scopeId
         ? this.prisma.lineCalendarException.findMany({
             where: {
@@ -97,18 +115,13 @@ export class DayTypeService extends BaseService<DayType, CreateDayTypeDto, Updat
     ])
     const patternedDayTypes = patterns as unknown as DayType[]
 
-    const counts = new Map<string, DayType & { days: number }>()
+    const out: { date: Date; dayType: DayType; pattern: DayType }[] = []
     for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
-      const dt  = this.applyExceptions(new Date(d), this.pickByPattern(new Date(d), patternedDayTypes), exceptions)
-      const cur = counts.get(dt.id) ?? { ...dt, days: 0 }
-      cur.days++
-      counts.set(dt.id, cur)
+      const date    = new Date(d)
+      const pattern = this.pickByPattern(date, patternedDayTypes)
+      out.push({ date, pattern, dayType: this.applyExceptions(date, pattern, exceptions) })
     }
-
-    // the DayTypes' own order (Útil, Sábado, Domingo…), not whichever the period starts on
-    return Array.from(counts.values())
-      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
-      .map(dt => ({ dayTypeId: dt.id, code: dt.code, name: dt.name, days: dt.days }))
+    return out
   }
 
   // an unconditional exception in force on the date wins, else one for the base DayType
