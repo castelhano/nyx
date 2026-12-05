@@ -10,7 +10,8 @@
 The solver distributes **every trip of a `VehiclePlan`** (all its lines) into vehicle blocks and decides, for each block, its **operator** (`branchId`), **depot** and **vehicle type**. It mirrors the crew solver (`crew-solver/`):
 
 - runs in **worker threads**, streams progress over **SSE**;
-- **two starting points** (`start`): the plan's current blocks (**current**, the default — refine them) or a greedy construction (**scratch** — after a settings change, or to get away from the current structure); from there a continuous improvement (simulated annealing) runs until stopped, out of time or without improvement. "Melhorias" count from the starting point;
+- **two starting points** (`start`): the plan's current blocks (**current**, the default — refine them) or a construction by line (**scratch** — after a settings change, or to get away from the current structure; it can stop after any of its stages, `stopAfter`); from there a continuous improvement (simulated annealing) runs until stopped, out of time or without improvement. "Melhorias" count from the starting point;
+- **the fleet comes first**: no criterion pays for a vehicle — a line change, an operator share or a preferred type only decide among proposals of the same fleet;
 - **several searches side by side**: a generation runs `max(1, min(general.solverMaxSearches, cpus − 1))` workers from different seeds, all from the same starting point, and keeps the best proposal of them all;
 - **the generation belongs to the plan**, not to the screen: it keeps running when the modal closes, the plan screen picks it up again, and the topbar lists it (background generations);
 - **the solver optimizes what the screen shows**: proposals are scored by the same `PlanScoreState` that `VehiclePlanService.recalculate()` uses, over blocks materialized exactly as they will be persisted — the score of a proposal is the score the plan gets once applied.
@@ -26,6 +27,7 @@ vehicle-solver/
   vehicle-solver.types.ts            params, proposal, summary, worker messages
   vehicle-solver.input.ts            Prisma → pure input (+ the plan as it is, summarized)
   vehicle-solver.calc.ts             model: hard rules, materialization, capacity, construction, summaries
+  vehicle-solver.cover.ts            the construction's chains by stage — minimum-cost cover
   vehicle-solver.improve.ts          VehicleImprover — simulated annealing over PlanScoreState
   vehicle-solver.worker.ts           construction + improvement in 50 ms slices, emits proposals/progress
   vehicle-solver.service.ts          jobs (one per plan), stream, apply
@@ -36,7 +38,7 @@ vehicle-plan/scoring/
   plan-scoring.calc.ts               PlanScoreState (incremental), scoreFromAggregates
 ```
 
-Bench (nothing is written): `pnpm vehicle:solver-bench <vehiclePlanId> [seconds] [seed] [--scratch] (start from the construction) [--trace] [--cycle=s] [--settings=json]` — prints the plan, the starting point and the improved proposal side by side (with each criterion's loss) and checks the proposal (every trip once, hard rules, capacity, no modeling issues).
+Bench (nothing is written): `pnpm vehicle:solver-bench <vehiclePlanId> [seconds] [seed] [--scratch] (start from the construction) [--stop-after=line|family|terminal|complete] [--trace] [--cycle=s] [--settings=json] [--same-km=km] [--json]` — prints each construction stage (vehicles, line transfers), then the plan, the starting point and the improved proposal side by side (each criterion's loss, line transfers, single-line vehicles, fleet ÷ PVR, short displacements) and checks the proposal (every trip once, hard rules, capacity, no modeling issues); `--json` ends with one machine-readable line to compare runs.
 
 ---
 
@@ -68,6 +70,9 @@ VehiclePlan.settings ?? Settings(transit.planning, Scope) ?? global
 | Stand points | `RouteLocality.allowsVehicleStand` ("Permite parada (carro)" on the route's point, default off) | where a vehicle may stand in an interval |
 | Default interval type | general `defaultIntervalTypeId` | its `minMinutes` (else 120) splits a turnaround from an interval; intervals are placed from it on |
 | Matrix | `TravelTimeMatrix` (minutes = round(base × speedRatio), as the plan editor) | deadruns, reachability |
+| Same place | general `sameLocalityMaxKm` (default 0.3; 0 turns it off) | two localities this close by the matrix are one place — e.g. two platforms of a terminal |
+| Line family | `TransitLine.parentLineId` | the construction's `family` stage (a line, its children, siblings) |
+| Line change | `RouteLocality.allowsLineChange` at the arriving trip's destination | a vehicle goes on as another line there only through the depot |
 | Trip groups | `bundleId` on `TransitTrip`, `BlockDeadrun`, `BlockInterval` | members sharing it are one fixed unit (see Trip groups) |
 
 `TransitRoute.homeDepot` is not used by the solver (only by the schedule generator).
@@ -82,17 +87,18 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 
 | Rule | Description |
 |---|---|
-| Chaining | same place: `cur.dep − prev.arr ≥ minLayoverMinutes` — or ≥ 0 when the plan already has those two trips back to back (start current); elsewhere: `cur.dep ≥ prev.arr + 1 + matrix(prev.dest → cur.origin)` |
+| Chaining | same locality: `cur.dep − prev.arr ≥ minLayoverMinutes` — or ≥ 0 when the plan already has those two trips back to back (start current); another locality of the same place (within `sameLocalityMaxKm`): `cur.dep − prev.arr ≥ max(minLayoverMinutes, matrix minutes)`, no displacement; elsewhere: `cur.dep ≥ prev.arr + 1 + matrix(prev.dest → cur.origin)` |
+| Line change | going on as another line where the arriving route doesn't allow it (`allowsLineChange` off) only through the depot — whatever the place; a line change between two localities of the same place is still a line change |
 | Depot reach | depot → first trip and last trip → depot exist in the matrix |
 | Vehicle type | one type accepted by every trip (required type, else the line's allowed) |
 | Depot × operator | the block's operator is in the depot's `operators` (or the list is empty) |
 | Capacity | blocks per depot, total and per type ≤ `max` |
-| Span | a construction chain / a merge never spans beyond `range.minBlockDuration.ceiling` |
+| Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting) |
 | Stand | a stop of the interval threshold or more stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
 
-The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag two of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a stop of the default interval type's min or more where no route lets the vehicle stand. The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them.
+The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag two of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a stop of the default interval type's min or more where no route lets the vehicle stand. The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
 
 ### Materialization
 
@@ -102,7 +108,7 @@ Same conventions as the import's normalization (1 min between a trip and its dea
 ACCESS        depot → first.origin      arrives first.dep − 1
 between trips stop ≥ threshold and neither point allows standing:
                 RETURN prev.dest → depot (prev.arr + 1), ACCESS depot → cur.origin (arrives cur.dep − 1)
-              otherwise, when the places differ, a DISPLACEMENT — right away (stands at cur.origin), or
+              otherwise, when not the same place, a DISPLACEMENT — right away (stands at cur.origin), or
                 at the end when only the arrival allows standing (stands at prev.dest) — and an
                 interval over the stop when it reaches the threshold
 RETURN        last.dest → depot          leaves last.arr + 1
@@ -120,7 +126,7 @@ A trip group ("grupo de viagens", `bundleId` — a shared uuid, no table) is a s
 - **Vehicle type** — the intersection of its trips' accepted types; none is an error.
 - **Locked blocks** — a group partly inside a locked block is an error (lock or unlock the whole group).
 
-Groups are created and removed on the Gantt (see `gantt-interaction.md`); `applyDiff` checks a new group once (`trip-bundle.utils.ts`): at least one trip and two members on the same vehicle with nothing else between them, within `range.minBlockDuration.ceiling` and the crew `maxContinuousDrivingMinutes`, with a common vehicle type. Later edits that break it only flag `BUNDLE_BROKEN` on the block. Removing any trip of a group dissolves the whole group; removing a deadrun or interval only takes it out. Moving a group's trips always takes its deadruns and intervals along; "Reduzir trocas de carro" never cuts a group nor drops one of its members at the junction. Duplicating a plan gives each group a new id.
+Groups are created and removed on the Gantt (see `gantt-interaction.md`); `applyDiff` checks a new group once (`trip-bundle.utils.ts`): at least one trip and two members on the same vehicle with nothing else between them, within `maxBlockDurationMinutes` and the crew `maxContinuousDrivingMinutes`, with a common vehicle type. Later edits that break it only flag `BUNDLE_BROKEN` on the block. Removing any trip of a group dissolves the whole group; removing a deadrun or interval only takes it out. Moving a group's trips always takes its deadruns and intervals along; "Reduzir trocas de carro" never cuts a group nor drops one of its members at the junction. Duplicating a plan gives each group a new id.
 
 ---
 
@@ -128,22 +134,36 @@ Groups are created and removed on the Gantt (see `gantt-interaction.md`); `apply
 
 `PlanScoreState` (`plan-scoring.calc.ts`) — an incremental sum over block aggregates (`add` / `remove`), shared by `recalculate()` and the solver:
 
-- **every active criterion enters once with its weight**: a per-block one (`lineTransfer`, `deadrunRatio`, `minBlockDuration`) with its `modifier` and the **mean** of its value over the blocks; a plan one with its value — same rule as the crew score;
-- plan criteria: `distributionVariance` (CV of block duration), `preferredVehicleType` (% of preferred-type trips running in another type), `operatorShareFleet` / `operatorShareKm` (largest gap, in p.p., between an operator's part and its share normalized over the operators with a share — only with 2+ such operators; the fleet one against the closest split in whole vehicles, so a rounding gap never pays for an extra vehicle; the km one over productive km, so deadrun km can't buy a closer split), anchored `totalKm` and `fleetUsage`;
+- **every active criterion enters once with its weight**: the per-block one (`deadrunRatio`) with its `modifier` and the **mean** of its value over the blocks; a plan one with its value — same rule as the crew score;
+- plan criteria: `lineTransfer` (line transfers per 100 trips over the whole plan — every transfer costs the same, however many its block already has), `preferredVehicleType` (% of preferred-type trips running in another type), `operatorShareFleet` / `operatorShareKm` (largest gap, in p.p., between an operator's part and its share normalized over the operators with a share — only with 2+ such operators; the fleet one against the closest split in whole vehicles, so a rounding gap never pays for an extra vehicle; the km one over productive km, so deadrun km can't buy a closer split), anchored `totalKm` and `fleetUsage`;
 - `score = round(weighted average × 9999)`;
-- the solver optimizes the **raw** average: past floor/ceiling a criterion keeps falling with its band's slope, down to −1 — getting closer to the ceiling still counts, but a criterion no solution can meet doesn't outweigh the rest.
+- the solver optimizes the **raw** average: past floor/ceiling a criterion keeps falling with its band's slope, down to −1 — getting closer to the ceiling still counts, but a criterion no solution can meet doesn't outweigh the rest. The other side of it: a plan past −1 on a criterion no longer sees it. With `lineTransfer`, a ceiling of 2 per 100 trips left a weekday construction (≈ 6) at −1 and the search ended with ~670 transfers — the ceiling must stay above what a construction reaches.
 
-The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`, `deadrunRatio.modifier × 2`); proposals are always reported with the plan's own settings.
+The block's duration is no criterion: balancing it is a matter of the vehicles' rotation in the daily operation, not of the plan; its longest span is a hard rule (`maxBlockDurationMinutes`).
+
+The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`, `deadrunRatio.modifier × 2`); proposals are always reported with the plan's own settings. Since the fleet comes first anyway, `fleet` changes no decision.
 
 ---
 
 ## Construction
 
-1. **Chains** — trips by departure, each to the open chain with the lowest cost (wait + displacement + line change + narrowing the chain's vehicle types), else a new chain.
-2. **Placement** — most restricted chains first (fewest types), then the longest: for each operator, the best depot × type that fits the capacity; the operator furthest below its share target wins (with shares), else the least deadrun km. A chain no depot can take is an error ("Nenhuma garagem atende…").
-With `start: current` the first proposal is the plan's blocks instead (`seedBlocks`): each one split where a link breaks a rule — the trips the plan already runs back to back at the same place stay linked below the minimum layover (`keptLinks`, e.g. a trip that runs on as another line) —, kept in its depot when that still holds, else placed again; trips no block has (added since) are chained and placed as above. Each broken link costs a vehicle (joining the piece to another block was tried and scored worse) and is reported (`start.brokenLinks`, "F01 16:20 → 309 16:44") — fix them or generate from scratch. Falls back to the construction (`start.fallback`) when the plan has no blocks to rebuild or one of them can't be placed anywhere.
+1. **Chains** — `coverChains` (`vehicle-solver.cover.ts`), in stages; `stopAfter` (start scratch) stops after any of them and nothing is searched:
 
-Measured on the dev plans: a plan the solver produced starts exactly where it was applied; a plan with broken links (matrix or rules changed since) pays a vehicle for each and can end below a run from scratch; after a settings change (line transfers weighing much more) a run from the old blocks stayed well behind one from scratch (≈80 vs ≈35 line transfers on a 102-vehicle plan).
+| Stage | What it does |
+|---|---|
+| `line` | each line on its own: every link within the span, covered |
+| `family` | the line's chains join end to start when the lines meet in a family (`parentLineId`: parent, children, siblings) |
+| `terminal` | chains of any lines join end to start at the same place (same locality or within `sameLocalityMaxKm`) |
+| `complete` | every trip at once: links of the same line (the closest 30 of each trip) and line changes within 90 min (the cheapest 10); the pieces the span cuts off then join other chains end to start. Doesn't use the stages before it — the construction the search starts from |
+
+   Each stage is a **minimum-cost cover** (`minCostCover`: successive shortest paths with potentials on the bipartite flow network): a chain more costs 1 000 000, a link its wait plus its displacement (+10 when there is one), a line change 1 500 on top — above any wait, far below a vehicle: a line change goes in only when it saves one. Links are checked two by two (`canFollow`, a common vehicle type, a common operator when `restrictToBranchLines`; a link through the depot only counts the depots of the operators that run its lines, `depotsForTrips`); the whole chain is then cut where it outgrows the span or loses its common type or operator (`fit`).
+
+   Why `complete`: joining whole chains end to start stays far above a planner (measured on dev plans: 211 / 118 / 73 vehicles on weekday / Saturday / Sunday against 184 / 99 / 67) — a planner saves vehicles by cutting in the middle of the day, one line in the morning and another in the afternoon. The `complete` cover reaches 187 / 101 / 66 in 10 / 3 / 2 s.
+2. **Placement** — most restricted chains first (fewest types), then the longest: for each operator, the best depot × type that fits the capacity; the operator furthest below its share target wins (with shares), else the least deadrun km. A chain no depot can take is split in halves; one that can't be placed at all is an error ("Nenhuma garagem atende…").
+
+With `start: current` the first proposal is the plan's blocks instead (`seedBlocks`): each one split where a link breaks a rule — the trips the plan already runs back to back at the same place stay linked below the minimum layover (`keptLinks`, e.g. a trip that runs on as another line) —, kept in its depot when that still holds, else placed again; trips no block has (added since) are covered (`complete`) and placed as above. Each broken link costs a vehicle (the only way the fleet grows: a link that breaks a hard rule) and is reported (`start.brokenLinks`, "F01 16:20 → 309 16:44") — fix them or generate from scratch. Falls back to the construction (`start.fallback`) when the plan has no blocks to rebuild or one of them can't be placed anywhere.
+
+Measured on the dev plans (weekday / Saturday / Sunday, 120 s, from scratch, three seeds): 183–184 / 100 / 65 vehicles against the planner's 184 / 99 / 67, with 54–57 / 29–30 / 11 line transfers against 70 / 23 / 4 — the planner's plans run some vehicles past the block span and stand where the stand rule doesn't allow, which the solver never does.
 
 ---
 
@@ -155,11 +175,10 @@ Measured on the dev plans: a plan the solver produced starts exactly where it wa
 | swap | two blocks exchange a trip |
 | tail | two blocks exchange everything after a point in time (only the two new links checked) |
 | merge | two blocks one after the other in time become one |
-| split | a block becomes two |
 | depot | a block moves to another depot of its operator |
 | operator | a block goes to another operator |
 
-Each new block goes through `VehicleModel.place` (hard rules, capacity staged with the removed blocks released). Acceptance: simulated annealing, temperature calibrated as the **median** of the first 300 worsening moves ÷ ~20 (a typical move touches 1/n of a per-block mean and worsening moves far outnumber improving ones — any warmer and the search slides downhill), cooled within cycles of `min(stopMaxTotalMinutes, stopNoImprovementMinutes / 2)`, each cycle restarting from the best blocks at 0.7× the previous temperature. The score state is rebuilt every 20 000 accepted moves (float drift).
+Each new block goes through `VehicleModel.place` (hard rules, capacity staged with the removed blocks released). **The fleet comes first**: a move that adds a vehicle is never taken, one that saves one always is, and the best blocks are the fewest vehicles, then the best score (there is no split move: it always adds one). Among moves that keep the fleet, acceptance is simulated annealing, temperature calibrated as the **median** of the first 300 worsening moves ÷ ~20 (a typical move touches 1/n of a per-block mean and worsening moves far outnumber improving ones — any warmer and the search slides downhill), cooled within cycles of `min(stopMaxTotalMinutes, stopNoImprovementMinutes / 2)`, each cycle restarting from the best blocks at 0.7× the previous temperature. The score state is rebuilt every 20 000 accepted moves (float drift).
 
 Stops on `stop`, `stopMaxTotalMinutes` or `stopNoImprovementMinutes` without a better proposal; a better proposal is emitted at most once a second.
 
@@ -171,7 +190,7 @@ One per plan (a new start replaces it), kept until applied, discarded or replace
 
 | Endpoint | |
 |---|---|
-| `POST :id/solver/start` | `{ jobId, params: { start: 'current' \| 'scratch', direction: 'balanced' \| 'fleet' \| 'km' } }` |
+| `POST :id/solver/start` | `{ jobId, params: { start: 'current' \| 'scratch', direction: 'balanced' \| 'fleet' \| 'km', stopAfter: 'line' \| 'family' \| 'terminal' \| 'complete' \| 'optimize' } }` — `stopAfter` other than `optimize` (scratch only): one search, the construction is the proposal |
 | `GET :id/solver/stream?jobId&token` | SSE: the job's state first (starting point, best proposal without blocks, last progress, its end), then live |
 | `POST :id/solver/stop` | ends the run keeping the best proposal |
 | `GET :id/solver/current` | `{ job }` — params, progress, end, `baseline` (the plan as it was), `start`, `affectedCrewPlans` |
@@ -179,7 +198,7 @@ One per plan (a new start replaces it), kept until applied, discarded or replace
 | `POST :id/solver/accept` | applies the best proposal |
 | `GET transit/vehicle-solver/jobs` | every plan's generation (topbar) |
 
-Worker → host: `start { from, brokenLinks, fallback, summary }` (once), `progress { elapsed, attempts, improvements, bestScore, sinceImprovement }`, `proposal { index, summary, rank, blocks }`, `done { stopReason }`, `error { message }`. The host keeps the first `start`, a proposal only when its `rank` (the raw score the search optimizes) beats the job's best, sums the progress, and ends the job with the last search (an error only when they all failed).
+Worker → host: `start { from, brokenLinks, fallback, summary }` (once), `progress { elapsed, attempts, improvements, bestScore, sinceImprovement }`, `proposal { index, summary, rank, blocks }`, `done { stopReason }`, `error { message }`. The host keeps the first `start`, a proposal only when its `rank` (`rankOf`: the raw score the search optimizes − 10 × fleet, so the fewest vehicles always win) beats the job's best, sums the progress, and ends the job with the last search (an error only when they all failed).
 
 ### Persistence
 
@@ -205,7 +224,7 @@ Checks the plan still has the trips the generation read, then in one transaction
 
 ## Frontend
 
-`vehicle-plan/[id]/components/OptimizeModal.tsx` — tabs **Config** (`PlanningSettingsEditor`, customize/save/restore), **Painel** (start, direction) and **Cenários** (starting point with its broken links or fallback; run stats; plan × proposal: score, fleet, km, issues, fleet per operator and per depot/type, each criterion; crew plans affected; Parar / Descartar / Aplicar — the best proposal can be applied even when it's below the plan, the analyst decides). The plan page polls `solver/current` while running (topbar button "Gerando… mm:ss"), `?optimize=1` opens Cenários (from the topbar's background generations).
+`vehicle-plan/[id]/components/OptimizeModal.tsx` — tabs **Config** (`PlanningSettingsEditor`, customize/save/restore), **Painel** (start, direction, "Parar após" — the construction stage to stop at, from scratch) and **Cenários** (starting point with its broken links or fallback; run stats; plan × proposal: score, fleet, km, issues, fleet per operator and per depot/type, each criterion; crew plans affected; Parar / Descartar / Aplicar — the best proposal can be applied even when it's below the plan, the analyst decides). The plan page polls `solver/current` while running (topbar button "Gerando… mm:ss"), `?optimize=1` opens Cenários (from the topbar's background generations).
 
 ---
 

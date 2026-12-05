@@ -10,10 +10,8 @@ import { SectionHeader, DiffDot, NumberInput, AnchoredTable, RangeTable, DURATIO
 // Scope) and by the vehicle plan's optimize modal (per-plan customization).
 
 const RANGE_META: Record<keyof PlanningSettings['range'], { label: string; unit: string; hint: string }> = {
-  lineTransfer:         { label: 'Troca de Linha',          unit: 'trocas', hint: 'Nº de trocas de linha no bloco (linhas distintas - 1). Zero = bloco com linha única.' },
+  lineTransfer:         { label: 'Troca de Linha',          unit: 'por 100 viagens', hint: 'Trocas de linha no plano inteiro a cada 100 viagens (um carro que passa de uma linha para outra conta uma troca). Toda troca custa o mesmo, em qualquer carro.' },
   deadrunRatio:         { label: 'Ratio Km em Vazio',       unit: '%',      hint: 'Proporção de km em vazio sobre o total do bloco.' },
-  minBlockDuration:     { label: 'Duração Mínima Bloco',    unit: DURATION_UNIT,    hint: 'Duração total do bloco (minutos). Blocos abaixo do idealMin são candidatos a fusão.' },
-  distributionVariance: { label: 'Variância de Distribuição', unit: '% CV', hint: 'Coeficiente de variação (desvio padrão / média) da duração dos blocos do plano.' },
   preferredVehicleType: { label: 'Tipo Preferencial',       unit: '% viagens', hint: 'Viagens de linhas com tipo de veículo preferencial rodando em outro tipo.' },
   operatorShareFleet:   { label: 'Participação — Frota',    unit: 'p.p.',   hint: 'Maior desvio entre a participação de cada empresa na frota e a definida no escopo (entre as empresas com participação), arredondada para carros inteiros — a melhor divisão possível da frota conta como desvio zero.' },
   operatorShareKm:      { label: 'Participação — Km',       unit: 'p.p.',   hint: 'Maior desvio entre a participação de cada empresa no km produtivo e a definida no escopo — o km ocioso não conta.' },
@@ -131,6 +129,19 @@ export function PlanningSettingsEditor({ value, reference, onChange, disabled }:
               </div>
             </div>
             <Switch checked={value.restrictToBranchLines} onToggle={() => onChange({ ...value, restrictToBranchLines: !value.restrictToBranchLines })} disabled={disabled} />
+          </div>
+          <div className="flex items-center justify-between gap-6 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <DiffDot show={!!reference && value.maxBlockDurationMinutes !== reference.maxBlockDurationMinutes} onRestore={restore(r => ({ maxBlockDurationMinutes: r.maxBlockDurationMinutes }))} />
+              <div>
+                <p className="text-sm font-medium">Duração Máxima do Carro</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Maior tempo entre a primeira partida e a última chegada de um carro (também limita os grupos de viagens)</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <DurationInput value={value.maxBlockDurationMinutes} onChange={(v) => onChange({ ...value, maxBlockDurationMinutes: v })} min={60} max={1440} disabled={disabled} />
+              <span className="text-sm text-muted-foreground w-8">{DURATION_UNIT}</span>
+            </div>
           </div>
         </div>
       </div>

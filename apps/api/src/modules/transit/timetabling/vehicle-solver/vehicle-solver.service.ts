@@ -178,7 +178,8 @@ export class VehicleSolverService {
     if (previous) this.drop(previous)
     await this.saved.begin('VEHICLE', planId, jobId, { params, fingerprint, baseline, userId: user?.id })
 
-    const searches = Math.max(1, Math.min(solverMaxSearches, availableParallelism() - 1))
+    // a construction stopped early is the same in every search: one is enough
+    const searches = input.stopAfter !== 'optimize' ? 1 : Math.max(1, Math.min(solverMaxSearches, availableParallelism() - 1))
     const isTs    = __filename.endsWith('.ts')
     const seed    = Date.now()
     const workers = Array.from({ length: searches }, (_, i) => new Worker(path.join(__dirname, `vehicle-solver.worker${isTs ? '.ts' : '.js'}`), {

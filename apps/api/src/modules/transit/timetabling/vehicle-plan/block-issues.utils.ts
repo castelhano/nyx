@@ -31,6 +31,21 @@ export function travelMinutesOf(matrix: { originId: string; destinationId: strin
   return (from, to) => minutes.get(`${from}:${to}`)
 }
 
+// LOCATION_JUMP: two localities within the general sameLocalityMaxKm by the matrix are one place
+export function samePlaceOf(matrix: { originId: string; destinationId: string; distanceKm: number }[], maxKm: number): BlockValidationInput['samePlace'] {
+  const near = new Set(matrix.filter(m => maxKm > 0 && m.distanceKm <= maxKm).map(m => `${m.originId}:${m.destinationId}`))
+  return (from, to) => from === to || near.has(`${from}:${to}`)
+}
+
+// the same, reading the settings and the matrix pairs close enough
+export async function samePlaceRule(db: any, generalConfig: TransitGeneralConfigService): Promise<BlockValidationInput['samePlace']> {
+  const { sameLocalityMaxKm } = await generalConfig.get()
+  const matrix = sameLocalityMaxKm > 0
+    ? await db.travelTimeMatrix.findMany({ where: { distanceKm: { lte: sameLocalityMaxKm } }, select: { originId: true, destinationId: true, distanceKm: true } })
+    : []
+  return samePlaceOf(matrix, sameLocalityMaxKm)
+}
+
 // members per group (trips, deadruns, intervals sharing a bundleId) in the plan — BUNDLE_BROKEN
 // needs the whole group
 export async function planBundleSizes(db: any, planId: string): Promise<Map<string, number>> {
@@ -66,7 +81,7 @@ export interface IssueBlockRow {
 }
 
 // the optional checks: absent ones are skipped
-export type BlockIssueRules = Pick<BlockValidationInput, 'bundleSizes' | 'lineOperators' | 'travelMinutes' | 'stand'>
+export type BlockIssueRules = Pick<BlockValidationInput, 'bundleSizes' | 'lineOperators' | 'travelMinutes' | 'stand' | 'samePlace'>
 
 export function blockIssues(block: IssueBlockRow, maxStandMinutes: number | null, rules: BlockIssueRules = {}): VehicleBlockIssue[] {
   return validateBlock({

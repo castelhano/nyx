@@ -21,7 +21,7 @@ import { scoreFromAggregates, buildLineAggregates, computeLineSummary, operatorS
 import { attributeIdleKmByLine, type IdleTripInput, type IdleDeadrunInput } from './scoring/idle-km-rateio.calc'
 import { applyAddAccess, applyAddReturn, applyMoveTrip, type DeadrunWindow } from './block-mutation.utils'
 import { renumberBlocks } from './block-renumber.utils'
-import { blockIssues, defaultIntervalMaxMinutes, planBundleSizes, planLineOperators, travelMinutesOf, vehicleStandRule } from './block-issues.utils'
+import { blockIssues, defaultIntervalMaxMinutes, planBundleSizes, planLineOperators, samePlaceRule, travelMinutesOf, vehicleStandRule } from './block-issues.utils'
 import { beforeTripUpdate, afterTripUpdate, applyTripRemovals, dissolveBundlesOf, recomputeLineDrift, recomputeDriftForSchedules } from '../trip/trip-mutation.utils'
 import { findIntervalIdsAnchoredToTrips } from './block-interval.utils'
 import { findDeadrunIdsAnchoredToTrips } from './block-deadrun.utils'
@@ -222,7 +222,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // Accepts an optional transaction client so applyDiff can run this as the closing
   // step of its own atomic batch instead of opening a second transaction.
   async recalculate(planId: string, db: any = this.prisma): Promise<void> {
-    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, stand] = await Promise.all([
+    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, stand, samePlace] = await Promise.all([
       db.vehiclePlan.findUnique({
         where:  { id: planId },
         select: { validTo: true, dayType: { select: { code: true } }, scope: { select: { operators: { select: { branchId: true, share: true } } } } },
@@ -238,6 +238,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       planBundleSizes(db, planId),
       planLineOperators(db, planId),
       vehicleStandRule(db, this.generalConfig),
+      samePlaceRule(db, this.generalConfig),
     ])
 
     if (!plan) return
@@ -362,7 +363,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
           productiveKm:      a.productiveKm,
           deadrunKm:         a.deadrunKm,
         }
-        const issues = blockIssues(block, maxStandMinutes, { bundleSizes, lineOperators, travelMinutes, stand })
+        const issues = blockIssues(block, maxStandMinutes, { bundleSizes, lineOperators, travelMinutes, stand, samePlace })
         return db.vehicleBlock.update({ where: { id: block.id }, data: { summary, isStale: false, issues, hasIssues: issues.some(isVehicleBlockIssuePending) } })
       }),
       ...blocks
@@ -1292,7 +1293,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       if (newBundleIds.size > 0) {
         const [{ settings }, crew] = await Promise.all([this.resolveSettings(planId, tx), this.crewConfig.get(plan.scopeId)])
         await validateNewBundles(tx, planId, [...newBundleIds], {
-          maxSpan:              settings.range.minBlockDuration.ceiling,
+          maxSpan:              settings.maxBlockDurationMinutes,
           maxContinuousDriving: crew.maxContinuousDrivingMinutes,
         })
       }

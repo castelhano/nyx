@@ -257,13 +257,8 @@ export function operatorShares(operators: { branchId: string; share: number | nu
   return Object.fromEntries(operators.filter(o => (o.share ?? 0) > 0).map(o => [o.branchId, o.share!]))
 }
 
-// Plan score as a running sum over its blocks: add/remove a block's aggregate and read the
-// score — what recalculate() computes in one pass and the vehicle solver updates move by move
-// (only the touched blocks change). Every term is a sum over blocks (or derived from sums:
-// the duration CV from Σd and Σd², the operator shares from per-branch fleet/km), so removing
-// a block undoes its addition exactly up to float drift — the solver resyncs from scratch
-// now and then.
-const BLOCK_CRITERIA = ['lineTransfer', 'deadrunRatio', 'minBlockDuration'] as const
+// the criteria scored per block, entering the score with their mean over the blocks
+const BLOCK_CRITERIA = ['deadrunRatio'] as const
 type BlockCriterion = typeof BLOCK_CRITERIA[number]
 
 // rangeV without the floor at 0: inside the bands the same, past floor/ceiling it keeps falling
@@ -289,8 +284,8 @@ export interface PlanCriterion { key: string; weight: number; value: number; raw
 
 // Plan score as a running sum over its blocks: add/remove a block's aggregate and read the
 // score — what recalculate() computes in one pass and the vehicle solver updates move by move
-// (only the touched blocks change). Every term comes from sums over the blocks (the duration CV
-// from Σd and Σd², the operator shares from per-branch fleet/km), so removing a block undoes
+// (only the touched blocks change). Every term comes from sums over the blocks (the line
+// transfers per trip, the operator shares from per-branch fleet/km), so removing a block undoes
 // its addition up to float drift — the solver resyncs from scratch now and then.
 //
 // Score: every active criterion enters once with its weight — a per-block one (modifier) with
@@ -305,13 +300,14 @@ export class PlanScoreState {
   private readonly perBlock = Object.fromEntries(BLOCK_CRITERIA.map(k => [k, { sum: 0, raw: 0, n: 0 }])) as Record<BlockCriterion, { sum: number; raw: number; n: number }>
   private fleet             = 0
   private sumDuration       = 0
-  private sumDurationSq     = 0
   private deadrunKm         = 0
   private deadrunMinutes    = 0
   private productiveKm      = 0
   private productiveMinutes = 0
   private preferredTrips    = 0
   private preferredMisses   = 0
+  private lineTransfers     = 0
+  private tripCount         = 0
   // fleet / productive km of the operators with a share — productive, so deadrun km can't buy
   // a closer split
   private readonly branchFleet = new Map<string, number>()
@@ -342,19 +338,18 @@ export class PlanScoreState {
       c.raw += sign * rangeRaw(value, range[key])
       c.n   += sign
     }
-    block('lineTransfer', agg.lineTransfers)
     block('deadrunRatio', drRatio)
-    block('minBlockDuration', agg.totalMinutes)
 
     this.fleet             += sign
     this.sumDuration       += sign * agg.totalMinutes
-    this.sumDurationSq     += sign * agg.totalMinutes ** 2
     this.deadrunKm         += sign * agg.deadrunKm
     this.deadrunMinutes    += sign * agg.deadrunMinutes
     this.productiveKm      += sign * agg.productiveKm
     this.productiveMinutes += sign * agg.productiveMinutes
     this.preferredTrips    += sign * agg.preferredTripCount
     this.preferredMisses   += sign * agg.preferredMissCount
+    this.lineTransfers     += sign * agg.lineTransfers
+    this.tripCount         += sign * agg.tripCount
 
     if (agg.branchId && this.shareTarget.has(agg.branchId)) {
       this.branchFleet.set(agg.branchId, (this.branchFleet.get(agg.branchId) ?? 0) + sign)
@@ -397,14 +392,13 @@ export class PlanScoreState {
     const plan = (key: keyof typeof range, value: number) =>
       out.push({ key, weight: range[key].modifier, value: rangeV(value, range[key]), raw: rangeRaw(value, range[key]) })
 
+    // line transfers per 100 trips, over the whole plan: every transfer costs the same, however
+    // many the block it is in already has
+    if (range.lineTransfer.active && this.tripCount > 0)
+      plan('lineTransfer', (this.lineTransfers / this.tripCount) * 100)
     for (const key of BLOCK_CRITERIA) {
       const c = this.perBlock[key]
       if (range[key].active && c.n > 0) out.push({ key, weight: range[key].modifier, value: c.sum / c.n, raw: c.raw / c.n })
-    }
-    if (range.distributionVariance.active && this.fleet > 0) {
-      const mean     = this.sumDuration / this.fleet
-      const variance = Math.max(0, this.sumDurationSq / this.fleet - mean ** 2)
-      plan('distributionVariance', mean > 0 ? (Math.sqrt(variance) / mean) * 100 : 0)
     }
     if (range.preferredVehicleType.active && this.preferredTrips > 0)
       plan('preferredVehicleType', (this.preferredMisses / this.preferredTrips) * 100)

@@ -88,6 +88,9 @@ export interface BlockValidationInput {
   // may stand: the arriving trip's destination point or the next trip's origin point
   // (RouteLocality.allowsVehicleStand) — the vehicle solver's rule; absent skips STAND_NOT_ALLOWED
   stand?: { minMinutes: number; allowed: (routeId: string, localityId: string) => boolean }
+  // two localities that count as one place (general sameLocalityMaxKm) — going on from one to the
+  // other without a deadrun isn't a LOCATION_JUMP; absent: only the same locality
+  samePlace?: (from: string, to: string) => boolean
 }
 
 type Move = { kind: string; departureMinutes: number; arrivalMinutes: number; originLocalityId: string; destinationLocalityId: string; routeId?: string }
@@ -131,7 +134,9 @@ export function validateBlock(input: BlockValidationInput): VehicleBlockIssue[] 
     // a round trip (A → B, then B → A) is a legit trip out to a point — relief, meal, fueling
     const roundTrip = cur.originLocalityId === prev.destinationLocalityId && cur.destinationLocalityId === prev.originLocalityId
     if (prev.kind !== 'TRIP' && cur.kind !== 'TRIP' && !roundTrip) issues.push({ code: 'CHAINED_DEADRUNS', minutes: cur.departureMinutes })
-    if (cur.originLocalityId !== prev.destinationLocalityId) issues.push({ code: 'LOCATION_JUMP', minutes: cur.departureMinutes })
+    if (cur.originLocalityId !== prev.destinationLocalityId && !input.samePlace?.(prev.destinationLocalityId, cur.originLocalityId)) {
+      issues.push({ code: 'LOCATION_JUMP', minutes: cur.departureMinutes })
+    }
     const stand = cur.departureMinutes - prev.arrivalMinutes
     if (input.maxStandMinutes != null && stand > input.maxStandMinutes
       && !input.intervals.some(iv => iv.departureMinutes < cur.departureMinutes && iv.arrivalMinutes > prev.arrivalMinutes)) {

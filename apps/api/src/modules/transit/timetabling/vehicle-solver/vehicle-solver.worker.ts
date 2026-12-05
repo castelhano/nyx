@@ -1,5 +1,5 @@
 import { workerData, parentPort, isMainThread } from 'worker_threads'
-import { VehicleModel, constructBlocks, rawScoreOf, summarizeProposal, toProposalBlocks, SolverError, type WorkBlock } from './vehicle-solver.calc'
+import { VehicleModel, constructBlocks, rankOf, summarizeProposal, toProposalBlocks, SolverError, type WorkBlock } from './vehicle-solver.calc'
 import { VehicleImprover } from './vehicle-solver.improve'
 import type { VehicleSolverCommand, VehicleSolverMessage, VehicleSolverWorkerData } from './vehicle-solver.types'
 
@@ -32,53 +32,57 @@ try {
   const model = new VehicleModel(input)
   let index = 0
   const propose = (blocks: WorkBlock[]) =>
-    post({ type: 'proposal', proposal: { index: ++index, summary: summarizeProposal(model, blocks), rank: rawScoreOf(model, blocks), blocks: toProposalBlocks(blocks) } })
+    post({ type: 'proposal', proposal: { index: ++index, summary: summarizeProposal(model, blocks), rank: rankOf(model, blocks), blocks: toProposalBlocks(blocks) } })
 
   const { blocks: construction, ...from } = constructBlocks(model)
   post({ type: 'start', start: { ...from, summary: summarizeProposal(model, construction) } })
   propose(construction)
+  // a construction stopped at one of its stages: that's the proposal, nothing is searched
+  if (input.stopAfter !== 'optimize') {
+    post({ type: 'done', stopReason: 'finished', elapsed: Date.now() - started, attempts: 0 })
+  } else {
+    const maxMs  = input.settings.stopMaxTotalMinutes * 60_000
+    const idleMs = input.settings.stopNoImprovementMinutes * 60_000
+    // one cooling cycle per half of the no-improvement window, at most MAX_CYCLE_MS (see VehicleImprover)
+    const improver = new VehicleImprover(model, construction, Math.min(maxMs, idleMs / 2, MAX_CYCLE_MS), seed)
+    let emitted = 0, lastEmit = 0, lastProgress = 0
 
-  const maxMs  = input.settings.stopMaxTotalMinutes * 60_000
-  const idleMs = input.settings.stopNoImprovementMinutes * 60_000
-  // one cooling cycle per half of the no-improvement window, at most MAX_CYCLE_MS (see VehicleImprover)
-  const improver = new VehicleImprover(model, construction, Math.min(maxMs, idleMs / 2, MAX_CYCLE_MS), seed)
-  let emitted = 0, lastEmit = 0, lastProgress = 0
-
-  const emitBest = () => {
-    propose(improver.bestBlocks())
-    emitted = improver.improvements
-    lastEmit = Date.now()
-  }
-  const progress = (now: number) => {
-    post({
-      type: 'progress', elapsed: now - started, attempts: improver.attempts, improvements: improver.improvements,
-      bestScore: improver.bestScore, sinceImprovement: now - improver.lastImprovementAt,
-    })
-    lastProgress = now
-  }
-  const finish = (stopReason: 'finished' | 'user_stopped' | 'max_time' | 'no_improvement') => {
-    if (improver.improvements !== emitted) emitBest()
-    const now = Date.now()
-    progress(now)
-    post({ type: 'done', stopReason, elapsed: now - started, attempts: improver.attempts })
-  }
-
-  const tick = () => {
-    try {
-      if (stopped) return finish('user_stopped')
-      if (!construction.length) return finish('finished')
-      improver.run(SLICE_MS)
-      const now = Date.now()
-      if (improver.improvements !== emitted && now - lastEmit >= EMIT_MS) emitBest()
-      if (now - lastProgress >= PROGRESS_MS) progress(now)
-      if (now - started >= maxMs) return finish('max_time')
-      if (now - improver.lastImprovementAt >= idleMs) return finish('no_improvement')
-      setImmediate(tick)
-    } catch (err) {
-      fail(err)
+    const emitBest = () => {
+      propose(improver.bestBlocks())
+      emitted = improver.improvements
+      lastEmit = Date.now()
     }
+    const progress = (now: number) => {
+      post({
+        type: 'progress', elapsed: now - started, attempts: improver.attempts, improvements: improver.improvements,
+        bestScore: improver.bestScore, sinceImprovement: now - improver.lastImprovementAt,
+      })
+      lastProgress = now
+    }
+    const finish = (stopReason: 'finished' | 'user_stopped' | 'max_time' | 'no_improvement') => {
+      if (improver.improvements !== emitted) emitBest()
+      const now = Date.now()
+      progress(now)
+      post({ type: 'done', stopReason, elapsed: now - started, attempts: improver.attempts })
+    }
+
+    const tick = () => {
+      try {
+        if (stopped) return finish('user_stopped')
+        if (!construction.length) return finish('finished')
+        improver.run(SLICE_MS)
+        const now = Date.now()
+        if (improver.improvements !== emitted && now - lastEmit >= EMIT_MS) emitBest()
+        if (now - lastProgress >= PROGRESS_MS) progress(now)
+        if (now - started >= maxMs) return finish('max_time')
+        if (now - improver.lastImprovementAt >= idleMs) return finish('no_improvement')
+        setImmediate(tick)
+      } catch (err) {
+        fail(err)
+      }
+    }
+    setImmediate(tick)
   }
-  setImmediate(tick)
 } catch (err) {
   fail(err)
 }

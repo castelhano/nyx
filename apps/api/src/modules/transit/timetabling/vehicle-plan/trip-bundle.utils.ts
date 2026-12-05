@@ -11,7 +11,7 @@ const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')
 const hours = (m: number) => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
 
 export interface BundleLimits {
-  // the vehicle block's maximum duration (planning range.minBlockDuration.ceiling)
+  // the vehicle block's maximum duration (planning maxBlockDurationMinutes)
   maxSpan:            number
   // one driver runs the whole group without a break (crew maxContinuousDrivingMinutes)
   maxContinuousDriving: number

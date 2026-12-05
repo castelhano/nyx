@@ -42,6 +42,7 @@ interface SettingsView { settings: PlanningSettings; isCustom: boolean; inherite
 interface Params {
   start:     'current' | 'scratch'
   direction: 'balanced' | 'fleet' | 'km'
+  stopAfter: 'line' | 'family' | 'terminal' | 'complete' | 'optimize'
 }
 
 // VehicleSolverSummary (apps/api/.../vehicle-solver/vehicle-solver.types.ts)
@@ -91,6 +92,15 @@ const DIRECTIONS: { value: Params['direction']; label: string }[] = [
   { value: 'balanced', label: 'Equilibrado' },
   { value: 'fleet',    label: 'Menor frota' },
   { value: 'km',       label: 'Menor km' },
+]
+
+// where a construction from scratch stops — the stages build on each other
+const STOP_AFTER: { value: Params['stopAfter']; label: string }[] = [
+  { value: 'optimize', label: 'Otimizar (completo)' },
+  { value: 'line',     label: 'Corte por linha' },
+  { value: 'family',   label: 'Corte por família' },
+  { value: 'terminal', label: 'Corte por terminal' },
+  { value: 'complete', label: 'Corte completo' },
 ]
 
 const fmtClock = (ms: number) => {
@@ -176,7 +186,7 @@ export function OptimizeModal({ planId, initialTab, job, lockedCount, onJobChang
   const isCustom = !!settingsView?.isCustom
 
   // ── generation ──
-  const [params, setParams]         = useState<Params>({ start: 'current', direction: 'balanced', ...job?.params })
+  const [params, setParams]         = useState<Params>({ start: 'current', direction: 'balanced', stopAfter: 'optimize', ...job?.params })
   const [jobId, setJobId]           = useState<string | null>(job?.jobId ?? null)
   const [running, setRunning]       = useState(job?.running ?? false)
   const [proposal, setProposal]     = useState<{ index: number; summary: Summary } | null>(null)
@@ -416,6 +426,21 @@ export function OptimizeModal({ planId, initialTab, job, lockedCount, onJobChang
                   </span>
                 </label>
               </div>
+              {params.start === 'scratch' && (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-3">
+                    <span className="text-muted-foreground">Parar após</span>
+                    <Select value={params.stopAfter} onChange={e => setParams(p => ({ ...p, stopAfter: e.target.value as Params['stopAfter'] }))} size="sm" wrapperClassName="w-48">
+                      {STOP_AFTER.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
+                    </Select>
+                  </div>
+                  <span className="block text-xs text-muted-foreground">
+                    O corte monta os carros por linha; depois junta linhas da mesma família e linhas que se encontram no mesmo terminal.
+                    O corte completo remonta todas as viagens de uma vez e permite que um carro passe para outra linha.
+                    Em todos, uma troca de linha só entra quando economiza carro. Parar num corte mostra esse resultado sem otimizar.
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-3">
                 <span className="text-muted-foreground">Direção</span>
                 <Select value={params.direction} onChange={e => setParams(p => ({ ...p, direction: e.target.value as Params['direction'] }))} size="sm" wrapperClassName="w-48">

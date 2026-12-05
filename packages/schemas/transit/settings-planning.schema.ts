@@ -5,8 +5,8 @@ import { VEHICLE_TYPES } from './vehicle-type'
 // Banded reward — value maps to [0,1] via floor/idealMin/idealMax/ceiling, weighted
 // by `modifier` in the score's weighted average. Used both for criteria with a fixed
 // universal acceptable range (lineTransfer, deadrunRatio...) and for criteria
-// expressed as a self-contained ratio/coefficient of variation (distributionVariance,
-// preferredVehicleType) — see docs/proposal/vehicle_plan_score_formula_v1.md §4.3.
+// expressed as a self-contained ratio/coefficient of variation (preferredVehicleType,
+// the line's distributionVariance) — see docs/proposal/vehicle_plan_score_formula_v1.md §4.3.
 export const rangeCriterionSchema = z.object({
   active:   z.boolean(),
   modifier: z.number().min(0).max(100),
@@ -27,28 +27,31 @@ export const anchoredCriterionSchema = z.object({
   weight:              z.number().min(0),
 })
 
+// Defaults measured with the vehicle solver on real plans (weekday, Saturday, Sunday). The
+// solver never trades a vehicle for any of them (VehicleImprover: the fleet comes first) — they
+// rank the proposals of the same fleet.
 const rangeDefault = {
-  lineTransfer:         { active: true, modifier: 15, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 4   },
+  // line transfers per 100 trips, over the whole plan — the ceiling must stay above what a
+  // construction reaches (≈ 6 on a weekday): past it the criterion bottoms out and transfers
+  // become free
+  lineTransfer:         { active: true, modifier: 50, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 4   },
   deadrunRatio:         { active: true, modifier: 15, floor: 0,   idealMin: 0,   idealMax: 10,  ceiling: 25  },
-  minBlockDuration:     { active: true, modifier: 8,  floor: 180, idealMin: 420, idealMax: 900, ceiling: 1080 },
-  // coefficient of variation of block duration (%) — replaces the old flat stdDev
-  distributionVariance: { active: true, modifier: 20, floor: 0,   idealMin: 0,   idealMax: 20,  ceiling: 60  },
   // % of the trips of lines with a preferred vehicle type (TransitLine.vehicleTypes) running
   // in another type — the required type is a hard rule of the solver, not a criterion
-  preferredVehicleType: { active: true, modifier: 10, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 30  },
+  preferredVehicleType: { active: true, modifier: 30, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 35  },
   // largest gap (p.p.) between an operator's share of the fleet and its ScopeOperator.share,
   // among the operators with a share (normalized over them), the share taken as the closest split
   // in whole vehicles — docs/architecture/transit/solver.md
-  operatorShareFleet:   { active: true, modifier: 20, floor: 0,   idealMin: 0,   idealMax: 2,   ceiling: 10  },
+  operatorShareFleet:   { active: true, modifier: 35, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 3   },
   // same, over productive km (deadrun km would otherwise buy a closer split)
-  operatorShareKm:      { active: true, modifier: 10, floor: 0,   idealMin: 0,   idealMax: 3,   ceiling: 15  },
+  operatorShareKm:      { active: true, modifier: 20, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 2   },
 }
 
 const anchoredDefault = {
   // realized totalKm / theoretical minimum (= sum of trip km, deadrun zero)
-  totalKm:    { active: true, idealMaxOverPercent: 10, ceilingOverPercent: 40, weight: 15 },
+  totalKm:    { active: true, idealMaxOverPercent: 8,  ceilingOverPercent: 30, weight: 40 },
   // realized fleetCount / theoretical minimum (peak vehicle requirement)
-  fleetUsage: { active: true, idealMaxOverPercent: 5,  ceilingOverPercent: 30, weight: 30 },
+  fleetUsage: { active: true, idealMaxOverPercent: 0,  ceilingOverPercent: 20, weight: 120 },
 }
 
 // Criteria scoped to a single line's own operation — never influenced by
@@ -82,6 +85,9 @@ export const planningSettingsSchema = withMeta(z.object({
   // "Consistir linha da empresa" — a hard rule of the vehicle solver: a block only goes to an
   // empresa that operates every line of its trips (LineOperator; a line with none: any)
   restrictToBranchLines:    z.boolean().default(false),
+  // a vehicle block's longest span, first departure to last arrival — a hard rule of the vehicle
+  // solver and of trip groups (minutes)
+  maxBlockDurationMinutes:  z.number().int().min(60).max(1440).default(1080),
   stopNoImprovementMinutes: z.number().int().min(1).max(1440).default(10),
   stopMaxTotalMinutes:      z.number().int().min(1).max(4320).default(240),
 
@@ -91,8 +97,6 @@ export const planningSettingsSchema = withMeta(z.object({
   range: z.object({
     lineTransfer:         rangeCriterionSchema,
     deadrunRatio:         rangeCriterionSchema,
-    minBlockDuration:     rangeCriterionSchema,
-    distributionVariance: rangeCriterionSchema,
     // own defaults: settings stored before these criteria existed still parse
     preferredVehicleType: rangeCriterionSchema.default(rangeDefault.preferredVehicleType),
     operatorShareFleet:   rangeCriterionSchema.default(rangeDefault.operatorShareFleet),

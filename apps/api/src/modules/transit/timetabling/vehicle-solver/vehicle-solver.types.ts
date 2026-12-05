@@ -9,9 +9,12 @@ export interface VehicleSolverParams {
   // construction (after a settings change, or to get away from the current structure)
   start:     'current' | 'scratch'
   direction: 'balanced' | 'fleet' | 'km'
+  // scratch only: the construction stops after this stage (line, family, terminal, complete — see
+  // coverChains) and nothing is searched; optimize: the complete construction, then the search
+  stopAfter: 'line' | 'family' | 'terminal' | 'complete' | 'optimize'
 }
 
-export const DEFAULT_VEHICLE_SOLVER_PARAMS: VehicleSolverParams = { start: 'current', direction: 'balanced' }
+export const DEFAULT_VEHICLE_SOLVER_PARAMS: VehicleSolverParams = { start: 'current', direction: 'balanced', stopAfter: 'optimize' }
 
 // where the search started — "Melhorias" count from here
 export interface VehicleSolverStart {

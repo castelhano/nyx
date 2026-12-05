@@ -335,6 +335,25 @@ export default function TransitSettingsPage() {
           </div>
           <div className="flex items-center justify-between gap-6 px-4 py-3">
             <div>
+              <p className="text-sm font-medium">Distância de Mesmo Local</p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Localidades até essa distância pela matriz contam como o mesmo local (ex.: duas plataformas de um terminal): o carro segue de uma para a outra sem deslocamento. Zero desliga.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <NumberInput
+                value={general?.sameLocalityMaxKm ?? 0.3}
+                onChange={(v) => setGeneral((prev) => prev ? { ...prev, sameLocalityMaxKm: v } : null)}
+                min={0}
+                max={2}
+                step={0.1}
+                disabled={!general}
+              />
+              <span className="text-sm text-muted-foreground w-6">km</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-6 px-4 py-3">
+            <div>
               <p className="text-sm font-medium">Buscas em Paralelo do Otimizador</p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Máximo de buscas simultâneas por geração (uma thread cada). Mais buscas dão um resultado mais estável no mesmo tempo, com mais uso de CPU. Nunca passa dos núcleos do servidor menos um.

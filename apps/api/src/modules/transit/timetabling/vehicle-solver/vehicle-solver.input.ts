@@ -32,7 +32,7 @@ export async function loadVehicleSolverInput(
   if (!plan) throw new NotFoundException('VehiclePlan not found')
 
   const general = await generalConfig.get()
-  const lineSelect = { select: { code: true, metrics: true, vehicleTypes: true } } as const
+  const lineSelect = { select: { code: true, metrics: true, vehicleTypes: true, parentLineId: true } } as const
   const [tripRows, blockRows, matrixRows, depotRows, standRows, noLineChangeRows, intervalType, operatorRows] = await Promise.all([
     prisma.transitTrip.findMany({
       where:  { vehiclePlanId: planId },
@@ -126,6 +126,10 @@ export async function loadVehicleSolverInput(
   const planTrips = tripRows.map(t => ({ departureMinutes: t.departureMinutes, arrivalMinutes: t.arrivalMinutes }))
   const input: VehicleSolverInput = {
     settings, reportSettings, trips, locked, seed, start: params.start, planTrips, matrix, depots,
+    // the search always runs from the plan's blocks: stopping early is for a construction only
+    stopAfter:  params.start === 'scratch' ? params.stopAfter : 'optimize',
+    sameLocalityMaxKm: general.sameLocalityMaxKm,
+    lineFamily: Object.fromEntries(tripRows.map(t => [t.route.lineId, t.route.line.parentLineId ?? t.route.lineId])),
     operators: plan.scope.operators.map(o => o.branchId),
     shares,
     interval:        intervalType ? { min: intervalType.minMinutes ?? 0, max: intervalType.maxMinutes ?? Infinity } : null,

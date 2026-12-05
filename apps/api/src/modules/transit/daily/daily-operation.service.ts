@@ -15,7 +15,7 @@ import { computeCrewPlan } from '../timetabling/crew-plan/crew-scoring.calc'
 import { loadCrewBranchRules } from '../timetabling/crew-plan/crew-branch-rules'
 import { loadCrewWalk } from '../timetabling/crew-plan/crew-walk'
 import { canonicalJson } from '../timetabling/crew-plan/crew-plan.service'
-import { defaultIntervalMaxMinutes } from '../timetabling/vehicle-plan/block-issues.utils'
+import { defaultIntervalMaxMinutes, samePlaceRule } from '../timetabling/vehicle-plan/block-issues.utils'
 import { addDays, dayOf, fromToday, localToday, parseStartDate, toDbDate, type Day } from '../timetabling/plan-validity'
 import { systemAbsenceTypeId } from '../crew/crew-absence-type/system-types'
 import { materializeDay } from './daily-materialize'
@@ -444,7 +444,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
     const day = dayOf(op.date)
     const sources = op.sources as unknown as DailySource[]
 
-    const [settings, relief, duties, blocks, events, maxStand] = await Promise.all([
+    const [settings, relief, duties, blocks, events, maxStand, samePlace] = await Promise.all([
       this.crewConfig.get(op.scopeId),
       loadDailyRelief(this.prisma, id),
       this.prisma.dailyDuty.findMany({
@@ -461,6 +461,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
       }),
       this.prisma.dailyBlockEvent.findMany({ where: { dailyOperationId: id } }),
       defaultIntervalMaxMinutes(this.prisma, this.generalConfig),
+      samePlaceRule(this.prisma, this.generalConfig),
     ])
 
     const intervalTypeIds = [...new Set(duties.flatMap(d => d.activities.map(a => a.intervalTypeId)).filter((x): x is string => !!x))]
@@ -589,6 +590,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
           maxStandMinutes: maxStand,
           bundleSizes,
           lineOperators: branchRules.lineOperators,
+          samePlace,
         })
         const issues: (typeof planIssues[number] | DailyIssue)[] = [...planIssues, ...(blockDayIssues.get(b.id) ?? [])]
         count(issues)

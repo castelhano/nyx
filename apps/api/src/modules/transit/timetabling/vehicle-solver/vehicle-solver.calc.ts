@@ -1,7 +1,8 @@
 import { VEHICLE_TYPES, validateBlock, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
 import { buildAggregateFromPersisted, type BlockAggregate } from '../vehicle-plan/scoring/block-aggregate'
 import { PlanScoreState, type OperatorShares } from '../vehicle-plan/scoring/plan-scoring.calc'
-import type { DeadrunKind, ProposalBlock, VehicleSolverSummary } from './vehicle-solver.types'
+import type { DeadrunKind, ProposalBlock, VehicleSolverParams, VehicleSolverSummary } from './vehicle-solver.types'
+import { coverChains } from './vehicle-solver.cover'
 
 // Vehicle solver — the model and the construction (pure, no Prisma). See
 // docs/architecture/transit/solver.md.
@@ -115,6 +116,13 @@ export interface VehicleSolverInput {
   // empty with start: scratch
   seed:      SeedBlock[]
   start:     'current' | 'scratch'
+  // the construction's last stage (scratch only); 'optimize': the whole construction, then the search
+  stopAfter: VehicleSolverParams['stopAfter']
+  // lineId → its family: the parent line's id (parentLineId), else its own
+  lineFamily: Record<string, string>
+  // two localities this close by the matrix (km) are one place: no displacement between them
+  // (general sameLocalityMaxKm; 0: only the same locality)
+  sameLocalityMaxKm: number
   // every trip of the plan, locked ones included (the fleet floor)
   planTrips: { departureMinutes: number; arrivalMinutes: number }[]
   matrix:    Record<string, { minutes: number; km: number }>
@@ -205,7 +213,7 @@ export class VehicleModel {
     this.depotById = new Map(input.depots.map(d => [d.id, d]))
     for (const [key, e] of Object.entries(input.matrix)) this.matrixKm[key] = e.km
     this.minLayover = input.settings.minLayoverMinutes
-    this.maxSpan    = input.settings.range.minBlockDuration.ceiling
+    this.maxSpan    = input.settings.maxBlockDurationMinutes
     this.branches   = input.operators.length ? input.operators : [null]
     for (const b of this.branches) {
       this.depotsByBranch.set(b, input.depots.filter(d => !b || !d.operators.length || d.operators.includes(b)))
@@ -218,6 +226,14 @@ export class VehicleModel {
         if (units[i - 1].dest === units[i].origin) this.keptLinks.add(link)
       }
     }
+  }
+
+  // the same place: the same locality, or one within sameLocalityMaxKm by the matrix (two
+  // platforms of a terminal) — the vehicle goes on without a displacement
+  samePlace(from: string, to: string): boolean {
+    if (from === to) return true
+    const km = this.input.sameLocalityMaxKm
+    return km > 0 && (this.input.matrix[`${from}:${to}`]?.km ?? Infinity) <= km
   }
 
   edge(from: string, to: string): Edge | null {
@@ -252,15 +268,23 @@ export class VehicleModel {
     return !!d && (!branchId || !d.operators.length || d.operators.includes(branchId))
   }
 
-  // `cur` can be the next trip of a vehicle that just ran `prev` — through some depot when the
-  // stop between them can't stay where it is (the block's depot is checked when materialized)
-  canFollow(prev: SolverTrip, cur: SolverTrip): boolean {
+  // `cur` can be the next trip of a vehicle that just ran `prev` — through one of `depots` when
+  // the stop between them can't stay where it is (the block's depot is checked when materialized)
+  canFollow(prev: SolverTrip, cur: SolverTrip, depots: SolverDepot[] = this.input.depots): boolean {
     if (prev.bundle?.toDepot || cur.bundle?.fromDepot) return false // the group ends / starts its block
-    if (this.viaDepotOnly(prev, cur)) return this.input.depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+    if (this.viaDepotOnly(prev, cur)) return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
     const stand = this.standMinutes(prev, cur)
     if (stand == null) return false
     if (stand < this.input.standThreshold || prev.standAtDest || cur.standAtOrigin) return true
-    return this.input.depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+    return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+  }
+
+  // the depots a block running these trips may use: those of the operators that run all its lines
+  depotsForTrips(trips: SolverTrip[]): SolverDepot[] {
+    const branches = this.lineBranches(trips)
+    if (!branches) return this.input.depots
+    const ids = new Set([...branches].flatMap(b => this.depotsFor(b).map(d => d.id)))
+    return this.input.depots.filter(d => ids.has(d.id))
   }
 
   // `cur` runs another line than the one `prev` arrived on, where that route keeps its passengers
@@ -276,6 +300,11 @@ export class VehicleModel {
     if (prev.dest === cur.origin) {
       const stop = cur.dep - prev.arr
       return stop >= this.minLayover || (stop >= 0 && this.keptLinks.has(`${prev.id}>${cur.id}`)) ? stop : null
+    }
+    // another locality of the same place: the layover has to cover the way between them too
+    if (this.samePlace(prev.dest, cur.origin)) {
+      const stop = cur.dep - prev.arr
+      return stop >= Math.max(this.minLayover, this.edge(prev.dest, cur.origin)!.minutes) ? stop : null
     }
     const e = this.edge(prev.dest, cur.origin)
     if (!e) return null
@@ -362,7 +391,7 @@ export class VehicleModel {
       // stands where it may: at the next trip's origin (displacing first) or, when only the
       // arrival allows it, at the arrival (displacing at the end)
       let standFrom = prev.arr, standTo = cur.dep
-      if (prev.dest !== cur.origin) {
+      if (!this.samePlace(prev.dest, cur.origin)) {
         const e = this.edge(prev.dest, cur.origin)!
         if (long && !cur.standAtOrigin) {
           standTo = cur.dep - DEADRUN_GAP - e.minutes
@@ -435,42 +464,6 @@ export class VehicleModel {
 export class SolverError extends Error {}
 
 const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
-
-// Trips by departure, each to the open chain it fits best (shortest wait, no displacement,
-// same line, no narrowing of the vehicle types), else a new chain — the classic greedy for the
-// fleet floor. A chain never spans beyond the block duration's ceiling and keeps a common
-// vehicle type; a trip that would restrict a chain's types (or a restricted chain taking a trip
-// that isn't) costs more, so the few restricted trips tend to stay among themselves instead of
-// tying many vehicles to a scarce type.
-function buildChains(model: VehicleModel, from: SolverTrip[] = model.input.trips): SolverTrip[][] {
-  const chains: { trips: SolverTrip[]; types: Set<VehicleTypeValue> | null; branches: Set<string> | null }[] = []
-  const trips = [...from].sort((a, b) => a.dep - b.dep || a.arr - b.arr)
-  for (const t of trips) {
-    let best: (typeof chains)[number] | null = null
-    let bestCost = Infinity
-    for (const c of chains) {
-      const last = c.trips[c.trips.length - 1]
-      if (!model.canFollow(last, t)) continue
-      if (t.arr - c.trips[0].dep > model.maxSpan) continue
-      if (t.allowed && c.types && !t.allowed.some(v => c.types!.has(v))) continue
-      const tBranches = model.lineBranches([t])
-      if (tBranches && c.branches && ![...tBranches].some(b => c.branches!.has(b))) continue
-      const displace = last.dest !== t.origin ? (model.edge(last.dest, t.origin)?.minutes ?? 0) + 10 : 0
-      const narrows  = !!t.allowed !== !!c.types || (t.allowed && c.types && t.allowed.length !== c.types.size)
-      const cost = t.dep - last.arr + displace + (last.lineId !== t.lineId ? 20 : 0) + (narrows ? 120 : 0)
-      if (cost < bestCost) { best = c; bestCost = cost }
-    }
-    if (best) {
-      best.trips.push(t)
-      if (t.allowed) best.types = new Set(best.types ? t.allowed.filter(v => best.types!.has(v)) : t.allowed)
-      const tBranches = model.lineBranches([t])
-      if (tBranches) best.branches = new Set(best.branches ? [...tBranches].filter(b => best.branches!.has(b)) : tBranches)
-    } else {
-      chains.push({ trips: [t], types: t.allowed ? new Set(t.allowed) : null, branches: model.lineBranches([t]) })
-    }
-  }
-  return chains.map(c => c.trips)
-}
 
 // operator, depot and type per chain: the operator furthest below its share target (when the
 // Scope has shares), else the cheapest placement. `placed`: blocks already there (they hold
@@ -560,7 +553,7 @@ function seedBlocks(model: VehicleModel): { blocks: WorkBlock[]; brokenLinks: st
     }
   }
   const loose = model.input.trips.filter(t => !covered.has(t.id))
-  if (loose.length) blocks.push(...placeChains(model, buildChains(model, loose), blocks))
+  if (loose.length) blocks.push(...placeChains(model, coverChains(model, 'complete', loose), blocks))
   return { blocks, brokenLinks }
 }
 
@@ -570,8 +563,15 @@ export function rawScoreOf(model: VehicleModel, blocks: WorkBlock[]): number {
   return state.rawScore()
 }
 
+// what ranks the proposals of a generation's searches: the fewest vehicles, then the raw score
+// (in [-1, 1], so a vehicle always outweighs it) — see VehicleImprover
+export function rankOf(model: VehicleModel, blocks: WorkBlock[]): number {
+  return rawScoreOf(model, blocks) - 10 * blocks.length
+}
+
 // The first proposal and where it came from: the plan's blocks (start: current), else the
-// greedy construction — also when the plan has no blocks to rebuild or one of them can't be placed
+// construction by line (coverChains, up to stopAfter) — also when the plan has no blocks to
+// rebuild or one of them can't be placed
 export function constructBlocks(model: VehicleModel): { blocks: WorkBlock[]; from: 'current' | 'construction'; brokenLinks: string[]; fallback: string | null } {
   const { start, seed, trips } = model.input
   if (!trips.length) return { blocks: [], from: 'construction', brokenLinks: [], fallback: null }
@@ -581,7 +581,8 @@ export function constructBlocks(model: VehicleModel): { blocks: WorkBlock[]; fro
     if (typeof seeded !== 'string') return { ...seeded, from: 'current', fallback: null }
     fallback = seeded
   }
-  return { blocks: placeChains(model, buildChains(model)), from: 'construction', brokenLinks: [], fallback }
+  const stage = model.input.stopAfter === 'optimize' ? 'complete' : model.input.stopAfter
+  return { blocks: placeChains(model, coverChains(model, stage)), from: 'construction', brokenLinks: [], fallback }
 }
 
 // ── output ───────────────────────────────────────────────────────────────────
@@ -612,6 +613,7 @@ export function blockHasIssues(model: VehicleModel, b: WorkBlock): boolean {
     trips: b.trips.flatMap(expand).map(t => ({ departureMinutes: t.dep, arrivalMinutes: t.arr, originLocalityId: t.origin, destinationLocalityId: t.dest })),
     deadruns: b.rows.deadruns, intervals: b.rows.intervals,
     maxStandMinutes: model.input.maxStandMinutes,
+    samePlace: (from, to) => model.samePlace(from, to),
   }).length > 0
 }
 

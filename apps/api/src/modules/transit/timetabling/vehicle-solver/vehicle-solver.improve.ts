@@ -10,13 +10,16 @@ import type { Capacity, SolverTrip, VehicleModel, WorkBlock } from './vehicle-so
 //  - swap:     two blocks exchange a trip;
 //  - tail:     two blocks exchange everything after a point in time;
 //  - merge:    two blocks become one (one vehicle less);
-//  - split:    a block becomes two;
 //  - depot:    a block moves to another depot of its operator;
 //  - operator: a block goes to another operator (and a depot of it).
 // Every block a move builds keeps the hard rules (VehicleModel.place); a move that breaks one
-// is dropped. Acceptance is simulated annealing — better always, worse with probability
-// exp(Δ/T), T calibrated on the first worsening moves (their median) — in cycles: T cools down over a cycle,
-// then the search goes back to the best blocks found and starts a cooler cycle.
+// is dropped. The fleet comes first: no criterion pays for a vehicle — a move that adds one is
+// never taken, one that saves one always is, and the best blocks are the fewest vehicles, then
+// the best score (the plan's blocks may start with more, see seedBlocks: a link that breaks a hard
+// rule costs a vehicle). Among moves that keep the fleet, acceptance is simulated annealing —
+// better always, worse with probability exp(Δ/T), T calibrated on the first worsening moves (their
+// median) — in cycles: T cools down over a cycle, then the search goes back to the best blocks
+// found and starts a cooler cycle.
 
 // how a typical (median) worsening move is accepted at the start — calibrates the temperature.
 // Tiny on purpose: most moves touch 1/n of a per-block mean and worsening moves far outnumber
@@ -57,6 +60,7 @@ export class VehicleImprover {
   readonly stats: Record<string, { tried: number; built: number; accepted: number }> = {}
   lastImprovementAt = this.startedAt
   bestScore:   number
+  bestFleet:   number
   private best: WorkBlock[]
   current: number
   temperature: number | null = null
@@ -77,6 +81,7 @@ export class VehicleImprover {
     this.cap   = model.newCapacity()
     for (const b of initial) this.insert(b)
     this.current = this.bestScore = this.state.rawScore()
+    this.bestFleet = this.blocks.length
     this.best = [...this.blocks]
   }
 
@@ -99,12 +104,17 @@ export class VehicleImprover {
     if (this.temperature != null && Date.now() - this.cycleStart >= this.cycleMs) this.nextCycle(Date.now())
 
     const r = this.random()
-    const kind = r < 0.28 ? 'relocate' : r < 0.43 ? 'swap' : r < 0.63 ? 'tail' : r < 0.80 ? 'merge' : r < 0.88 ? 'split' : r < 0.94 ? 'depot' : 'operator'
+    const kind = r < 0.30 ? 'relocate' : r < 0.46 ? 'swap' : r < 0.68 ? 'tail' : r < 0.88 ? 'merge' : r < 0.94 ? 'depot' : 'operator'
     const stat = this.stats[kind] ??= { tried: 0, built: 0, accepted: 0 }
     stat.tried++
     const move = this[kind]()
     if (!move) return
     stat.built++
+    const fleetDelta = move.added.length - move.removed.length
+    if (fleetDelta > 0) {
+      this.unstage(move)
+      return
+    }
 
     // the move already holds its capacity (stage); the score decides whether it stays
     for (const b of move.removed) this.state.remove(b.agg)
@@ -112,7 +122,7 @@ export class VehicleImprover {
     const score = this.state.rawScore()
     const delta = score - this.current
 
-    if (!this.accept(delta)) {
+    if (fleetDelta === 0 && !this.accept(delta)) {
       for (const b of move.added)   this.state.remove(b.agg)
       for (const b of move.removed) this.state.add(b.agg)
       this.unstage(move)
@@ -123,7 +133,9 @@ export class VehicleImprover {
     for (const b of move.added)   this.push(b)
     this.current = score
     if (++this.accepted % RESYNC_EVERY === 0) this.resync()
-    if (this.current > this.bestScore + 1e-12) {
+    const fleet = this.blocks.length
+    if (fleet < this.bestFleet || (fleet === this.bestFleet && this.current > this.bestScore + 1e-12)) {
+      this.bestFleet = fleet
       this.bestScore = this.current
       this.best = [...this.blocks]
       this.improvements++
@@ -329,16 +341,6 @@ export class VehicleImprover {
     // the bigger block's operator and depot
     const keep = a.trips.length >= b.trips.length ? a : b
     return this.stage([a, b], [{ trips, branchId: keep.branchId, depotId: keep.depotId }])
-  }
-
-  private split(): Move | null {
-    const a = this.pick()
-    if (a.trips.length < 2) return null
-    const i = 1 + this.int(a.trips.length - 1)
-    return this.stage([a], [
-      { trips: a.trips.slice(0, i), branchId: a.branchId, depotId: a.depotId },
-      { trips: a.trips.slice(i),    branchId: a.branchId },
-    ])
   }
 
   private depot(): Move | null {
