@@ -213,6 +213,9 @@ export function minCostCover(n: number, arcs: Arc[]): number[] {
     while (heap.size) {
       const [d, u] = heap.pop()
       if (d > dist[u]) continue
+      // the sink settled: the rest only could get farther — the potentials below take dist[T]
+      // for whatever isn't settled, which keeps every reduced cost non-negative
+      if (u === T) break
       for (let e = head[u]; e >= 0; e = nextEdge[e]) {
         if (!cap[e]) continue
         const v = to[e]
