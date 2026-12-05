@@ -8,14 +8,15 @@
 ## Alto
 [ ] Ao carregar um OSO no planejamento, incluir altomaticamente retornos reservados quando for eficiente
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
-[ ] Revisar keybind, casos de tecla aparentemente presa (F10)
 [ ] Edição da escala diária
+
 ## Medio
+[ ] Revisar keybind, casos de tecla aparentemente presa (F10)
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
-[ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
-[ ] Afastamento sem data de retorno (INSS), ação de desligar funcionário, situação/filtro na lista de operadores (CSV respeitando filtros) e PDF do resumo do quadro para o RH — plano: `docs/proposal/brainchild/plan_crew_leave_termination_v1.md`
+[ ] Afastamento sem data de retorno (INSS), ação de desligar funcionário, situação/filtro na lista de operadores (CSV respeitando filtros) e PDF do resumo do quadro para o RH — plano: `docs/proposal/misfits/plan_crew_leave_termination_v1.md`
 
 ## Baixo
+[ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
 [ ] Separar conceito de preparo e conclusao de servico
 [-] Unificar metodo de geração de CSV entre listpages (fragmentado em cada pagina hoje)
 
