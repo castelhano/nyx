@@ -12,9 +12,8 @@ Globus (by Praxio) is the operation's ERP: registers of lines, localities, vehic
 | Flow | Direction | How | Status |
 |---|---|---|---|
 | Codes of lines, localities and events (`externalCodes.GLOBUS`) | nyx → Globus | Kept in nyx (`packages/schemas/transit/plan-export/external-system.ts`); localities in [mappings/localities.csv](mappings/localities.csv) | Localities mapped (2026-12-03), not loaded yet |
-| Staff: new crew, status, termination, shift ([employees.md](employees.md)) | Globus → nyx | SQL over the Oracle connection | Mapped (2026-12-03), not synced |
+| Staff: new crew, status, termination, shift ([employee-sync.md](employee-sync.md)) | Globus → nyx | API module over the Oracle connection, on demand from the crew list | Implemented (2026-12-04) |
 | Ad hoc queries (checks, comparisons with nyx) | Globus → nyx | SQL over the Oracle connection | Access working (2026-12-03) |
-| Automated reads into nyx | Globus → nyx | API module over the Oracle connection | Not started |
 
 Nothing is written to Globus through the database: the user is read-only, and changes are made in Globus itself.
 

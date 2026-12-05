@@ -108,6 +108,8 @@ nyx `TERMINATED` while Globus is `A`/`F` with **no newer admission** (terminated
 
 **Audit:** every applied change is an `EmployeeChange` with origin `SYNC` and the user who confirmed it.
 
+**Applying:** the apply reads the source again and redoes the comparison; only the chosen items whose data is the same as in the preview are written (the others come back as "mudou, consulte de novo"). Each item runs in its own transaction, so one error doesn't stop the rest. Reading needs `read` on `CrewMember`; applying needs `update` on `CrewMember` and `Employee` (plus `create` when there are new ones), and every branch must be in the user's reach.
+
 ---
 
 ## Normalization
