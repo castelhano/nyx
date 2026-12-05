@@ -468,17 +468,20 @@ export function LineScheduleGeneratorModal({
   )
 
   // candidate localities for the override select — real stops shared by every
-  // member of that direction's group, so any pick still makes a valid delta
+  // member of that direction's group, so any pick still makes a valid delta.
+  // A member's final stop is left out: the trip ends there, nothing to interleave.
   const deltaCandidatesByDirection = useMemo(() => {
     const m = new Map<Direction, string[]>()
     for (const group of detectedDeltaGroups) {
-      const stopSets = group.lineIds.map(lineId => new Set(
+      const realStops = group.lineIds.map(lineId =>
         (legsByLineDirection.get(lineId)?.[group.direction] ?? [])
           .filter(l => l.localityId != null)
+          .sort((a, b) => a.sequence - b.sequence)
           .map(l => l.localityId as string),
-      ))
-      const [first, ...rest] = stopSets
-      const shared = first ? [...first].filter(id => rest.every(s => s.has(id))) : []
+      )
+      const finalStops = new Set(realStops.map(stops => stops[stops.length - 1]))
+      const [first, ...rest] = realStops.map(stops => new Set(stops))
+      const shared = first ? [...first].filter(id => !finalStops.has(id) && rest.every(s => s.has(id))) : []
       m.set(group.direction, shared)
     }
     return m

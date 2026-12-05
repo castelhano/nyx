@@ -59,7 +59,10 @@ export function commonPrefixLocality(routeA: RouteLegRef[], routeB: RouteLegRef[
   let j = 0
   let commonEnd: string | null = null
 
-  while (i < realA.length && j < realB.length && realA[i].localityId === realB[j].localityId) {
+  // A route's final stop is never a delta — when one route is a prefix of the
+  // other, the walk stops one short so the shared point is somewhere a rider
+  // can still board, not where one of the lines ends.
+  while (i < realA.length - 1 && j < realB.length - 1 && realA[i].localityId === realB[j].localityId) {
     commonEnd = realA[i].localityId
     i++
     j++
