@@ -1515,7 +1515,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
   }
 
   const handleTripTimingOp = useCallback((
-    op: 'grow' | 'shrink' | 'push' | 'pull' | 'growOnly' | 'shrinkOnly' | 'pushOnly' | 'pullOnly' | 'extendToNext',
+    op: 'grow' | 'shrink' | 'push' | 'pull' | 'growOnly' | 'shrinkOnly' | 'pushOnly' | 'pullOnly' | 'growStart' | 'shrinkStart' | 'extendToNext',
   ) => {
     if (!canEditGantt || !mergedPlottedData || !focusedSegId) return
 
@@ -1765,6 +1765,23 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       case 'pullOnly': {
         if (!makeRoomBefore()) return
         setMarked(marked.dep - 1, marked.arr - 1)
+        break
+      }
+      case 'growStart': {
+        // Start moves earlier, end stays put — the item grows from the front,
+        // so only the side before it needs room.
+        if (!makeRoomBefore()) return
+        setMarked(marked.dep - 1, marked.arr)
+        break
+      }
+      case 'shrinkStart': {
+        // Start moves later, end stays put — the gap before it only grows. A
+        // leading deadrun with no productive trip before it (access pull-out)
+        // tags along, same as in pull.
+        if (marked.arr - marked.dep <= 1) return
+        if (!prevProd && itemBefore?.kind === 'deadrun')
+          setDr((itemBefore as DItem).drId, itemBefore.dep + 1, itemBefore.arr + 1)
+        setMarked(marked.dep + 1, marked.arr)
         break
       }
       case 'extendToNext': {

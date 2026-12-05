@@ -106,7 +106,7 @@ interface UseVehiclePlanShortcutsParams {
   handleDistributeHeadway:     () => void
   handleFinalizePlan:          () => void
   handleRenumberBlocks:        () => void
-  handleTripTimingOp:          (op: 'grow' | 'shrink' | 'push' | 'pull' | 'growOnly' | 'shrinkOnly' | 'pushOnly' | 'pullOnly' | 'extendToNext') => void
+  handleTripTimingOp:          (op: 'grow' | 'shrink' | 'push' | 'pull' | 'growOnly' | 'shrinkOnly' | 'pushOnly' | 'pullOnly' | 'growStart' | 'shrinkStart' | 'extendToNext') => void
   discardBreaks:               (ids: string[]) => void
   handleCreateEmptyBlock:      () => void
 }
@@ -748,8 +748,10 @@ export function useVehiclePlanShortcuts({
   useShortcut('backspace',      () => handleTripTimingOp('pull'),      { desc: 'Puxar viagem (propaga)',                        icon: Icons.ArrowLeft,          origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
   useShortcut('shift++',        () => handleTripTimingOp('growOnly'),  { desc: 'Crescer viagem',                                icon: Icons.Plus,               origin: editOrigin, enabled: isTimingFocused, section: SEC_EDICAO })
   useShortcut('shift+-',        () => handleTripTimingOp('shrinkOnly'),{ desc: 'Encolher viagem',                               icon: Icons.MinusSquare,        origin: editOrigin, enabled: isTimingFocused, section: SEC_EDICAO })
-  useShortcut('shift+ ',        () => handleTripTimingOp('pushOnly'),  { desc: 'Empurrar só o início',                          icon: Icons.ArrowRightFromLine, origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
-  useShortcut('shift+backspace',() => handleTripTimingOp('pullOnly'),  { desc: 'Puxar só o início',                             icon: Icons.ArrowLeft,          origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
+  useShortcut('shift+ ',        () => handleTripTimingOp('pushOnly'),  { desc: 'Empurrar viagem',                               icon: Icons.ArrowRightFromLine, origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
+  useShortcut('shift+backspace',() => handleTripTimingOp('pullOnly'),  { desc: 'Puxar viagem',                                  icon: Icons.ArrowLeft,          origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
+  useShortcut('ctrl+shift+backspace', () => handleTripTimingOp('growStart'),   { desc: 'Antecipar início (mantém o fim)', icon: Icons.ArrowLeft,          origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
+  useShortcut('ctrl+shift+ ',         () => handleTripTimingOp('shrinkStart'), { desc: 'Atrasar início (mantém o fim)',   icon: Icons.ArrowRightFromLine, origin: editOrigin, enabled: isTimingFocused, preventDefault: true, section: SEC_EDICAO })
 
   // Extends the focused break up to the next item in the block (trip, deadrun or
   // another break), minus 1min, capped at its IntervalType.maxMinutes.
