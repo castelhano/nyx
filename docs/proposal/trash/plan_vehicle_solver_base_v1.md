@@ -502,6 +502,24 @@ desempatam propostas de mesma frota.
 - Os planos já aplicados não mudam. A nota deles é recalculada com o score novo e pode cair (trocas de
   linha passam a custar mais). Avisar antes.
 
+### 8.1 Cadastro a revisar antes de gerar em produção
+
+- **Troca de linha no destino das rotas de ida (`allowsLineChange`).** A migração de 28/11
+  (`route_locality_line_change`) desligou a troca no fim de toda rota de ida, exceto a F01. Em
+  variantes de sentido único isso barra junções que o planejamento faz e que economizam carro. Achado
+  no plano de teste `9d56baaf` (corte por família, 2026-12-05): a **206B ida** chega às 07:22 na
+  Est. Bispo A (B1014-001), e o carro seguinte sai às 07:36 dali mesmo como 206 volta; a troca estava
+  proibida e custava 1 carro. Liberada no cadastro do dev, o corte ganhou o carro.
+  - **Revisar em produção: 206B** (liberar a troca no destino da ida, como no dev).
+  - Revisar as outras variantes de sentido único (390, 308B, 206C, …): onde o carro segue
+    naturalmente como a linha da família no mesmo ponto, liberar a troca.
+  - Decisão: a regra continua no solver como está (sem exceção por família); o ajuste é no cadastro,
+    rota a rota.
+- **Teto de "Uso de Frota" (`fleetUsage.ceilingOverPercent`, escopo +20%).** Além do teto, a nota da
+  tela não muda com a frota (o solver não é afetado: decide pela frota primeiro). Ex.: plano
+  `9d56baaf`, 215 → 214 carros com frota/PVR 1,33, e a nota caiu 10 pontos (a troca de linha a mais).
+  Avaliar subir para +40% se a nota dos cortes intermediários precisar refletir a frota.
+
 ---
 
 ## 9. Ordem de implementação

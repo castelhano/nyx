@@ -427,32 +427,19 @@ export function OptimizeModal({ planId, initialTab, job, lockedCount, onJobChang
                 </label>
               </div>
               {params.start === 'scratch' && (
-                <div className="space-y-1">
-                  <div className="flex items-center gap-3">
-                    <span className="text-muted-foreground">Parar após</span>
-                    <Select value={params.stopAfter} onChange={e => setParams(p => ({ ...p, stopAfter: e.target.value as Params['stopAfter'] }))} size="sm" wrapperClassName="w-48">
-                      {STOP_AFTER.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
-                    </Select>
-                  </div>
-                  <span className="block text-xs text-muted-foreground">
-                    O corte monta os carros por linha; depois junta linhas da mesma família e linhas que se encontram no mesmo terminal.
-                    O corte completo remonta todas as viagens de uma vez e permite que um carro passe para outra linha.
-                    Em todos, uma troca de linha só entra quando economiza carro. Parar num corte mostra esse resultado sem otimizar.
-                  </span>
+                <div className="flex items-center gap-3">
+                  <span className="w-20 text-muted-foreground">Parar após</span>
+                  <Select value={params.stopAfter} onChange={e => setParams(p => ({ ...p, stopAfter: e.target.value as Params['stopAfter'] }))} size="sm" wrapperClassName="w-48">
+                    {STOP_AFTER.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
+                  </Select>
                 </div>
               )}
               <div className="flex items-center gap-3">
-                <span className="text-muted-foreground">Direção</span>
+                <span className="w-20 text-muted-foreground">Direção</span>
                 <Select value={params.direction} onChange={e => setParams(p => ({ ...p, direction: e.target.value as Params['direction'] }))} size="sm" wrapperClassName="w-48">
                   {DIRECTIONS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
                 </Select>
               </div>
-              <p className="text-xs text-muted-foreground">
-                O solver distribui todas as viagens do planejamento — de todas as linhas — em carros, decidindo empresa, garagem e tipo de veículo,
-                com as regras da aba Config, a participação das empresas no escopo, as garagens e capacidades cadastradas e os tipos de veículo das linhas.
-                O resultado substitui os carros deste planejamento{lockedCount ? ` — os travados (${lockedCount}) são mantidos` : ''}.
-                {jobId && ' Gerar novamente descarta o cenário atual.'}
-              </p>
             </div>
           )}
 
@@ -460,6 +447,12 @@ export function OptimizeModal({ planId, initialTab, job, lockedCount, onJobChang
             <div className="max-w-3xl space-y-5">
               {!jobId && !error && (
                 <p className="text-sm text-muted-foreground">Nenhum cenário gerado. Use o Painel para gerar uma proposta.</p>
+              )}
+              {jobId && running && !start && !error && (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Icons.Loader2 className="w-4 h-4 animate-spin" />
+                  {params.start === 'scratch' ? 'Montando o corte inicial…' : 'Preparando o ponto de partida…'}
+                </p>
               )}
               {jobId && start && (
                 <p className="text-xs text-muted-foreground">
@@ -493,7 +486,7 @@ export function OptimizeModal({ planId, initialTab, job, lockedCount, onJobChang
                   </thead>
                   <tbody className="divide-y divide-border/50">
                     <Row label="Nota"           current={baseline?.score}       next={s?.score} better="higher" />
-                    <Row label="Frota"          current={baseline?.fleetCount}  next={s?.fleetCount} />
+                    <Row label="Frota"          current={baseline?.fleetCount}  next={s?.fleetCount} better="lower" />
                     <Row label="Km ocioso"      current={baseline?.deadrunKm}   next={s?.deadrunKm} fmt={fmtKm} />
                     <Row label="Km total"       current={baseline?.totalKm}     next={s?.totalKm}   fmt={fmtKm} />
                     <Row label="Com pendências" current={baseline?.issueBlocks} next={s?.issueBlocks} />
