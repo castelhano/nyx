@@ -22,7 +22,8 @@ import { Stepper } from '@/components/ui/stepper'
 import { Badge } from '@/components/ui/badge'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { useTopbarActions } from '@/components/layout/topbar-actions-context'
-import { useShortcut } from '@/lib/keywatch'
+import { useShortcut, useFieldKeybinds } from '@/lib/keywatch'
+import { KeyHint } from '@/core/FieldRenderer'
 import { useToast } from '@/lib/toast-context'
 import { useConfirm } from '@/lib/confirm-context'
 import { apiFetch, getToken } from '@/lib/auth'
@@ -470,13 +471,68 @@ export default function VehiclePlanGoalPage() {
 
 // ── step 1: goal ─────────────────────────────────────────────────────────────
 
+// Ctrl+Shift+<key> focuses the field, as AutoForm does — only the letters the shortcut
+// convention lists as safe (docs/architecture/keyboard-shortcuts.md)
+const FIELD_KEYS = {
+  kind:                  { key: 'a', id: 'goal-kind' },
+  amount:                { key: 'c', id: 'goal-amount' },
+  kmMode:                { key: 'f', id: 'goal-km-mode' },
+  kmFrom:                { key: 'd', id: 'goal-km-from' },
+  kmTo:                  { key: 'e', id: 'goal-km-to' },
+  branchIds:             { key: 'o', id: 'goal-branches' },
+  lineIds:               { key: 'l', id: 'goal-lines' },
+  lockedLineIds:         { key: 'x', id: 'goal-locked-lines' },
+  maxCutPerBand:         { key: 'k', id: 'goal-max-per-band' },
+  maxHeadwayMinutes:     { key: 'g', id: 'goal-max-headway' },
+  useLinesWithoutDemand: { key: 's', id: 'goal-without-demand' },
+  fewestLines:           { key: 'y', id: 'goal-fewest-lines' },
+} as const
+
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1.5">
+    <label className="flex flex-col gap-1.5 min-w-0">
       <span className="text-sm font-medium">{label}</span>
       {children}
       {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
     </label>
+  )
+}
+
+// the key's hint inside a control that has no keybind prop of its own — clear of a number
+// input's spinner or a combobox's chevron
+function WithKeyHint({ k, children }: { k: string; children: React.ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <KeyHint k={k} className="right-8" />
+    </div>
+  )
+}
+
+// a switch boxed like the inputs beside it, so a row of fields lines up whatever their kind
+function ToggleField({ id, keybind, label, hint, checked, onToggle }: {
+  id: string; keybind: string; label: string; hint: string; checked: boolean; onToggle: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 min-w-0">
+      <span className="text-sm font-medium">{label}</span>
+      {/* the whole box toggles: the switch's own click (mouse or keyboard) bubbles up to it */}
+      <div onClick={onToggle} className="relative flex items-center gap-2.5 px-3 py-2 border border-input rounded-sm bg-input-bg cursor-pointer select-none hover:border-ring/60">
+        <Switch id={id} checked={checked} onToggle={() => {}} />
+        <span className="text-sm text-muted-foreground">{checked ? 'Sim' : 'Não'}</span>
+        <KeyHint k={keybind} />
+      </div>
+      <span className="text-xs text-muted-foreground">{hint}</span>
+    </div>
+  )
+}
+
+function FormSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <div className="grid gap-x-4 gap-y-4 items-start sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+    </section>
   )
 }
 
@@ -488,84 +544,105 @@ function GoalForm({ form, onChange, onSubmit, lineOptions, branchOptions }: {
   branchOptions: { id: string; label: string; secondary?: string }[]
 }) {
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => onChange({ ...form, [key]: value })
+  useFieldKeybinds(Object.values(FIELD_KEYS).map(f => ({ key: f.key, fieldId: f.id })), 'apps/web/src/app/transit/vehicle-plan/[id]/goal/page')
+  const K = FIELD_KEYS
   return (
-    <form id={FORM_ID} onSubmit={onSubmit} className="flex flex-col gap-4 rounded-lg border border-border p-4">
-      <div className="grid gap-4 md:grid-cols-5">
+    <form id={FORM_ID} onSubmit={onSubmit} className="flex flex-col gap-5 rounded-lg border border-border p-5 divide-y divide-border [&>*:not(:first-child)]:pt-5">
+      <FormSection title="Meta">
         <Field label="Meta" hint={kindHint(form.kind)}>
-          <Select value={form.kind} onChange={e => set('kind', e.target.value as GoalKind)}>
+          <Select autoFocus id={K.kind.id} keybind={K.kind.key} value={form.kind} onChange={e => set('kind', e.target.value as GoalKind)}>
             {(Object.keys(GOAL_KIND_LABEL) as GoalKind[]).map(k => <option key={k} value={k}>{GOAL_KIND_LABEL[k]}</option>)}
           </Select>
         </Field>
         {isFleetGoal(form.kind)
           ? (
             <Field label={form.kind === 'FLEET_REDUCE' ? 'Carros a reduzir' : 'Carros a aumentar'} hint="No pico do plano">
-              <Input type="number" min={1} max={500} step={1} value={form.amount}
-                onChange={e => set('amount', Math.max(1, Math.round(Number(e.target.value) || 1)))} />
+              <WithKeyHint k={K.amount.key}>
+                <Input id={K.amount.id} type="number" min={1} max={500} step={1} value={form.amount} className="w-full md:pr-16"
+                  onChange={e => set('amount', Math.max(1, Math.round(Number(e.target.value) || 1)))} />
+              </WithKeyHint>
             </Field>
           ) : (
             <Field label={form.kind === 'KM_REDUCE' ? '% de km a reduzir' : '% de km a aumentar'} hint="Da km produtiva do plano (ou das empresas)">
-              <Input type="number" min={0.5} max={100} step={0.5} value={form.amount}
-                onChange={e => set('amount', Math.min(100, Math.max(0.5, Number(e.target.value) || 0.5)))} />
+              <WithKeyHint k={K.amount.key}>
+                <Input id={K.amount.id} type="number" min={0.5} max={100} step={0.5} value={form.amount} className="w-full md:pr-16"
+                  onChange={e => set('amount', Math.min(100, Math.max(0.5, Number(e.target.value) || 0.5)))} />
+              </WithKeyHint>
             </Field>
           )}
-        <Field label="Empresas" hint="Vazio: o plano todo">
-          <MultiSelect value={form.branchIds} options={branchOptions} onChange={v => set('branchIds', v)} placeholder="Todas" />
-        </Field>
-        <Field label="Usar linhas sem demanda" hint="Só depois das linhas com demanda">
-          <div className="h-9 flex items-center">
-            <Switch checked={form.useLinesWithoutDemand} onToggle={() => set('useLinesWithoutDemand', !form.useLinesWithoutDemand)} />
-          </div>
-        </Field>
-        <Field
-          label="Concentrar em menos linhas"
-          hint={form.fewestLines
-            ? 'Cortes mais fundos em poucas linhas: menos linhas fora da OSO'
-            : 'Menor impacto por linha: cortes rasos espalhados em mais linhas'}
-        >
-          <div className="h-9 flex items-center">
-            <Switch checked={form.fewestLines} onToggle={() => set('fewestLines', !form.fewestLines)} />
-          </div>
-        </Field>
-      </div>
-      {!isFleetGoal(form.kind) && (
-        <div className="grid gap-4 md:grid-cols-4">
+        {!isFleetGoal(form.kind) && (
           <Field label="Faixa da meta de km" hint="Onde viagens podem ser tiradas ou acrescentadas — o pico do plano nunca sobe">
-            <Select value={form.kmMode} onChange={e => set('kmMode', e.target.value as GoalKmWindow['mode'])}>
+            <Select id={K.kmMode.id} keybind={K.kmMode.key} value={form.kmMode} onChange={e => set('kmMode', e.target.value as GoalKmWindow['mode'])}>
               <option value="ALL">Dia todo</option>
               <option value="OFF_PEAK">Fora do pico (antes das 05:30, 08:00–15:30, depois das 18:00)</option>
               <option value="RANGE">Entre horários</option>
             </Select>
           </Field>
-          {form.kmMode === 'RANGE' && (
-            <>
-              <Field label="De">
-                <Select value={String(form.kmFrom)} onChange={e => set('kmFrom', Number(e.target.value))}>
-                  {HALF_HOURS.slice(0, -1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
-                </Select>
-              </Field>
-              <Field label="Até">
-                <Select value={String(form.kmTo)} onChange={e => set('kmTo', Number(e.target.value))}>
-                  {HALF_HOURS.slice(1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
-                </Select>
-              </Field>
-            </>
-          )}
-        </div>
-      )}
-      <div className="grid gap-4 md:grid-cols-4">
+        )}
+        {!isFleetGoal(form.kind) && form.kmMode === 'RANGE' && (
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="De">
+              <Select id={K.kmFrom.id} keybind={K.kmFrom.key} value={String(form.kmFrom)} onChange={e => set('kmFrom', Number(e.target.value))}>
+                {HALF_HOURS.slice(0, -1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
+              </Select>
+            </Field>
+            <Field label="Até">
+              <Select id={K.kmTo.id} keybind={K.kmTo.key} value={String(form.kmTo)} onChange={e => set('kmTo', Number(e.target.value))}>
+                {HALF_HOURS.slice(1).map(h => <option key={h} value={h}>{hourToLabel(h)}</option>)}
+              </Select>
+            </Field>
+          </div>
+        )}
+      </FormSection>
+
+      <FormSection title="Escopo">
+        <Field label="Empresas" hint="Vazio: o plano todo">
+          <WithKeyHint k={K.branchIds.key}>
+            <MultiSelect id={K.branchIds.id} className="md:pr-16" value={form.branchIds} options={branchOptions} onChange={v => set('branchIds', v)} placeholder="Todas" />
+          </WithKeyHint>
+        </Field>
         <Field label="Linhas analisadas" hint="Vazio: todas as linhas do plano">
-          <MultiSelect value={form.lineIds} options={lineOptions} onChange={v => set('lineIds', v)} placeholder="Todas" />
+          <WithKeyHint k={K.lineIds.key}>
+            <MultiSelect id={K.lineIds.id} className="md:pr-16" value={form.lineIds} options={lineOptions} onChange={v => set('lineIds', v)} placeholder="Todas" />
+          </WithKeyHint>
         </Field>
         <Field label="Linhas travadas" hint="A sugestão nunca mexe nelas">
-          <MultiSelect value={form.lockedLineIds} options={lineOptions} onChange={v => set('lockedLineIds', v)} placeholder="Nenhuma" />
+          <WithKeyHint k={K.lockedLineIds.key}>
+            <MultiSelect id={K.lockedLineIds.id} className="md:pr-16" value={form.lockedLineIds} options={lineOptions} onChange={v => set('lockedLineIds', v)} placeholder="Nenhuma" />
+          </WithKeyHint>
         </Field>
+      </FormSection>
+
+      <FormSection title="Limites e preferências">
         <Field label="Máximo por faixa" hint="Carros que uma faixa de linha pode perder ou ganhar (vazio: sem limite)">
-          <Input type="number" min={1} value={form.maxCutPerBand} onChange={e => set('maxCutPerBand', e.target.value)} />
+          <WithKeyHint k={K.maxCutPerBand.key}>
+            <Input id={K.maxCutPerBand.id} type="number" min={1} value={form.maxCutPerBand} className="w-full md:pr-16" onChange={e => set('maxCutPerBand', e.target.value)} placeholder="Sem limite" />
+          </WithKeyHint>
         </Field>
         <Field label="Intervalo máximo (min)" hint="Para cortes. Vazio: o teto do critério Maior Vão">
-          <Input type="number" min={1} value={form.maxHeadwayMinutes} onChange={e => set('maxHeadwayMinutes', e.target.value)} />
+          <WithKeyHint k={K.maxHeadwayMinutes.key}>
+            <Input id={K.maxHeadwayMinutes.id} type="number" min={1} value={form.maxHeadwayMinutes} className="w-full md:pr-16" onChange={e => set('maxHeadwayMinutes', e.target.value)} placeholder="Maior Vão" />
+          </WithKeyHint>
         </Field>
-      </div>
+        <ToggleField
+          id={K.useLinesWithoutDemand.id}
+          keybind={K.useLinesWithoutDemand.key}
+          label="Usar linhas sem demanda"
+          hint="Só depois das linhas com demanda"
+          checked={form.useLinesWithoutDemand}
+          onToggle={() => set('useLinesWithoutDemand', !form.useLinesWithoutDemand)}
+        />
+        <ToggleField
+          id={K.fewestLines.id}
+          keybind={K.fewestLines.key}
+          label="Concentrar em menos linhas"
+          hint={form.fewestLines
+            ? 'Cortes mais fundos em poucas linhas: menos linhas fora da OSO'
+            : 'Menor impacto por linha: cortes rasos espalhados em mais linhas'}
+          checked={form.fewestLines}
+          onToggle={() => set('fewestLines', !form.fewestLines)}
+        />
+      </FormSection>
     </form>
   )
 }
