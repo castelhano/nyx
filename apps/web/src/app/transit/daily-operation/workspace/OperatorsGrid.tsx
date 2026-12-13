@@ -36,6 +36,8 @@ interface Props {
   members:   RosterBoardMember[]
   cursor:    GridPos | null
   anchor:    GridPos | null
+  // the day in focus — where the keyboard starts without a cursor
+  focusDate?: string | null
   canEdit:   boolean
   busy:      boolean
   onCursor:  (pos: GridPos, extend: boolean) => void
@@ -48,7 +50,7 @@ interface Props {
 // src: the cell it was copied from (a paste on the same day swaps with it)
 type Copied = { dr: number; dc: number; src: GridPos; value: { type: 'duty'; scope: string; number: number } | { type: 'off' } }[]
 
-export function OperatorsGrid({ board, idx, dates, members, cursor, anchor, canEdit, busy, onCursor, actions, overlay, free }: Props) {
+export function OperatorsGrid({ board, idx, dates, members, cursor, anchor, focusDate, canEdit, busy, onCursor, actions, overlay, free }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const copied = useRef<Copied>([])
   // cells: what a day off / clear applies to — the selection, or just pos
@@ -143,7 +145,7 @@ export function OperatorsGrid({ board, idx, dates, members, cursor, anchor, canE
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (picker || !order.length) return
-    const cur = cursor ?? { memberId: order[0], date: dates[0] }
+    const cur = cursor ?? { memberId: order[0], date: focusDate && dates.includes(focusDate) ? focusDate : dates[0] }
     const move = (dr: number, dc: number) => {
       e.preventDefault()
       const r = Math.max(0, Math.min(order.length - 1, order.indexOf(cur.memberId) + dr))

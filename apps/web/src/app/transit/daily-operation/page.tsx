@@ -269,7 +269,12 @@ export default function RosterPage() {
     repair: (r: RepairRequest) => setRepair(r),
   }
 
-  const panelDate = cursor?.date ?? (dutyId ? idx?.dutyById.get(dutyId)?.date : null) ?? (dates.includes(localToday()) ? localToday() : dates[0] ?? null)
+  // the day in focus: the selection's, kept when it's cleared; a day chip sets it alone (no one
+  // selected) — out of the period, back to today / the period's first day
+  const selectedDate = cursor?.date ?? (dutyId ? idx?.dutyById.get(dutyId)?.date : null) ?? null
+  const [focusDate, setFocusDate] = useState<string | null>(null)
+  if (selectedDate && selectedDate !== focusDate) setFocusDate(selectedDate)
+  const panelDate = selectedDate ?? (focusDate && dates.includes(focusDate) ? focusDate : null) ?? (dates.includes(localToday()) ? localToday() : dates[0] ?? null)
   const recalcDay = () => {
     const ops = board?.days.find(d => d.date === panelDate)?.operations ?? []
     if (ops.length) void run(async () => { for (const o of ops) await call(`/transit/daily-operation/${o.id}/recalculate`, 'POST', {}) }, undefined, 'Dia recalculado')
@@ -370,7 +375,13 @@ export default function RosterPage() {
             return (
               <button
                 key={d.date} type="button"
-                onClick={() => (mode === 'dia' ? setCtx({ data: d.date }) : setCursor(c => (c ? { ...c, date: d.date } : members[0] ? { memberId: members[0].id, date: d.date } : null)))}
+                onClick={() => {
+                  if (mode === 'dia') return setCtx({ data: d.date })
+                  // a cell selected follows to the day (same crew member); a duty of another day lets go
+                  setFocusDate(d.date)
+                  setCursor(c => (c ? { ...c, date: d.date } : null))
+                  if (dutyId && idx?.dutyById.get(dutyId)?.date !== d.date) setDutyId(null)
+                }}
                 className={cn('shrink-0 rounded-sm border px-2 py-1 text-left text-xs cursor-pointer hover:bg-muted', panelDate === d.date ? 'border-primary' : 'border-border')}
               >
                 <span className={cn(weekday(d.date) % 6 === 0 && 'font-medium')}>{WEEKDAY[weekday(d.date)]} {fmtDay(d.date)}</span>
@@ -441,7 +452,7 @@ export default function RosterPage() {
           <div className="min-w-0">
             {view === 'operadores' ? (
               <OperatorsGrid
-                board={board} idx={idx} dates={dates} members={members} cursor={cursor} anchor={anchor}
+                board={board} idx={idx} dates={dates} members={members} cursor={cursor} anchor={anchor} focusDate={panelDate}
                 canEdit={canUpdate} busy={busy > 0} overlay={overlay} free={kind === 'sobra' ? free : undefined}
                 onCursor={(pos, extend) => { setAnchor(extend ? anchor ?? cursor : null); setCursor(pos); setDutyId(null) }}
                 actions={gridActions}
