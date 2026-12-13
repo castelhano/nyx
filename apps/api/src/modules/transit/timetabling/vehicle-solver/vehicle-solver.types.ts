@@ -62,6 +62,10 @@ export interface VehicleSolverProposal {
   // what the search optimizes (raw score under the direction's settings) — ranks the proposals
   // of a generation's searches
   rank:    number
+  // the tiebreak of a tie of rank (compareTie): minutes standing still out of the depot, past the
+  // minimum layover, then Σ of those stops squared — absent in proposals saved before it existed
+  idle?:          number
+  concentration?: number
   // the rebuilt blocks only — the locked ones stay as they are
   blocks:  ProposalBlock[]
 }

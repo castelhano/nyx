@@ -12,7 +12,7 @@ import { TransitGeneralConfigService } from '../../settings/transit-general-conf
 import { VehiclePlanService } from '../vehicle-plan/vehicle-plan.service'
 import { SAVE_MS, SolverRunStore, fingerprintOf, stopReasonOf, type SolverRunPatch } from '../solver-run/solver-run.store'
 import { loadVehicleSolverInput, type LineTripDraft } from './vehicle-solver.input'
-import { VehicleModel, constructBlocks, expand, toProposalBlocks } from './vehicle-solver.calc'
+import { VehicleModel, betterProposal, constructBlocks, expand, toProposalBlocks } from './vehicle-solver.calc'
 import {
   DEFAULT_VEHICLE_SOLVER_PARAMS,
   type VehicleSolverMessage, type VehicleSolverParams, type VehicleSolverProposal, type VehicleSolverStart,
@@ -270,7 +270,7 @@ export class VehicleSolverService {
           void this.saved.save(jobId, { start: job.start })
         } else if (msg.type === 'proposal') {
           // only a better proposal than every search's so far goes out (they all start alike)
-          if (job.best && msg.proposal.rank <= job.best.rank) return
+          if (job.best && !betterProposal(msg.proposal, job.best)) return
           job.best = { ...msg.proposal, index: ++job.proposals }
           job.live$.next({ type: 'proposal', proposal: job.best })
           void this.checkpoint(job)

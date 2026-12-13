@@ -1,5 +1,5 @@
 import type { PlanScoreState } from '../vehicle-plan/scoring/plan-scoring.calc'
-import type { Capacity, SolverTrip, VehicleModel, WorkBlock } from './vehicle-solver.calc'
+import { RANK_TIE, compareTie, tiebreakOf, type Capacity, type SolverTrip, type VehicleModel, type WorkBlock } from './vehicle-solver.calc'
 
 // Vehicle solver — continuous improvement (pure, no Prisma). See
 // docs/architecture/transit/solver.md.
@@ -16,8 +16,10 @@ import type { Capacity, SolverTrip, VehicleModel, WorkBlock } from './vehicle-so
 // is dropped. The fleet comes first: no criterion pays for a vehicle — a move that adds one is
 // never taken, one that saves one always is, and the best blocks are the fewest vehicles, then
 // the best score (the plan's blocks may start with more, see seedBlocks: a link that breaks a hard
-// rule costs a vehicle). Among moves that keep the fleet, acceptance is simulated annealing —
-// better always, worse with probability exp(Δ/T), T calibrated on the first worsening moves (their
+// rule costs a vehicle), then — on a tie — the tiebreak (compareTie: the least time standing still
+// out of the depot, then the waiting most gathered). A move that ties the score is taken when it
+// doesn't worsen the tiebreak, so the search walks a tie its way, but never trades score for it.
+// Among moves that keep the fleet, acceptance is simulated annealing — better always, worse with probability exp(Δ/T), T calibrated on the first worsening moves (their
 // median) — in cycles: T cools down over a cycle, then the search goes back to the best blocks
 // found and starts a cooler cycle.
 
@@ -61,7 +63,11 @@ export class VehicleImprover {
   lastImprovementAt = this.startedAt
   bestScore:   number
   bestFleet:   number
+  // the tiebreak of the best blocks — at the same fleet and score
+  bestTie:     { idle: number; concentration: number }
   private best: WorkBlock[]
+  // the tiebreak of the current blocks
+  private tie = { idle: 0, concentration: 0 }
   current: number
   temperature: number | null = null
   private cycleStart = this.startedAt
@@ -82,6 +88,8 @@ export class VehicleImprover {
     for (const b of initial) this.insert(b)
     this.current = this.bestScore = this.state.rawScore()
     this.bestFleet = this.blocks.length
+    this.tie = tiebreakOf(this.blocks)
+    this.bestTie = { ...this.tie }
     this.best = [...this.blocks]
   }
 
@@ -121,8 +129,11 @@ export class VehicleImprover {
     for (const b of move.added)   this.state.add(b.agg)
     const score = this.state.rawScore()
     const delta = score - this.current
+    const added = tiebreakOf(move.added), removed = tiebreakOf(move.removed)
 
-    if (fleetDelta === 0 && !this.accept(delta)) {
+    // a tie of score goes the tiebreak's way: taken only when it doesn't worsen it
+    const taken = Math.abs(delta) <= RANK_TIE ? compareTie(added, removed) <= 0 : this.accept(delta)
+    if (fleetDelta === 0 && !taken) {
       for (const b of move.added)   this.state.remove(b.agg)
       for (const b of move.removed) this.state.add(b.agg)
       this.unstage(move)
@@ -131,12 +142,16 @@ export class VehicleImprover {
     stat.accepted++
     for (const b of move.removed) this.drop(b)
     for (const b of move.added)   this.push(b)
+    this.tie.idle          += added.idle - removed.idle
+    this.tie.concentration += added.concentration - removed.concentration
     this.current = score
     if (++this.accepted % RESYNC_EVERY === 0) this.resync()
     const fleet = this.blocks.length
-    if (fleet < this.bestFleet || (fleet === this.bestFleet && this.current > this.bestScore + 1e-12)) {
+    const tied = Math.abs(this.current - this.bestScore) <= RANK_TIE
+    if (fleet < this.bestFleet || (fleet === this.bestFleet && (tied ? compareTie(this.tie, this.bestTie) < 0 : this.current > this.bestScore))) {
       this.bestFleet = fleet
       this.bestScore = this.current
+      this.bestTie   = { ...this.tie }
       this.best = [...this.blocks]
       this.improvements++
       this.lastImprovementAt = Date.now()
@@ -180,6 +195,7 @@ export class VehicleImprover {
     this.state = this.model.newScore()
     for (const b of this.blocks) this.state.add(b.agg)
     this.current = this.state.rawScore()
+    this.tie = tiebreakOf(this.blocks)
   }
 
   // ── bookkeeping ──────────────────────────────────────────────────────────
@@ -297,11 +313,13 @@ export class VehicleImprover {
   }
 
   // a1..ai + bj+1.. and b1..bj + ai+1.. — cut both where a's trip i ends; only the two new
-  // links need checking
+  // links need checking. With i a's last trip, a just takes b's tail (e.g. a vehicle running a
+  // line straight through takes over the evening trips another one runs after a long gap)
   private tail(): Move | null {
     const a = this.pick()
-    if (a.trips.length < 2) return null
-    const i = this.int(a.trips.length - 1)
+    // the cut may follow a's last trip: a then takes b's tail and gives nothing
+    const i = this.int(a.trips.length)
+    const last = i === a.trips.length - 1
     const cut = a.trips[i].arr
     const lastBefore = (b: WorkBlock) => {
       let j = -1
@@ -312,8 +330,8 @@ export class VehicleImprover {
       if (b.trips[0].dep > cut + 600 || b.trips[b.trips.length - 1].arr < cut - 600) return false
       const j = lastBefore(b)
       if (j + 1 < b.trips.length && !this.model.canFollow(a.trips[i], b.trips[j + 1])) return false
-      if (j >= 0 && !this.model.canFollow(b.trips[j], a.trips[i + 1])) return false
-      return j + 1 < b.trips.length || j >= 0
+      if (j >= 0 && !last && !this.model.canFollow(b.trips[j], a.trips[i + 1])) return false
+      return last ? j + 1 < b.trips.length : j + 1 < b.trips.length || j >= 0
     })
     if (!b) return null
     const j = lastBefore(b)

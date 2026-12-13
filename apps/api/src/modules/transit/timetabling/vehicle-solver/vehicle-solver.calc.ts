@@ -163,6 +163,11 @@ export interface WorkBlock {
   vehicleType: VehicleTypeValue
   rows:        Rows
   agg:         BlockAggregate
+  // the tiebreak between proposals of the same fleet and score (see compareTie): minutes out of
+  // the depot standing still, past the minimum layover of each stop — and Σ of those stops
+  // squared, the higher the more the waiting is gathered in few long stops
+  idle:          number
+  concentration: number
 }
 
 type Edge = { minutes: number; km: number }
@@ -359,7 +364,7 @@ export class VehicleModel {
   // the deadruns and intervals around the trips, from this depot — null when the depot can't
   // reach the first trip, be reached from the last or take a stop that can't stay where it is
   // (the chain itself must already hold)
-  materialize(trips: SolverTrip[], depotId: string): Rows | null {
+  materialize(trips: SolverTrip[], depotId: string): (Rows & { idle: number; concentration: number }) | null {
     const first = trips[0], last = trips[trips.length - 1]
     // a group's own ACCESS / RETURN stands for the block's, from its depot only
     const ownAccess = first.bundle?.fromDepot, ownReturn = last.bundle?.toDepot
@@ -370,6 +375,7 @@ export class VehicleModel {
 
     const deadruns: Rows['deadruns'] = []
     const intervals: Rows['intervals'] = []
+    let idle = 0, concentration = 0
     const deadrun = (type: DeadrunKind, from: string, to: string, dep: number, arr: number) =>
       deadruns.push({ type, originLocalityId: from, destinationLocalityId: to, departureMinutes: dep, arrivalMinutes: arr })
 
@@ -417,15 +423,19 @@ export class VehicleModel {
       }
       const interval = this.input.interval
       if (interval && standTo - standFrom >= interval.min) intervals.push({ departureMinutes: standFrom, arrivalMinutes: standTo })
+      const wait = Math.max(0, standTo - standFrom - this.minLayover)
+      idle += wait
+      concentration += wait * wait
     }
     if (!ownReturn && last.dest !== depotId) deadrun('RETURN', last.dest, depotId, last.arr + DEADRUN_GAP, last.arr + DEADRUN_GAP + back!.minutes)
-    return { deadruns, intervals }
+    return { deadruns, intervals, idle, concentration }
   }
 
   // the block with everything derived — null when the depot can't serve its trips
   build(trips: SolverTrip[], branchId: string | null, depotId: string, vehicleType: VehicleTypeValue): WorkBlock | null {
-    const rows = this.materialize(trips, depotId)
-    if (!rows) return null
+    const materialized = this.materialize(trips, depotId)
+    if (!materialized) return null
+    const { idle, concentration, ...rows } = materialized
     const agg = buildAggregateFromPersisted({
       vehicleType, branchId, depotId,
       blockTrips: trips.flatMap(expand).map(t => ({
@@ -437,7 +447,7 @@ export class VehicleModel {
       blockDeadruns:  rows.deadruns,
       blockIntervals: rows.intervals,
     }, this.matrixKm)
-    return { trips, depotId, branchId, vehicleType, rows, agg }
+    return { trips, depotId, branchId, vehicleType, rows, agg, idle, concentration }
   }
 
   // The best depot × vehicle type for these trips and operator that fits the capacity: the
@@ -582,6 +592,34 @@ export function rawScoreOf(model: VehicleModel, blocks: WorkBlock[]): number {
 // (in [-1, 1], so a vehicle always outweighs it) — see VehicleImprover
 export function rankOf(model: VehicleModel, blocks: WorkBlock[]): number {
   return rawScoreOf(model, blocks) - 10 * blocks.length
+}
+
+// two ranks (or raw scores) this close are a tie — below any real difference, above float drift
+export const RANK_TIE = 1e-12
+
+export interface Tiebreak { idle?: number; concentration?: number }
+
+// the tiebreak of these blocks (WorkBlock.idle / concentration)
+export const tiebreakOf = (blocks: WorkBlock[]): Required<Tiebreak> => ({
+  idle:          blocks.reduce((s, b) => s + b.idle, 0),
+  concentration: blocks.reduce((s, b) => s + b.concentration, 0),
+})
+
+// Between solutions of the same fleet and score: < 0 when a is better — less time standing still
+// out of the depot, then the same waiting gathered in fewer, longer stops (one vehicle running
+// straight through and another with one long gap beats two with medium gaps). Only a tiebreak:
+// it never pays for a vehicle, a km or any criterion. A proposal saved before it existed has
+// neither: any other wins.
+export function compareTie(a: Tiebreak, b: Tiebreak): number {
+  const idle = (a.idle ?? Infinity) - (b.idle ?? Infinity)
+  if (idle !== 0 && !Number.isNaN(idle)) return idle
+  return (b.concentration ?? -Infinity) - (a.concentration ?? -Infinity) || 0
+}
+
+// Proposal a beats b: a better rank (fleet, then score), else the tiebreak
+export function betterProposal(a: { rank: number } & Tiebreak, b: { rank: number } & Tiebreak): boolean {
+  if (Math.abs(a.rank - b.rank) > RANK_TIE) return a.rank > b.rank
+  return compareTie(a, b) < 0
 }
 
 // The first proposal and where it came from: the plan's blocks (start: current), else the

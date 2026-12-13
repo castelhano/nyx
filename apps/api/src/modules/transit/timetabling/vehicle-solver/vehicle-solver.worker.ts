@@ -1,5 +1,5 @@
 import { workerData, parentPort, isMainThread } from 'worker_threads'
-import { VehicleModel, constructBlocks, rankOf, summarizeProposal, toProposalBlocks, SolverError, type WorkBlock } from './vehicle-solver.calc'
+import { VehicleModel, constructBlocks, rankOf, tiebreakOf, summarizeProposal, toProposalBlocks, SolverError, type WorkBlock } from './vehicle-solver.calc'
 import { VehicleImprover } from './vehicle-solver.improve'
 import type { VehicleSolverCommand, VehicleSolverMessage, VehicleSolverWorkerData } from './vehicle-solver.types'
 
@@ -32,7 +32,7 @@ try {
   const model = new VehicleModel(input)
   let index = 0
   const propose = (blocks: WorkBlock[]) =>
-    post({ type: 'proposal', proposal: { index: ++index, summary: summarizeProposal(model, blocks), rank: rankOf(model, blocks), blocks: toProposalBlocks(blocks) } })
+    post({ type: 'proposal', proposal: { index: ++index, summary: summarizeProposal(model, blocks), rank: rankOf(model, blocks), ...tiebreakOf(blocks), blocks: toProposalBlocks(blocks) } })
 
   const { blocks: construction, ...from } = constructBlocks(model)
   post({ type: 'start', start: { ...from, summary: summarizeProposal(model, construction) } })

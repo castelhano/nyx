@@ -3,7 +3,7 @@ import { PrismaService } from '../src/prisma/prisma.service'
 import { TransitGeneralConfigService } from '../src/modules/transit/settings/transit-general-config.service'
 import { TransitPlanningConfigService } from '../src/modules/transit/settings/transit-planning-config.service'
 import { loadVehicleSolverInput } from '../src/modules/transit/timetabling/vehicle-solver/vehicle-solver.input'
-import { VehicleModel, constructBlocks, summarizeProposal, blockHasIssues, toProposalBlocks, type WorkBlock } from '../src/modules/transit/timetabling/vehicle-solver/vehicle-solver.calc'
+import { VehicleModel, constructBlocks, summarizeProposal, tiebreakOf, blockHasIssues, toProposalBlocks, type WorkBlock } from '../src/modules/transit/timetabling/vehicle-solver/vehicle-solver.calc'
 import { VehicleImprover } from '../src/modules/transit/timetabling/vehicle-solver/vehicle-solver.improve'
 import { coverChains, type CoverStage } from '../src/modules/transit/timetabling/vehicle-solver/vehicle-solver.cover'
 import { peakVehicleRequirement } from '../src/modules/transit/timetabling/vehicle-plan/scoring/plan-scoring.calc'
@@ -182,6 +182,8 @@ async function main() {
     intervals: blocks.reduce((n, b) => n + b.rows.intervals.length, 0),
     midDayReturns: blocks.reduce((n, b) => n + b.rows.deadruns.filter(d => d.type === 'RETURN').length - 1, 0),
     displacements: blocks.reduce((n, b) => n + b.rows.deadruns.filter(d => d.type === 'DISPLACEMENT').length, 0),
+    // the tiebreak: minutes standing still out of the depot past the minimum layover, Σ of them squared
+    ...tiebreakOf(blocks),
   })
   console.log(`\nconstrução ${JSON.stringify(count(construction))}  melhorada ${JSON.stringify(count(best))}`)
 

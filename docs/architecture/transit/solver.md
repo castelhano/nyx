@@ -139,6 +139,13 @@ Groups are created and removed on the Gantt (see `gantt-interaction.md`); `apply
 - `score = round(weighted average × 9999)`;
 - the solver optimizes the **raw** average: past floor/ceiling a criterion keeps falling with its band's slope, down to −1 — getting closer to the ceiling still counts, but a criterion no solution can meet doesn't outweigh the rest. The other side of it: a plan past −1 on a criterion no longer sees it. With `lineTransfer`, a ceiling of 2 per 100 trips left a weekday construction (≈ 6) at −1 and the search ended with ~670 transfers — the ceiling must stay above what a construction reaches.
 
+**Tiebreak** (`compareTie`) — no criterion and no setting: it only decides between solutions of the same fleet and score, so it never pays for a vehicle, a km or any criterion. Each stop at a terminal or stand point (intervals included) counts its wait past `minLayoverMinutes`; time in the depot, deadruns and the inside of a trip group don't count. Two levels:
+
+1. **less time standing still out of the depot** (`WorkBlock.idle`, Σ of the waits) — a vehicle running a line straight through while another goes back to the depot between its pieces, rather than both waiting at the terminal (line 204 of plan 0565dec1, where no point allows standing);
+2. **the waiting most gathered** (`WorkBlock.concentration`, Σ of the waits squared) — with the same minutes, one vehicle running straight through and another with one long gap beats two with medium gaps (line 105: one interval of 397' rather than 105' + 247' + 104'). Short waits barely count (10 min → 25, against 157 609 for 397').
+
+The search walks a tie its way: a move that ties the score is taken only when it doesn't worsen the tiebreak (`VehicleImprover`). Measured on plan 0565dec1 (120 s, 3 seeds): line 105 compact in every seed and the raw score better in every one. Not shown on the screen.
+
 The block's duration is no criterion: balancing it is a matter of the vehicles' rotation in the daily operation, not of the plan; its longest span is a hard rule (`maxBlockDurationMinutes`).
 
 The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`, `deadrunRatio.modifier × 2`); proposals are always reported with the plan's own settings. Since the fleet comes first anyway, `fleet` changes no decision.
@@ -177,12 +184,12 @@ Measured on the dev plans (weekday / Saturday / Sunday, 120 s, from scratch, thr
 |---|---|
 | relocate | a trip goes to another block (partner found by scanning for a free slot) |
 | swap | two blocks exchange a trip |
-| tail | two blocks exchange everything after a point in time (only the two new links checked) |
+| tail | two blocks exchange everything after a point in time (only the two new links checked) — the point may follow a's last trip: a just takes b's tail |
 | merge | two blocks one after the other in time become one |
 | depot | a block moves to another depot of its operator |
 | operator | a block goes to another operator |
 
-Each new block goes through `VehicleModel.place` (hard rules, capacity staged with the removed blocks released). **The fleet comes first**: a move that adds a vehicle is never taken, one that saves one always is, and the best blocks are the fewest vehicles, then the best score (there is no split move: it always adds one). Among moves that keep the fleet, acceptance is simulated annealing, temperature calibrated as the **median** of the first 300 worsening moves ÷ ~20 (a typical move touches 1/n of a per-block mean and worsening moves far outnumber improving ones — any warmer and the search slides downhill), cooled within cycles of `min(stopMaxTotalMinutes, stopNoImprovementMinutes / 2)`, each cycle restarting from the best blocks at 0.7× the previous temperature. The score state is rebuilt every 20 000 accepted moves (float drift).
+Each new block goes through `VehicleModel.place` (hard rules, capacity staged with the removed blocks released). **The fleet comes first**: a move that adds a vehicle is never taken, one that saves one always is, and the best blocks are the fewest vehicles, then the best score, then — on a tie of score — the **tiebreak** (there is no split move: it always adds one). Among moves that keep the fleet, a move that ties the score is taken only when it doesn't worsen the tiebreak; otherwise acceptance is simulated annealing, temperature calibrated as the **median** of the first 300 worsening moves ÷ ~20 (a typical move touches 1/n of a per-block mean and worsening moves far outnumber improving ones — any warmer and the search slides downhill), cooled within cycles of `min(stopMaxTotalMinutes, stopNoImprovementMinutes / 2)`, each cycle restarting from the best blocks at 0.7× the previous temperature. The score state is rebuilt every 20 000 accepted moves (float drift).
 
 Stops on `stop`, `stopMaxTotalMinutes` or `stopNoImprovementMinutes` without a better proposal; a better proposal is emitted at most once a second.
 
@@ -202,7 +209,7 @@ One per plan (a new start replaces it), kept until applied, discarded or replace
 | `POST :id/solver/accept` | applies the best proposal |
 | `GET transit/vehicle-solver/jobs` | every plan's generation (topbar) |
 
-Worker → host: `start { from, brokenLinks, fallback, summary }` (once), `progress { elapsed, attempts, improvements, bestScore, sinceImprovement }`, `proposal { index, summary, rank, blocks }`, `done { stopReason }`, `error { message }`. The host keeps the first `start`, a proposal only when its `rank` (`rankOf`: the raw score the search optimizes − 10 × fleet, so the fewest vehicles always win) beats the job's best, sums the progress, and ends the job with the last search (an error only when they all failed).
+Worker → host: `start { from, brokenLinks, fallback, summary }` (once), `progress { elapsed, attempts, improvements, bestScore, sinceImprovement }`, `proposal { index, summary, rank, idle, concentration, blocks }`, `done { stopReason }`, `error { message }`. The host keeps the first `start`, a proposal only when it beats the job's best (`betterProposal`): its `rank` (`rankOf`: the raw score the search optimizes − 10 × fleet, so the fewest vehicles always win), then on a tie of rank the tiebreak (`idle`, `concentration`), sums the progress, and ends the job with the last search (an error only when they all failed).
 
 ### Persistence
 
