@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rosterSettingsSchema } from '@nyx/schemas'
-import { pairRule, RosterModel, type RgDuty, type RgInput, type RgMember } from './roster-generator.calc'
+import { compDays, compWorth, pairRule, reservedFor, RosterModel, walkComps, type RgDuty, type RgInput, type RgMember } from './roster-generator.calc'
+import { reserveComps } from '../../hour-bank/hour-bank.calc'
 
 const settings = rosterSettingsSchema.parse({})
 const duty = (id: string, day: number, signature: string): RgDuty => ({
@@ -122,5 +123,69 @@ describe('shift window × crew member bounds', () => {
     expect(pairRule(inp, 0, inp.duties[0])).toBe(-1)
     inp.ruleModes = { ...inp.ruleModes, crewWindow: 'WARN' }
     expect(pairRule(inp, 0, inp.duties[0])).toBe(1)
+  })
+})
+
+describe('folga compensada next to a day off, requests', () => {
+  const bank = (expiring: number, lot = 0, negative = 0) => ({ expiring, lot, negative, journey: 420 })
+  const days = ['2026-12-14', '2026-12-15', '2026-12-16']
+  const free3 = { status: ['free', 'free', 'free'] as RgMember['status'], windows: [null, null, null], fixed: [null, null, null], licenseExpired: [false, false, false], courseExpired: [false, false, false], published: [-2, -2, -2], current: [-1, -1, -1] }
+  const inp = (m: RgMember, mode: RgInput['compAdjacency']): RgInput => ({ ...input(m), days, duties: [duty('a', 0, 'P#A')], compensate: true, noComp: [false, false, false], compAdjacency: mode })
+  const idle = Int32Array.from([-1, -1, -1])
+
+  it('a run of idle days counts as next to a day off when it touches one — before the horizon too', () => {
+    const m = member({ ...free3, bank: bank(900), restBefore: true })
+    expect(compDays(inp(m, 'REQUIRE'), m, idle).map(c => c.adjacent)).toEqual([true, true, true])
+    const loose = member({ ...free3, bank: bank(900) })
+    expect(compDays(inp(loose, 'PREFER'), loose, idle).map(c => c.adjacent)).toEqual([false, false, false])
+  })
+  it('REQUIRE: a loose one is no folga compensada; a request still is, and anchors the run', () => {
+    const loose = member({ ...free3, bank: bank(900) })
+    expect(compDays(inp(loose, 'REQUIRE'), loose, idle)).toEqual([])
+    const asked = member({ ...free3, bank: bank(900), requests: [{ t: 1, id: 'r' }] })
+    expect(compDays(inp(asked, 'REQUIRE'), asked, idle)).toEqual([
+      { t: 0, adjacent: true, request: null }, { t: 1, adjacent: true, request: 'r' }, { t: 2, adjacent: true, request: null },
+    ])
+  })
+  it('PREFER: next to the day off weighs over a little more balance, not over the expiring balance', () => {
+    const at = (b: ReturnType<typeof bank>, adjacent: boolean) => compWorth('PREFER', days[0], b, { adjacent, request: false }, undefined).worth
+    expect(at(bank(0, 1200), true)).toBeGreaterThan(at(bank(0, 1500), false))
+    expect(at(bank(1500), false)).toBeGreaterThan(at(bank(0, 1200), true))
+  })
+  it('the request of the day weighs above the rest, with balance', () => {
+    const asked = compWorth('PREFER', days[0], bank(0, 600), { adjacent: false, request: true }, undefined).worth
+    expect(asked).toBeGreaterThan(compWorth('PREFER', days[0], bank(0, 3000), { adjacent: true, request: false }, undefined).worth)
+    expect(asked).toBeGreaterThan(compWorth('PREFER', days[0], bank(600), { adjacent: false, request: false }, undefined).worth)
+    // a large balance about to expire, next to a day off, still goes first — it would be lost
+    expect(compWorth('PREFER', days[0], bank(1500), { adjacent: true, request: false }, undefined).worth).toBeGreaterThan(asked)
+    expect(compWorth('PREFER', days[0], bank(0), { adjacent: false, request: true }, undefined).worth).toBe(0)
+  })
+  it('held back for a later request only when the balance does not cover both', () => {
+    expect(compWorth('OFF', '2026-12-14', bank(0, 600), { adjacent: false, request: false }, ['2026-12-18']).reserved).toBe('2026-12-18')
+    expect(compWorth('OFF', '2026-12-14', bank(0, 900), { adjacent: false, request: false }, ['2026-12-18']).reserved).toBeNull()
+    // past the lookahead
+    expect(compWorth('OFF', '2026-12-10', bank(0, 600), { adjacent: false, request: false }, ['2026-12-18']).reserved).toBeNull()
+  })
+  it('never held back across the month turn with the previous month\'s balance about to expire', () => {
+    const before = bank(500, 0), after = bank(80, 0)
+    expect(reservedFor('2026-12-29', '2027-01-03', before, after)).toBe(false)
+    // nothing expiring: the month's credit is all he has for it
+    expect(reservedFor('2026-12-29', '2027-01-03', bank(0, 600), bank(0, 180))).toBe(true)
+  })
+  it('walkComps tells the request met', () => {
+    const m = member({ ...free3, bank: bank(900), requests: [{ t: 2, id: 'r' }] })
+    const met: (string | null)[] = []
+    walkComps(inp(m, 'OFF'), m, idle, (_t, _b, _a, r) => met.push(r))
+    expect(met).toEqual([null, null, 'r'])
+  })
+})
+
+describe('reserveComps — the folgas already launched come off the position', () => {
+  const p = { expiring: 300, lot: 600, negative: 0, journey: 420 }
+  it("in the month: the previous month's first, then the month's", () => {
+    expect(reserveComps(p, '2026-12-14', ['2026-12-20'])).toMatchObject({ expiring: 0, lot: 480, negative: 0 })
+  })
+  it("past the month's turn: the month's (the previous one has expired), then negative", () => {
+    expect(reserveComps(p, '2026-12-14', ['2027-01-04', '2027-01-05'])).toMatchObject({ expiring: 300, lot: 0, negative: -240 })
   })
 })

@@ -1,7 +1,7 @@
 'use client'
 
 import { useQuery } from '@tanstack/react-query'
-import { LINE_ACCESS_MODE_LABEL, PORTAL_PREFERRED_LINES_LABEL, ROSTER_RULE_LABEL, ROSTER_RULE_MODE_LABEL, type RangeCriterion, type RosterReserveTarget, type RosterSettings } from '@nyx/schemas'
+import { COMP_ADJACENCY_LABEL, LINE_ACCESS_MODE_LABEL, PORTAL_PREFERRED_LINES_LABEL, ROSTER_RULE_LABEL, ROSTER_RULE_MODE_LABEL, type RangeCriterion, type RosterReserveTarget, type RosterSettings } from '@nyx/schemas'
 import { Button } from '@/components/ui/button'
 import { ClockInput } from '@/components/ui/clock-input'
 import { Select } from '@/components/ui/select'
@@ -139,6 +139,24 @@ export function RosterSettingsEditor({ value, reference, onChange }: Props) {
         >
           <NumberInput value={value.hourBankCompPct} onChange={(v) => onChange({ ...value, hourBankCompPct: Math.round(v) })} min={0} max={100} />
           <span className="text-sm text-muted-foreground w-6">%</span>
+        </Row>
+        <Row
+          diff={diff('compAdjacency')}
+          onRestore={restore('compAdjacency')}
+          label="Folga Compensada na Folga"
+          hint="Encostar a folga compensada numa folga (da escala ou outra compensada). Obrigatório: o gerador não dá compensada solta — o Compensar sobra as lista à parte, para confirmar. Pedido do operador não segue esta regra"
+        >
+          <Select
+            value={value.compAdjacency}
+            onChange={(e) => onChange({ ...value, compAdjacency: e.target.value as RosterSettings['compAdjacency'] })}
+            size="sm"
+            className="w-50"
+          >
+            {(Object.keys(COMP_ADJACENCY_LABEL) as RosterSettings['compAdjacency'][]).map(m => (
+              <option key={m} value={m}>{COMP_ADJACENCY_LABEL[m]}</option>
+            ))}
+          </Select>
+          <span className="text-sm text-muted-foreground w-6"></span>
         </Row>
         <Row
           diff={diff('habitualVehicleDays')}

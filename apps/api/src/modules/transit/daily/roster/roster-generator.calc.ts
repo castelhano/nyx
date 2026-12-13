@@ -53,28 +53,102 @@ export function bankPriority(expiring: number, lot: number): number {
   return 0.4 * Math.min(1, Math.max(0, expiring + lot) / 3000)
 }
 
-// The folgas compensadas of a crew member's row (compensate): each free day he's left without a
-// duty, but a holiday or a day the generation doesn't write (noComp) — in order, each one taking a journey off his balance (the previous
-// month's first; a new month makes the month's the previous one). `each` gets the day and the
-// balance before / after.
-export function walkComps(input: RgInput, m: RgMember, row: Int32Array, each?: (t: number, before: number, after: number) => void): { days: number; reward: number } {
+// On top of bankPriority: next to a day off (compAdjacency PREFER) — more than a little balance,
+// less than the previous month's expiring; the crew member's own request (with balance) — above
+// that, and never held by the adjacency rule
+export const COMP_ADJACENT_BONUS = 0.25
+export const COMP_REQUEST_BONUS  = 0.75
+// a folga that would leave him without balance for a request of his in the next days: its worth
+// × this (held back, not excluded — alone with balance, he still gets it)
+export const COMP_RESERVE_FACTOR = 0.25
+export const COMP_REQUEST_LOOKAHEAD = 7
+
+export type BankState = { expiring: number; lot: number; negative: number; journey: number }
+
+// Held back for a request on `requestDay`: giving the folga on `day` (bank `before` → `after`)
+// leaves less than a journey for it — but never when the month turns in between with the
+// previous month's credit still there: waiting would let it expire
+export function reservedFor(day: string, requestDay: string, before: BankState, after: BankState): boolean {
+  const turns = requestDay.slice(0, 7) !== day.slice(0, 7)
+  if (turns && before.expiring > 0) return false
+  const left = turns ? after.lot + after.negative : after.expiring + after.lot + after.negative
+  return left < after.journey
+}
+
+// The folga compensada days of a crew member's row: the days he's free and left without a duty,
+// but a holiday or a day the generation doesn't write (noComp) — and, with compAdjacency REQUIRE,
+// one not next to a day off (a run of days without work holding a day off of his, before or
+// after the horizon included; a requested folga anchors the run too). A request is always one.
+export function compDays(input: RgInput, m: RgMember, row: Int32Array): { t: number; adjacent: boolean; request: string | null }[] {
+  const T = input.days.length
+  const idle = (t: number) => m.status[t] === 'free' && row[t] < 0 && !input.noComp[t]
+  const requestOn = (t: number) => m.requests?.find(r => r.t === t)?.id ?? null
+  const anchor = (t: number) => !!m.rest?.[t] || (idle(t) && requestOn(t) != null)
+  const out: { t: number; adjacent: boolean; request: string | null }[] = []
+  let t = 0
+  while (t < T) {
+    if (!(idle(t) || m.rest?.[t])) { t++; continue }
+    let b = t
+    while (b + 1 < T && (idle(b + 1) || m.rest?.[b + 1])) b++
+    let anchored = (t === 0 && !!m.restBefore) || (b === T - 1 && !!m.restAfter)
+    for (let k = t; k <= b && !anchored; k++) anchored = anchor(k)
+    for (let k = t; k <= b; k++) {
+      if (!idle(k)) continue
+      const request = requestOn(k)
+      if (request == null && !anchored && input.compAdjacency === 'REQUIRE') continue
+      out.push({ t: k, adjacent: anchored, request })
+    }
+    t = b + 1
+  }
+  return out
+}
+
+// A folga compensada on `day`: the bank after it (a journey off — the previous month's first, then
+// the month's, then negative) and its worth — bankPriority, the request bonus (with balance), else
+// the adjacency bonus (compAdjacency PREFER) and held back for a request of his in the next days
+// (reservedFor: the request's day, else null)
+export function compWorth(
+  mode: RgInput['compAdjacency'], day: string, before: BankState, c: { adjacent: boolean; request: boolean }, laterRequests: string[] | undefined,
+): { worth: number; after: BankState; reserved: string | null } {
+  let { expiring, lot, negative } = before
+  let d = before.journey
+  const a = Math.min(expiring, d); expiring -= a; d -= a
+  const b = Math.min(lot, d); lot -= b; d -= b
+  negative -= d
+  const after = { expiring, lot, negative, journey: before.journey }
+  let worth = bankPriority(before.expiring, before.lot)
+  let reserved: string | null = null
+  if (c.request) { if (before.expiring + before.lot + before.negative > 0) worth += COMP_REQUEST_BONUS }
+  else {
+    if (c.adjacent && mode === 'PREFER') worth += COMP_ADJACENT_BONUS
+    reserved = laterRequests?.find(r => daysApart(day, r) > 0 && daysApart(day, r) <= COMP_REQUEST_LOOKAHEAD && reservedFor(day, r, before, after)) ?? null
+    if (reserved) worth *= COMP_RESERVE_FACTOR
+  }
+  return { worth, after, reserved }
+}
+
+// The folgas compensadas of a crew member's row (compensate, compDays): in order, each one taking a
+// journey off his balance (a new month makes the month's the previous one) and worth compWorth.
+// `each` gets the day, the balance before / after and the request met.
+export function walkComps(
+  input: RgInput, m: RgMember, row: Int32Array,
+  each?: (t: number, before: number, after: number, request: string | null) => void,
+): { days: number; reward: number } {
   if (!input.compensate || !m.bank) return { days: 0, reward: 0 }
-  let { expiring, lot, negative } = m.bank
-  let days = 0, reward = 0
-  for (let t = 0; t < input.days.length; t++) {
-    if (t > 0 && input.days[t].endsWith('-01')) { expiring = lot; lot = 0 }
-    if (m.status[t] !== 'free' || row[t] >= 0 || input.noComp[t]) continue
-    reward += BANK * bankPriority(expiring, lot)
-    const before = expiring + lot + negative
-    let d = m.bank.journey
-    const a = Math.min(expiring, d); expiring -= a; d -= a
-    const b = Math.min(lot, d); lot -= b; d -= b
-    negative -= d
+  let bank: BankState = { ...m.bank }
+  let days = 0, reward = 0, turned = 0
+  for (const c of compDays(input, m, row)) {
+    for (; turned < c.t; turned++) if (input.days[turned + 1].endsWith('-01')) bank = { ...bank, expiring: bank.lot, lot: 0 }
+    const w = compWorth(input.compAdjacency, input.days[c.t], bank, { adjacent: c.adjacent, request: c.request != null }, m.laterRequests)
+    reward += BANK * w.worth
     days++
-    each?.(t, before, expiring + lot + negative)
+    each?.(c.t, bank.expiring + bank.lot + bank.negative, w.after.expiring + w.after.lot + w.after.negative, c.request)
+    bank = w.after
   }
   return { days, reward }
 }
+
+const daysApart = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
 
 export interface RgDuty {
   id:     string
@@ -130,6 +204,16 @@ export interface RgMember {
   dayLoad: number
   // the hour bank at the horizon's start (compensate) — none: outside the bank
   bank?: { expiring: number; lot: number; negative: number; journey: number }
+  // per day: a day off of his that a folga compensada may lean on (compDays) — the rest pattern's,
+  // a launched day off / folga compensada, an approved absence of that effect
+  rest?: boolean[]
+  // the same, the day before the horizon / the day after it
+  restBefore?: boolean
+  restAfter?:  boolean
+  // his folga compensada requests still waiting (REQUESTED) in the horizon: day index, request id
+  requests?: { t: number; id: string }[]
+  // ... and the days of the ones in the COMP_REQUEST_LOOKAHEAD days after it
+  laterRequests?: string[]
   // before the horizon, inside the load window
   workedBefore:  number
   changesBefore: number
@@ -168,6 +252,8 @@ export interface RgInput {
   compensate: boolean
   // per day: no folga compensada — a holiday of the empresa, or a day without duties to write
   noComp:    boolean[]
+  // a folga compensada next to a day off (RosterSettings.compAdjacency) — none: OFF
+  compAdjacency?: RosterSettings['compAdjacency']
 }
 
 export interface RgResult {
@@ -842,7 +928,7 @@ export function buildProposal(model: RosterModel, assign: Int32Array[], index: n
   const publishedChanges: RosterPublishedChange[] = []
   const standbyIds = new Set(input.duties.filter(d => d.standby).map(d => d.id))
   const compOffs: [string, string][] = []
-  const compensation = { days: 0, minutes: 0, idle: 0, alerts: [] as NonNullable<RosterProposalSummary['compensation']>['alerts'] }
+  const compensation = { days: 0, minutes: 0, idle: 0, requests: { asked: 0, met: 0 }, reserved: 0, alerts: [] as NonNullable<RosterProposalSummary['compensation']>['alerts'] }
 
   for (let mi = 0; mi < M; mi++) {
     const m = input.members[mi]
@@ -850,12 +936,19 @@ export function buildProposal(model: RosterModel, assign: Int32Array[], index: n
     scoreSum += e.score
     warns += e.warns
     let offs = 0
-    walkComps(input, m, assign[mi], (t, before, after) => {
+    let given = 0
+    walkComps(input, m, assign[mi], (t, before, after, request) => {
       compOffs.push([input.days[t], m.id])
       compensation.days++
+      given++
+      if (request) compensation.requests.met++
       compensation.minutes += m.bank!.journey
       if (after < -ROSTER_COMP_TOLERANCE) compensation.alerts.push({ crewMemberId: m.id, code: m.code, name: m.name, date: input.days[t], before, after })
     })
+    if (input.compensate && m.bank) {
+      compensation.requests.asked += m.requests?.length ?? 0
+      if (!given) compensation.reserved += m.laterRequests?.length ?? 0
+    }
     for (let t = 0; t < T; t++) {
       const di = assign[mi][t]
       if (di >= 0) { assignments.push([input.duties[di].id, m.id]); assignedByDay[t]++ }

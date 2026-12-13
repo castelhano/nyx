@@ -203,7 +203,11 @@ export class DayRepairService {
     const crew = steps.flatMap(s => (s.type === 'crew' ? [{ dutyId: s.dutyId, crewMemberId: s.to }] : []))
     if (crew.length) await this.daily.assignMany(crew, userId)
     // folgas compensadas given last — the crew steps left them without a duty
-    for (const s of steps) if (s.type === 'compOffAdd') await this.daily.setDayOffOn(s.date, s.crewMemberId, 'COMP_OFF', userId)
+    for (const s of steps) {
+      if (s.type !== 'compOffAdd') continue
+      await this.daily.setDayOffOn(s.date, s.crewMemberId, 'COMP_OFF', userId)
+      await this.daily.tieCompRequest(s.date, s.crewMemberId)
+    }
     for (const s of steps) {
       if (s.type !== 'vehicle') continue
       const block = await this.prisma.dailyBlock.findUnique({ where: { id: s.blockId }, select: { dailyOperationId: true } })

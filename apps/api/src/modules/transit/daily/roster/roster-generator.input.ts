@@ -6,7 +6,7 @@ import type { BankPosition } from '../../hour-bank/hour-bank.service'
 import { addDays, dayOf, toDbDate, type Day } from '../../timetabling/plan-validity'
 import { crewLimit } from '../daily-checks'
 import { contractOn } from '../../../hr/contract/contract-on'
-import { NOT_PUBLISHED, STANDBY_LINE, isChange, signatureGroup, type RgDuty, type RgFixed, type RgInput, type RgMember, type RgStatus } from './roster-generator.calc'
+import { COMP_REQUEST_LOOKAHEAD, NOT_PUBLISHED, STANDBY_LINE, isChange, signatureGroup, type RgDuty, type RgFixed, type RgInput, type RgMember, type RgStatus } from './roster-generator.calc'
 
 // Reads everything the generator needs for one empresa/role over [from, to]:
 //  - the duties of the PLANNED days (and PUBLISHED ones, `published`) of the Scopes the empresa
@@ -116,7 +116,7 @@ export async function loadRosterInput(
     },
   })).map(t => [t.id, t]))
 
-  const [duties, entries, occurrences, holidays, timesheet] = await Promise.all([
+  const [duties, entries, occurrences, holidays, timesheet, compRequests] = await Promise.all([
     prisma.dailyDuty.findMany({
       where: {
         dailyOperationId: { in: operations.map(o => o.id) },
@@ -138,16 +138,25 @@ export async function loadRosterInput(
       },
     }),
     prisma.crewOccurrence.findMany({
-      where:  { crewMemberId: { in: memberIds }, status: 'APPROVED', startDate: { lte: toDbDate(to) }, endDate: { gte: toDbDate(periodStart) } },
+      where:  { crewMemberId: { in: memberIds }, status: 'APPROVED', startDate: { lte: toDbDate(addDays(to, 1)) }, endDate: { gte: toDbDate([periodStart, addDays(from, -1)].sort()[0]) } },
       select: { crewMemberId: true, kind: true, startDate: true, endDate: true, startNotBefore: true, endNotAfter: true, absenceType: { select: { effect: true } } },
     }),
-    prisma.holiday.findMany({ where: { date: { gte: toDbDate(from), lte: toDbDate(to) } }, select: { date: true, branchId: true } }),
+    prisma.holiday.findMany({ where: { date: { gte: toDbDate(addDays(from, -1)), lte: toDbDate(addDays(to, 1)) } }, select: { date: true, branchId: true } }),
     // the frequency's real hours before the horizon
     prisma.crewTimesheetDay.findMany({
       where:  { crewMemberId: { in: memberIds }, date: { gte: toDbDate(loadStart), lt: toDbDate(from) } },
       select: { crewMemberId: true, date: true, workedMinutes: true },
     }),
+    // the folga compensada requests still waiting, in the horizon and the days after it
+    prisma.crewOccurrence.findMany({
+      where: {
+        crewMemberId: { in: memberIds }, kind: 'ABSENCE', status: 'REQUESTED', absenceType: { effect: 'COMP_OFF' },
+        startDate: { gte: toDbDate(from), lte: toDbDate(addDays(to, COMP_REQUEST_LOOKAHEAD)) },
+      },
+      select: { id: true, crewMemberId: true, startDate: true },
+    }),
   ])
+  const isHolidayOn = (day: Day) => holidays.some(h => dayOf(h.date) === day && (!h.branchId || h.branchId === branchId))
 
   // lines/vehicle types of every duty read (horizon + history), from its live pieces
   const opDay = new Map(operations.map(o => [o.id, dayOf(o.date)]))
@@ -232,6 +241,25 @@ export async function loadRosterInput(
     const mine = entries.filter(e => e.crewMemberId === m.id)
     const occ  = occurrences.filter(o => o.crewMemberId === m.id)
     const absentOn = (day: Day) => occ.some(o => o.kind === 'ABSENCE' && dayOf(o.startDate) <= day && dayOf(o.endDate) >= day)
+    const dayOffAbsenceOn = (day: Day) => occ.some(o => o.kind === 'ABSENCE' && (o.absenceType?.effect === 'DAY_OFF' || o.absenceType?.effect === 'COMP_OFF') && dayOf(o.startDate) <= day && dayOf(o.endDate) >= day)
+    // the day's rest cycle — covering a titular: his days off
+    const cycleOn = (day: Day) => {
+      const bound = m.shifts.find(s => dayOf(s.validFrom) <= day && (!s.validTo || dayOf(s.validTo) >= day))?.shift ?? null
+      const cov = coveringOn(m.id, day)
+      const t = cov ? titulars.get(cov.titular) : undefined
+      const tPattern = t ? t.restPattern ?? t.shifts.find(s => dayOf(s.validFrom) <= day && (!s.validTo || dayOf(s.validTo) >= day))?.shift.restPattern ?? null : null
+      return { bound, pattern: tPattern ?? m.restPattern ?? bound?.restPattern ?? null, offset: tPattern ? t!.restOffset : m.restOffset }
+    }
+    // a day just outside the horizon is a day off to lean a folga compensada on: what the roster
+    // has on it, else an approved day off, else the rest pattern's
+    const restOutside = (day: Day) => {
+      const kinds = mine.filter(e => dayOf(e.date) === day).map(e => e.kind)
+      if (kinds.includes('DUTY') || kinds.includes('STANDBY')) return false
+      if (kinds.includes('DAY_OFF') || kinds.includes('COMP_OFF') || dayOffAbsenceOn(day)) return true
+      const { pattern, offset } = cycleOn(day)
+      return !!pattern && !restPatternWorks(pattern, offset, day, isHolidayOn(day))
+    }
+    const rest: boolean[] = []
     // a requested weekly day off (effect DAY_OFF) takes the day but not the load
     const reducesLoad = (day: Day) => occ.some(o => o.kind === 'ABSENCE' && o.absenceType?.effect !== 'DAY_OFF' && dayOf(o.startDate) <= day && dayOf(o.endDate) >= day)
     // a folga compensada given by a generation is redone; one launched (by hand, by a request) stays
@@ -243,7 +271,7 @@ export async function loadRosterInput(
     for (const day of days) {
       const onDay = mine.filter(e => dayOf(e.date) === day && isFixed(e))
       const works = onDay.filter(e => e.dailyDuty)
-      const bound = m.shifts.find(s => dayOf(s.validFrom) <= day && (!s.validTo || dayOf(s.validTo) >= day))?.shift ?? null
+      const { bound, pattern, offset } = cycleOn(day)
       const timeWindows = occ.filter(o => o.kind === 'TIME_WINDOW' && dayOf(o.startDate) <= day && dayOf(o.endDate) >= day)
       windows.push(bound)
       limits.push(crewLimit(m, timeWindows))
@@ -251,20 +279,12 @@ export async function loadRosterInput(
       courseExpired.push(!!m.courseExpiresAt && dayOf(m.courseExpiresAt) < day)
       fixed.push(works.length ? merge(works.map(e => ({ s: e.dailyDuty!.summary as DutySummary | null, sig: signature(e.dailyDutyId!, e.dailyDuty!.shiftId) }))) : null)
 
-      // the day's rest cycle — covering a titular: his days off
-      const cov = coveringOn(m.id, day)
-      const t = cov ? titulars.get(cov.titular) : undefined
-      const tPattern = t ? t.restPattern ?? t.shifts.find(s => dayOf(s.validFrom) <= day && (!s.validTo || dayOf(s.validTo) >= day))?.shift.restPattern ?? null : null
-      const pattern = tPattern ?? m.restPattern ?? bound?.restPattern ?? null
-      const offset  = tPattern ? t!.restOffset : m.restOffset
       crewContext.get(day)![m.id] = { restPatternId: pattern?.id ?? null, restOffset: offset }
 
       if (works.length) status.push('fixed')
       else if (onDay.length || absentOn(day) || !bound) status.push('away')
-      else {
-        const isHoliday = holidays.some(h => dayOf(h.date) === day && (!h.branchId || h.branchId === branchId))
-        status.push(pattern && !restPatternWorks(pattern, offset, day, isHoliday) ? 'off' : 'free')
-      }
+      else status.push(pattern && !restPatternWorks(pattern, offset, day, isHolidayOn(day)) ? 'off' : 'free')
+      rest.push(status.at(-1) === 'off' || onDay.some(e => e.kind === 'DAY_OFF' || e.kind === 'COMP_OFF') || dayOffAbsenceOn(day))
     }
 
     // the load window before the horizon
@@ -329,7 +349,11 @@ export async function loadRosterInput(
       blockedVehicleTypes: m.blockedVehicleTypes,
       overtimePreference: m.overtimePreference,
       status, windows, limits, fixed, licenseExpired, courseExpired,
-      targetMinutes, dayLoad, bank: options.bank?.get(m.id), workedBefore, changesBefore, lastSignatures: last, lastSwaps, prevEnd, nextStart,
+      targetMinutes, dayLoad, bank: options.bank?.get(m.id),
+      rest, restBefore: restOutside(addDays(from, -1)), restAfter: restOutside(addDays(to, 1)),
+      requests: compRequests.filter(r => r.crewMemberId === m.id && dayOf(r.startDate) <= to).map(r => ({ t: dayIndex.get(dayOf(r.startDate))!, id: r.id })),
+      laterRequests: compRequests.filter(r => r.crewMemberId === m.id && dayOf(r.startDate) > to).map(r => dayOf(r.startDate)),
+      workedBefore, changesBefore, lastSignatures: last, lastSwaps, prevEnd, nextStart,
       current: days.map(day => {
         const held = mine.find(e => dayOf(e.date) === day && e.dailyDutyId && dutyIndex.has(e.dailyDutyId))
         return held ? dutyIndex.get(held.dailyDutyId!)! : -1
@@ -355,7 +379,8 @@ export async function loadRosterInput(
       range: settings.range,
       rest: crewSettings.range.interShiftRest,
       compensate: params.compensate && !!options.bank,
-      noComp: days.map((day, t) => holidays.some(h => dayOf(h.date) === day && (!h.branchId || h.branchId === branchId)) || !rgDuties.some(d => d.day === t)),
+      noComp: days.map((day, t) => isHolidayOn(day) || !rgDuties.some(d => d.day === t)),
+      compAdjacency: settings.compAdjacency,
     },
   }
 }

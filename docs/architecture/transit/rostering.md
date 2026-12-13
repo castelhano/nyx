@@ -208,7 +208,18 @@ issue):
 3. preferred crew members of a duty (`Duty.constraints.crewMemberIds`): `PIN` per step down the
    list, `PIN_OUT` for someone off it;
 4. with `compensate`: the hour bank — whoever is left free on a day gets a folga compensada, those
-   with the most hours (the previous month's balance first) being the ones left free;
+   with the most hours (the previous month's balance first) being the ones left free. Each folga is
+   worth `compWorth`: `bankPriority`, plus the crew member's own request for the day (a
+   `CrewOccurrence` REQUESTED of a COMP_OFF type, with balance — never held by the adjacency rule),
+   else plus being next to a day off of his (`compAdjacency` PREFER: a run of days without work that
+   holds a day off — the rest pattern's, a launched one, the day before / after the horizon
+   included; a chain of folgas counts). REQUIRE: a loose one is no folga — the day stays idle. A
+   folga that would leave him without a journey for a request of his in the next 7 days is held back
+   (× 0.25), unless the month turns in between with the previous month's balance still there (it
+   would expire). The bank position (`positionsAt`) already has the folgas launched from the
+   horizon on taken out (`reserveComps`) — the generated ones inside it are redone. A folga on a
+   requested day is tied to the request (`RosterEntry.crewOccurrenceId`); publishing the day
+   approves it and tells the crew member in the portal;
 5. the score: the average of each crew member's weighted criteria (`transit.roster.range` + the
    crew `interShiftRest` ideal), on the 0–9999 scale of the other solvers:
 
@@ -303,13 +314,17 @@ accepting the free one swaps, the one losing the least preference.
 **Compensar sobra** (`surplus-repair.calc.ts`, kind `surplus`) — not a pendência: one day at a time
 (the day panel's "Compensar sobra", next to the surplus count), after a generation left crew over.
 Per shift (the crew member's own `CrewMemberShift`), as many as the shift has left over: the holders
-of the shift's duties with a positive hour bank, by the generator's priority (`bankPriority`: the
-previous month's balance first) — the folga takes a whole journey off, even below zero. Each one is
+of the shift's duties with a positive hour bank, by the generator's worth (`compWorth`: his request
+for the day first, then the balance — the previous month's first —, next to a day off weighing in
+with PREFER) — the folga takes a whole journey off, even below zero. The ones the generator wouldn't
+give — loose with `compAdjacency` REQUIRE (group `RULE`), held back for a request of his in the next
+days (`RESERVED`) — only come after the others, listed apart and unmarked: the user confirms them. Each one is
 tried in turn: his duty without him, covered by the surplus (the shift's own first) or by a swap /
 two-level swap (`findSwap`, shared with Crew), never adding a pendência; when nothing covers it he
 keeps the duty and the next one is tried. A fixed crew member on his duty, locked duties and
 holidays are out. The steps: the duty's moves, then `compOffAdd` (a folga compensada entered like
-one by hand — a new generation keeps it).
+one by hand — a new generation keeps it; on a requested day tied to the request, approved at once
+when the day is already published).
 
 ---
 
@@ -370,6 +385,7 @@ staff JWT):
 
 - **`transit.roster`** (per empresa, falling back to global): `lineAccessMode`,
   `maxPreferredLines`, `portalPreferredLines`, `preferredLineGrades`, `defaultWeeklyHours`, `loadPeriodStartDay`,
-  `habitualVehicleDays`, `reserveTargets`, `ruleModes`, `range`, the hour bank start, and the
+  `habitualVehicleDays`, `reserveTargets`, `ruleModes`, `range`, the hour bank start,
+  `compAdjacency` (folga compensada next to a day off: OFF / PREFER / REQUIRE), and the
   Painel's `awayMinDays`, `lineMarginPct` and `rebalanceRules`.
 - **`transit.crew`** (per scope): the CCT rules, `interShiftRest` among them.

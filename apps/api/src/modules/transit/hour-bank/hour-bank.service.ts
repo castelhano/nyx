@@ -7,7 +7,7 @@ import { PrismaService } from '../../../prisma/prisma.service'
 import { resourceRegistry } from '../../../core/resource-registry'
 import { TransitRosterConfigService } from '../settings/transit-roster-config.service'
 import { addDays, dayOf, localToday, toDbDate, type Day } from '../timetabling/plan-validity'
-import { forecastDay, importedDay, lastDayOf, monthOf, nextMonth, runBank } from './hour-bank.calc'
+import { forecastDay, importedDay, lastDayOf, monthOf, nextMonth, reserveComps, runBank } from './hour-bank.calc'
 import { contractOn } from '../../hr/contract/contract-on'
 import { bareCode } from './timesheet-parser'
 
@@ -84,18 +84,32 @@ export class HourBankService {
   // Each crew member's position at the start of `day` (the movements before it) — what the roster
   // generator compensates by: the previous month's credit still unused (it expires at the end of
   // the day's month), the month's own, the negative carried; null without an hour bank
-  async positionsAt(branchId: string, day: Day): Promise<Map<string, BankPosition> | null> {
+  //
+  // `regenerated`: the last day a generation redoes — the folgas compensadas launched from `day` on
+  // (by hand, by a request, by a generation past it) are taken out of the position
+  // (reserveComps); the ones a generation gave up to it are redone, so they stay in
+  async positionsAt(branchId: string, day: Day, regenerated: Day = day): Promise<Map<string, BankPosition> | null> {
     const start = await this.start(branchId)
     const month = monthOf(day)
     if (!start || month < start) return null
     const members = await this.members(branchId)
-    const results = await this.run(members, start, month, new Set(await this.closings(branchId)))
+    const [results, comps] = await Promise.all([
+      this.run(members, start, month, new Set(await this.closings(branchId))),
+      this.prisma.rosterEntry.findMany({
+        where:  {
+          crewMemberId: { in: members.map(m => m.crewMemberId) }, kind: 'COMP_OFF', date: { gte: toDbDate(day) },
+          NOT: { source: 'GENERATED', date: { lte: toDbDate(regenerated) } },
+        },
+        select: { crewMemberId: true, date: true },
+      }),
+    ])
     const out = new Map<string, BankPosition>()
     for (const m of members) {
       const r = results.get(m.crewMemberId)!
       const months = r.months.map(x => ({ month: x.month, closed: x.closed, moves: r.movements.filter(v => monthOf(v.date) === x.month && v.date < day) }))
       const at = runBank(months).at(-1)!
-      out.set(m.crewMemberId, { expiring: at.expiring, lot: at.lot, negative: at.negative, journey: m.journeyOn(day) })
+      const launched = comps.filter(c => c.crewMemberId === m.crewMemberId).map(c => dayOf(c.date))
+      out.set(m.crewMemberId, reserveComps({ expiring: at.expiring, lot: at.lot, negative: at.negative, journey: m.journeyOn(day) }, day, launched))
     }
     return out
   }

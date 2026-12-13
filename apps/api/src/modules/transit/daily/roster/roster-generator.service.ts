@@ -156,7 +156,7 @@ export class RosterGeneratorService {
     // the hour bank — who has the most hours is left free for a folga compensada
     let bank: Awaited<ReturnType<HourBankService['positionsAt']>> = null
     if (params.compensate) {
-      bank = await this.hourBank.positionsAt(params.branchId, params.from)
+      bank = await this.hourBank.positionsAt(params.branchId, params.from, params.to)
       this.stage(job, bank ? 'Banco de horas lido — a sobra recebe folga compensada' : 'Empresa sem banco de horas — a sobra não será compensada')
     }
 
@@ -311,6 +311,13 @@ export class RosterGeneratorService {
     // the folgas compensadas only on the days written
     const writtenDays = new Set(openDuties.map(d => input.days[input.duties.find(x => x.id === d.id)!.day]))
     const compOffs = best.compOffs.filter(([day]) => writtenDays.has(day))
+    // a folga on a day the crew member asked for it: tied to his request (and of its type) — the
+    // publication approves it
+    const requestOn = new Map(input.members.flatMap(m => (m.requests ?? []).map(r => [`${m.id}|${input.days[r.t]}`, r.id] as const)))
+    const requestType = new Map((await this.prisma.crewOccurrence.findMany({
+      where:  { id: { in: compOffs.flatMap(([day, id]) => requestOn.get(`${id}|${day}`) ?? []) } },
+      select: { id: true, absenceTypeId: true },
+    })).map(r => [r.id, r.absenceTypeId]))
     await this.prisma.$transaction(async tx => {
       // the previous generations' plantões extras on the PLANNED days (this one's stay)
       await tx.dailyDuty.deleteMany({
@@ -340,7 +347,11 @@ export class RosterGeneratorService {
             kind: kindOf.get(dailyDutyId) === 'STANDBY' ? 'STANDBY' as const : 'DUTY' as const, source: 'GENERATED',
           })),
           ...best.dayOffs.map(([day, crewMemberId]) => ({ crewMemberId, date: toDbDate(day), kind: 'DAY_OFF' as const, source: 'GENERATED', absenceTypeId: weeklyOff })),
-          ...compOffs.map(([day, crewMemberId]) => ({ crewMemberId, date: toDbDate(day), kind: 'COMP_OFF' as const, source: 'GENERATED', absenceTypeId: compOff })),
+          ...compOffs.map(([day, crewMemberId]) => {
+            const request = requestOn.get(`${crewMemberId}|${day}`)
+            const absenceTypeId = request ? requestType.get(request) ?? compOff : compOff
+            return { crewMemberId, date: toDbDate(day), kind: 'COMP_OFF' as const, source: 'GENERATED', absenceTypeId, crewOccurrenceId: request && requestType.has(request) ? request : null }
+          }),
         ],
       })
       if (changes.length) await tx.dailyChangeLog.createMany({ data: changes })

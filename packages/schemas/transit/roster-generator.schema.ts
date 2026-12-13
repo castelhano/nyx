@@ -114,8 +114,13 @@ export interface RosterQuality {
 export interface RosterCompensation {
   days:    number
   minutes: number
-  // free days left without one (a holiday, a crew member outside the hour bank)
+  // free days left without one (a holiday, a crew member outside the hour bank, not next to a day
+  // off with compAdjacency REQUIRE)
   idle:    number
+  // the crew members' folga compensada requests (REQUESTED) in the horizon, and the ones given
+  requests: { asked: number; met: number }
+  // requests in the days after the horizon whose crew member was held back for them
+  reserved: number
   alerts:  { crewMemberId: string; code: string; name: string; date: string; before: number; after: number }[]
 }
 

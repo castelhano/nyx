@@ -68,6 +68,21 @@ export const lastDayOf = (month: string) => {
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
 }
 
+// A position at `day` with the folgas compensadas already launched from `day` on taken out — each
+// one journey, in date order: in `day`'s month the previous month's credit first, then the
+// month's, then negative; past the month's turn the previous month's has expired and the month's
+// is the one that's left. What a generator compensating `day` on may still count on.
+export function reserveComps(p: { expiring: number; lot: number; negative: number; journey: number }, day: string, comps: string[]) {
+  let { expiring, lot, negative } = p
+  for (const c of [...comps].sort()) {
+    let d = p.journey
+    if (monthOf(c) === monthOf(day)) { const a = Math.min(expiring, d); expiring -= a; d -= a }
+    const b = Math.min(lot, d); lot -= b; d -= b
+    negative -= d
+  }
+  return { ...p, expiring, lot, negative }
+}
+
 // The bank over consecutive months (each with its movements in date order): each month's
 // figures — after its closing when closed, as of now when open (the months after an open one
 // carry on as if it had closed). A closed month's days are frozen entries, so running it again

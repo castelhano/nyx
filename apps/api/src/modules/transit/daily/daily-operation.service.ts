@@ -18,6 +18,7 @@ import { canonicalJson } from '../timetabling/crew-plan/crew-plan.service'
 import { defaultIntervalMaxMinutes, samePlaceRule } from '../timetabling/vehicle-plan/block-issues.utils'
 import { addDays, dayOf, fromToday, localToday, parseStartDate, toDbDate, type Day } from '../timetabling/plan-validity'
 import { systemAbsenceTypeId } from '../crew/crew-absence-type/system-types'
+import { notifyChange } from '../crew/crew-member/crew-change-request'
 import { materializeDay } from './daily-materialize'
 import { loadDailyRelief } from './daily-relief'
 import { crewIssues, loadCrewFacts, vehicleIssues, type BlockFacts, type DutyFacts } from './daily-checks'
@@ -181,9 +182,12 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
     const op = await this.operation(id)
     const from = status === 'PUBLISHED' ? 'PLANNED' : 'PUBLISHED'
     if (op.status !== from) throw new BadRequestException(status === 'PUBLISHED' ? 'Só um dia planejado pode ser publicado' : 'Só um dia publicado pode ser encerrado')
-    await this.prisma.dailyOperation.update({
-      where: { id },
-      data:  status === 'PUBLISHED' ? { status, publishedAt: new Date() } : { status, closedAt: new Date() },
+    await this.prisma.$transaction(async tx => {
+      await tx.dailyOperation.update({
+        where: { id },
+        data:  status === 'PUBLISHED' ? { status, publishedAt: new Date() } : { status, closedAt: new Date() },
+      })
+      if (status === 'PUBLISHED') await approveMetRequests(tx, op.scopeId, dayOf(op.date))
     })
   }
 
@@ -367,6 +371,27 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
       await tx.rosterEntry.deleteMany({ where: { crewMemberId, date: toDbDate(date), dailyDutyId: null } })
       if (kind) await tx.rosterEntry.create({ data: { crewMemberId, date: toDbDate(date), kind, absenceTypeId: typeId } })
     })
+  }
+
+  // A folga compensada given on a day the crew member asked for one (his request still REQUESTED):
+  // tied to the request, of its type — approved now when the day is already published, else
+  // when it is (approveMetRequests)
+  async tieCompRequest(date: Day, crewMemberId: string): Promise<void> {
+    const request = await this.prisma.crewOccurrence.findFirst({
+      where:  { crewMemberId, kind: 'ABSENCE', status: 'REQUESTED', absenceType: { effect: 'COMP_OFF' }, startDate: toDbDate(date) },
+      select: { id: true, absenceTypeId: true },
+    })
+    if (!request) return
+    await this.prisma.rosterEntry.updateMany({
+      where: { crewMemberId, date: toDbDate(date), kind: 'COMP_OFF' },
+      data:  { crewOccurrenceId: request.id, absenceTypeId: request.absenceTypeId },
+    })
+    const m = await this.prisma.crewMember.findUnique({ where: { id: crewMemberId }, select: { employee: { select: { branchId: true } } } })
+    const published = await this.prisma.dailyOperation.findFirst({
+      where:  { date: toDbDate(date), status: 'PUBLISHED', scope: { operators: { some: { branchId: m?.employee.branchId } } } },
+      select: { scopeId: true },
+    })
+    if (published) await this.prisma.$transaction(tx => approveMetRequests(tx, published.scopeId, date))
   }
 
   // no compensatory day off on a holiday (hour bank: a holiday worked is paid, never compensated)
@@ -751,4 +776,28 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
       })),
     }
   }
+}
+
+// Publishing a day: the folga compensada requests a generation met on it (its COMP_OFF tied to the
+// request, still REQUESTED) are approved — the day off becomes the request's — and the crew
+// member is told in the portal
+async function approveMetRequests(tx: Prisma.TransactionClient, scopeId: string, day: Day): Promise<void> {
+  const branches = (await tx.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true } })).map(o => o.branchId)
+  const met = await tx.rosterEntry.findMany({
+    where:  {
+      date: toDbDate(day), kind: 'COMP_OFF', occurrence: { status: 'REQUESTED' },
+      crewMember: { employee: { branchId: { in: branches } } },
+    },
+    select: { id: true, crewMemberId: true, crewOccurrenceId: true },
+  })
+  if (!met.length) return
+  await tx.crewOccurrence.updateMany({
+    where: { id: { in: met.map(e => e.crewOccurrenceId!) } },
+    data:  { status: 'APPROVED', reviewedAt: new Date(), reviewNotes: 'Atendido na publicação da escala' },
+  })
+  await tx.rosterEntry.updateMany({ where: { id: { in: met.map(e => e.id) } }, data: { source: 'REQUEST' } })
+  await notifyChange(tx, met.map(e => ({
+    crewMemberId: e.crewMemberId,
+    message: `Seu pedido de folga compensada em ${day.slice(8, 10)}/${day.slice(5, 7)} foi aprovado.`,
+  })))
 }

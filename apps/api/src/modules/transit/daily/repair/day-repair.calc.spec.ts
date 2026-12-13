@@ -227,6 +227,38 @@ describe('compensar sobra', () => {
     expect(items[0]).toMatchObject({ label: 'Turno MAN', options: [], unsolved: expect.stringContaining('saldo') })
   })
 
+  it("the crew member's request for the day comes first, even with less balance", () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L1')],
+      [member('h1', { current: [0] }), member('h2', { current: [1], requests: [{ t: 0, id: 'r' }] }), member('f')],
+      [bank(900), bank(0, 300), null],
+    ))
+    expect(items[0]).toMatchObject({ id: 'surplus:h2', proposed: 0 })
+    expect(items[0].options[0].notes).toContain('a pedido do operador')
+  })
+
+  it('REQUIRE: a loose one only apart, unmarked, when nobody next to a day off can take it', () => {
+    const base = surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L1')],
+      [member('h1', { current: [0] }), member('h2', { current: [1], restAfter: true }), member('f')],
+      [bank(900), bank(0, 300), null],
+    )
+    const items = compensateSurplus({ ...base, rg: { ...base.rg, compAdjacency: 'REQUIRE' } })
+    expect(items.map(i => [i.id, i.proposed, i.group])).toEqual([['surplus:h2', 0, undefined]])
+    const alone = compensateSurplus({ ...base, rg: { ...base.rg, compAdjacency: 'REQUIRE' }, exclude: new Set(['h2']) })
+    expect(alone[0]).toMatchObject({ id: 'surplus:h1', proposed: null, group: 'RULE' })
+  })
+
+  it('held back for his request in the next days: apart, unmarked', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1')],
+      [member('h1', { current: [0], laterRequests: ['2026-10-08'] }), member('f')],
+      [bank(0, 600), null],
+    ))
+    expect(items[0]).toMatchObject({ id: 'surplus:h1', proposed: null, group: 'RESERVED' })
+    expect(items[0].options[0].notes).toContain('pedido de folga em 08/10 — o saldo não cobre os dois')
+  })
+
   it('no folga compensada on a holiday', () => {
     const items = compensateSurplus(surplusInput([duty('D1', 'L1')], [member('h1', { current: [0] }), member('f')], [bank(900), null], { holiday: 'Natal' }))
     expect(items).toHaveLength(1)

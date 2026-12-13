@@ -1,6 +1,6 @@
 import type { RepairItem, RepairStep } from '@nyx/schemas'
 import type { BankPosition } from '../../hour-bank/hour-bank.service'
-import { bankPriority } from '../roster/roster-generator.calc'
+import { compWorth } from '../roster/roster-generator.calc'
 import { crewState, findSwap, type CrewRepairInput } from './crew-repair.calc'
 
 // "Compensar sobra" — pure. One day, after a generation left crew over: per shift, as many crew
@@ -13,7 +13,12 @@ import { crewState, findSwap, type CrewRepairInput } from './crew-repair.calc'
 // The shift of a crew member left over is his own (CrewMemberShift); a candidate holds a duty of
 // that shift and has a positive balance — as the generator with "compensar", the folga takes a
 // whole journey off it even when it ends below zero. Out of the candidates: a fixed crew member
-// on his duty, and the locked duties (not in the input).
+// on his duty, and the locked duties (not in the input). The order is the generator's worth
+// (compWorth): his own request for the day first, next to a day off of his (the day before or
+// after) with compAdjacency PREFER. The ones the generator wouldn't give — not next to a day off
+// with REQUIRE (group RULE), or held back for a request of his in the next days (RESERVED) — only
+// come after the others, when the surplus still has room, apart and not proposed: the user
+// confirms them.
 
 export interface SurplusRepairInput extends Pick<CrewRepairInput, 'rg' | 'holder' | 'holderId' | 'holderLabel' | 'dutyLabel' | 'compOff'> {
   // per member: his shift on the day (null: none)
@@ -32,7 +37,8 @@ export interface SurplusRepairInput extends Pick<CrewRepairInput, 'rg' | 'holder
 }
 
 const hm = (m: number) => `${m < 0 ? '−' : ''}${Math.floor(Math.abs(m) / 60)}h${String(Math.abs(m) % 60).padStart(2, '0')}`
-const balanceOf = (b: BankPosition) => b.expiring + b.lot - b.negative
+const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
+const balanceOf = (b: BankPosition) => b.expiring + b.lot + b.negative
 
 export function compensateSurplus(input: SurplusRepairInput): RepairItem[] {
   const s = crewState(input)
@@ -61,12 +67,17 @@ export function compensateSurplus(input: SurplusRepairInput): RepairItem[] {
       const h = holder[di]
       if (d.day !== t || d.standby || h < 0 || input.dutyShift[di] !== shift) return []
       const b = input.bank[h]
-      if (!b || balanceOf(b) <= 0 || rg.members[h].status[t] !== 'free' || d.preferred.includes(h) || input.exclude?.has(rg.members[h].id)) return []
-      return [{ di, h, b, priority: bankPriority(b.expiring, b.lot) }]
+      const m = rg.members[h]
+      if (!b || balanceOf(b) <= 0 || m.status[t] !== 'free' || d.preferred.includes(h) || input.exclude?.has(m.id)) return []
+      const request = m.requests?.some(r => r.t === t) ?? false
+      const adjacent = !!m.restBefore || !!m.restAfter
+      const w = compWorth(rg.compAdjacency, date, b, { adjacent, request }, m.laterRequests)
+      const group: RepairItem['group'] = request ? undefined : w.reserved ? 'RESERVED' : rg.compAdjacency === 'REQUIRE' && !adjacent ? 'RULE' : undefined
+      return [{ di, h, b, priority: w.worth, request, adjacent, reserved: w.reserved, group }]
     }).sort((a, b) => b.priority - a.priority || balanceOf(b.b) - balanceOf(a.b))
 
     let given = 0
-    for (const c of candidates) {
+    for (const c of [...candidates.filter(x => !x.group), ...candidates.filter(x => x.group)]) {
       if (given >= want) break
       if (moved.has(key(c.h, t)) || holder[c.di] !== c.h) continue
       const freeNow = freeOn(t)
@@ -104,6 +115,9 @@ export function compensateSurplus(input: SurplusRepairInput): RepairItem[] {
           kind: 'COMP_GIVE',
           text: cover.kind === 'FREE' ? `${cover.text} na ${input.dutyLabel[c.di]}` : cover.text,
           notes: [
+            ...(c.request ? ['a pedido do operador'] : []),
+            ...(!c.request && rg.compAdjacency !== 'OFF' ? [c.adjacent ? 'encostada na folga' : 'não encostada na folga'] : []),
+            ...(c.reserved ? [`pedido de folga em ${ddmm(c.reserved)} — o saldo não cobre os dois`] : []),
             ...(c.b.expiring > 0 ? [`saldo do mês anterior ${hm(c.b.expiring)}`] : []),
             ...(cover.kind !== 'FREE' ? [cover.kind === 'SWAP' ? 'por troca' : 'por troca em dois níveis'] : []),
           ],
@@ -111,8 +125,9 @@ export function compensateSurplus(input: SurplusRepairInput): RepairItem[] {
           steps: [...cover.steps, { type: 'compOffAdd', date, crewMemberId: rg.members[c.h].id }],
           affected: [rg.members[c.h].id, ...cover.affected],
         }],
-        proposed: 0,
+        proposed: c.group ? null : 0,
         unsolved: null,
+        ...(c.group ? { group: c.group } : {}),
       })
       release(c.di)
       for (const [mi, di] of cover.set) { set(mi, t, di); hold(di, mi) }

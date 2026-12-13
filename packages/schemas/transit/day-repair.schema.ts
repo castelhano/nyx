@@ -71,6 +71,10 @@ export interface RepairItem {
   proposed:  number | null
   // why nothing solves it
   unsolved:  string | null
+  // Compensar sobra — one the generator wouldn't give, listed apart for the user to confirm: RULE —
+  // not next to a day off (compAdjacency REQUIRE); RESERVED — held back for a request of his in
+  // the next days
+  group?:    'RULE' | 'RESERVED'
 }
 
 export interface DayRepairProposal {

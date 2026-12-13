@@ -76,8 +76,15 @@ export function CompensationSummary({ c }: { c: RosterCompensation }) {
     <div className="space-y-1 text-xs">
       <p className="text-[11px] text-muted-foreground">
         Sobra compensada: <span className="text-foreground font-medium">{c.days} folga(s)</span> · {hm(c.minutes)} abatidas do banco
-        {c.idle > 0 && ` · ${c.idle} dia(s) livre(s) sem compensação (feriado ou fora do banco)`}
+        {c.idle > 0 && ` · ${c.idle} dia(s) livre(s) sem compensação (feriado, fora do banco ou longe da folga)`}
       </p>
+      {(c.requests.asked > 0 || c.reserved > 0) && (
+        <p className="text-[11px] text-muted-foreground">
+          {c.requests.asked > 0 && <>Pedidos de folga compensada: <span className="text-foreground font-medium">{c.requests.met} de {c.requests.asked}</span> atendido(s)</>}
+          {c.requests.asked > 0 && c.reserved > 0 && ' · '}
+          {c.reserved > 0 && `${c.reserved} pedido(s) logo após o período — operador poupado para ele`}
+        </p>
+      )}
       {c.alerts.length > 0 && (
         <div className="space-y-0.5">
           <p className={cn('font-medium text-amber-600 dark:text-amber-400')}>{c.alerts.length} compensação(ões) sem saldo suficiente</p>

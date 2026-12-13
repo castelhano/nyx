@@ -38,11 +38,20 @@ const COPY: Record<DayRepairKind, {
     summary: ['Pendências', 'Reparadas', 'Restam'], confirm: 'Confirmar reparo',
   },
   surplus: {
-    intro:   'Por turno, tantos quantos sobraram: quem tem mais horas no banco (saldo do mês anterior primeiro) recebe folga compensada, e a tabela dele vai para a sobra — livre, ou por troca, mexendo no mínimo. Só entra quem a sobra consegue cobrir. Tabelas travadas e operadores fixos não mudam.',
+    intro:   'Por turno, tantos quantos sobraram: o pedido do operador para o dia primeiro, depois quem tem mais horas no banco (saldo do mês anterior primeiro; encostada na folga pesa a favor) recebe folga compensada, e a tabela dele vai para a sobra — livre, ou por troca, mexendo no mínimo. Só entra quem a sobra consegue cobrir. Tabelas travadas e operadores fixos não mudam.',
     columns: ['Operador', 'Turno · banco', 'Tabela', 'Quem assume'], empty: 'Nenhuma sobra a compensar no dia.', skip: '— não compensar —',
     picked:  n => `${n} folga(s) compensada(s) escolhida(s)`,
     summary: ['Propostas', 'Compensadas', 'Fora'], confirm: 'Confirmar compensação',
   },
+}
+
+// Compensar sobra — the note of a folga the crew member asked for (surplus-repair.calc.ts), set apart
+const REQUEST_NOTE = 'a pedido do operador'
+
+// Compensar sobra — the ones the generator wouldn't give, apart: unmarked, the user confirms
+const GROUP_COPY: Record<NonNullable<RepairItem['group']>, { title: string; text: string }> = {
+  RULE:     { title: 'Fora da regra', text: 'a folga compensada não fica encostada numa folga do operador (configuração: obrigatório encostar). Marque as que quer dar mesmo assim.' },
+  RESERVED: { title: 'Reservados para pedido', text: 'o operador pediu folga compensada nos próximos dias e o saldo não cobre as duas. Marque para dar agora mesmo assim.' },
 }
 
 export interface RepairRequest { kind: DayRepairKind; from: string; to: string; onlyId?: string }
@@ -135,6 +144,53 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  const row = (it: RepairItem) => {
+    const k = pick(it)
+    const option = k == null ? null : it.options[k]
+    return (
+      <tr key={it.id} className="border-b border-border/60 [&>td]:py-1.5 [&>td]:px-2 align-top">
+        <td className="whitespace-nowrap font-medium">{it.label}{days.length === 1 && it.published && <PublishedBadge />}</td>
+        <td className="text-xs text-muted-foreground">{it.reason}</td>
+        <td className="text-xs whitespace-nowrap">{it.current ?? <span className="text-muted-foreground">—</span>}</td>
+        <td>
+          {it.options.length ? (
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
+                {it.group ? (
+                  // out of the rule: one option, the user marks it to confirm
+                  <label className="flex flex-1 items-center gap-2 text-xs cursor-pointer">
+                    <input type="checkbox" checked={k != null} onChange={e => setChosen({ ...chosen, [it.id]: e.target.checked ? 0 : null })} className="accent-amber-600" />
+                    <span>{REPAIR_OPTION_LABEL[it.options[0].kind]}: {it.options[0].text}</span>
+                  </label>
+                ) : (
+                  <select value={k ?? ''} onChange={e => setChosen({ ...chosen, [it.id]: e.target.value === '' ? null : Number(e.target.value) })}
+                    className={cn('h-7 w-full border rounded-sm text-xs bg-input-bg px-1.5', k == null ? 'border-amber-500/60 text-muted-foreground' : 'border-input')}>
+                    <option value="">{it.proposed == null ? '— escolher (quadro insuficiente) —' : COPY[kind].skip}</option>
+                    {it.options.map((o, i) => <option key={i} value={i}>{REPAIR_OPTION_LABEL[o.kind]}: {o.text}</option>)}
+                  </select>
+                )}
+                {kind === 'surplus' && compMember(it) && (
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs shrink-0" disabled={isFetching}
+                    title="Deixar este operador fora da proposta — o próximo do turno, pela ordem do banco, entra no lugar"
+                    onClick={() => leaveOut(it)}>
+                    Próximo
+                  </Button>
+                )}
+              </div>
+              {(option ?? (it.group ? it.options[0] : null))?.notes.length ? (
+                <div className="flex flex-wrap gap-1">
+                  {(option ?? it.options[0]).notes.map(n => (
+                    <span key={n} className={cn('rounded-sm px-1.5 py-0.5 text-[11px]', n === REQUEST_NOTE ? 'bg-accent text-accent-foreground font-medium' : 'bg-muted text-muted-foreground')}>{n}</span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : <span className="text-xs text-muted-foreground">{it.unsolved ?? 'sem solução'}</span>}
+        </td>
+      </tr>
+    )
+  }
+
   const solvedOn = (d: string) => picked.filter(p => p.it.date === d).length
   const affectedOn = (d: string) => new Set(picked.filter(p => p.it.date === d).flatMap(p => p.option.affected)).size
   const publishedDays = days.filter(d => items.some(i => i.date === d && i.published) && solvedOn(d) > 0)
@@ -192,40 +248,19 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
                         {items.some(i => i.date === d && i.published) && <PublishedBadge />}
                       </td></tr>
                     )}
-                    {items.filter(i => i.date === d).map(it => {
-                      const k = pick(it)
-                      const option = k == null ? null : it.options[k]
-                      return (
-                        <tr key={it.id} className="border-b border-border/60 [&>td]:py-1.5 [&>td]:px-2 align-top">
-                          <td className="whitespace-nowrap font-medium">{it.label}{days.length === 1 && it.published && <PublishedBadge />}</td>
-                          <td className="text-xs text-muted-foreground">{it.reason}</td>
-                          <td className="text-xs whitespace-nowrap">{it.current ?? <span className="text-muted-foreground">—</span>}</td>
-                          <td>
-                            {it.options.length ? (
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-1.5">
-                                  <select value={k ?? ''} onChange={e => setChosen({ ...chosen, [it.id]: e.target.value === '' ? null : Number(e.target.value) })}
-                                    className={cn('h-7 w-full border rounded-sm text-xs bg-input-bg px-1.5', k == null ? 'border-amber-500/60 text-muted-foreground' : 'border-input')}>
-                                    <option value="">{it.proposed == null ? '— escolher (quadro insuficiente) —' : COPY[kind].skip}</option>
-                                    {it.options.map((o, i) => <option key={i} value={i}>{REPAIR_OPTION_LABEL[o.kind]}: {o.text}</option>)}
-                                  </select>
-                                  {kind === 'surplus' && compMember(it) && (
-                                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs shrink-0" disabled={isFetching}
-                                      title="Deixar este operador fora da proposta — o próximo do turno, pela ordem do banco, entra no lugar"
-                                      onClick={() => leaveOut(it)}>
-                                      Próximo
-                                    </Button>
-                                  )}
-                                </div>
-                                {option && option.notes.length > 0 && (
-                                  <div className="flex flex-wrap gap-1">
-                                    {option.notes.map(n => <span key={n} className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{n}</span>)}
-                                  </div>
-                                )}
-                              </div>
-                            ) : <span className="text-xs text-muted-foreground">{it.unsolved ?? 'sem solução'}</span>}
-                          </td>
-                        </tr>
+                    {items.filter(i => i.date === d && !i.group).map(row)}
+                    {(['RULE', 'RESERVED'] as const).map(g => {
+                      const list = items.filter(i => i.date === d && i.group === g)
+                      return list.length > 0 && (
+                        <Fragment key={g}>
+                          <tr><td colSpan={4} className="pt-4 pb-1.5 px-0">
+                            <p className="flex gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                              <Icons.AlertTriangle className="w-4 h-4 shrink-0" />
+                              <span><span className="font-medium">{GROUP_COPY[g].title}</span> — {GROUP_COPY[g].text}</span>
+                            </p>
+                          </td></tr>
+                          {list.map(row)}
+                        </Fragment>
                       )
                     })}
                   </Fragment>
@@ -244,7 +279,7 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
                 </thead>
                 <tbody>
                   {days.map(d => {
-                    const total = items.filter(i => i.date === d).length
+                    const total = items.filter(i => i.date === d && (!i.group || pick(i) != null)).length
                     return (
                       <tr key={d} className="border-b border-border/60 [&>td]:py-1.5 [&>td]:px-2">
                         <td>{WEEKDAY[weekday(d)]} {fmtDay(d)}</td>

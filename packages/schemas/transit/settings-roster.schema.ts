@@ -105,6 +105,11 @@ export const rosterSettingsSchema = withMeta(z.object({
   // the share of the hour bank the empresa takes as days off (folga compensada) — the Painel
   // sizes the crew for it; the rest is paid at the bank's closing
   hourBankCompPct: z.number().int().min(0).max(100).default(100),
+  // a folga compensada next to a day off (the rest pattern's, or another folga — a chain of them
+  // counts): OFF — indifferent; PREFER — it weighs over a little more balance; REQUIRE — the
+  // generator never gives a loose one (Compensar sobra lists them apart, to confirm). A crew
+  // member's own request is never held by it.
+  compAdjacency: z.enum(['OFF', 'PREFER', 'REQUIRE']).default('PREFER'),
   ruleModes: z.object({
     lineAccess:     ruleMode.default('BLOCK'),
     vehicleType:    ruleMode.default('BLOCK'),
@@ -135,6 +140,12 @@ export const rosterSettingsSchema = withMeta(z.object({
 
 export type RosterSettings = z.infer<typeof rosterSettingsSchema>
 export type RosterReserveTarget = RosterSettings['reserveTargets'][number]
+
+export const COMP_ADJACENCY_LABEL: Record<RosterSettings['compAdjacency'], string> = {
+  OFF:     'Indiferente',
+  PREFER:  'Preferencial',
+  REQUIRE: 'Obrigatório',
+}
 
 export const LINE_ACCESS_MODE_LABEL: Record<RosterSettings['lineAccessMode'], string> = {
   WHITELIST: 'WHITELIST • bloqueia todas',
