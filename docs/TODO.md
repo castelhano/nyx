@@ -3,21 +3,23 @@
 ---
 # Outros
 > Aumentar horario de inicio ideal turnos (2P em especial) para evitar mostrar alertas de fora do ideal
+> 203 Ajustar viagem de 06h50 B Futuro da linha 301
+> Adiciona viagens da 409 integração, tratar exportação (gtfs em especial) para ignorar partidas de empresas nao selecionadas (acredito que já está correto, apenas validar)
+
 
 
 ## Alto
-[ ] Ao carregar um OSO no planejamento, incluir altomaticamente retornos reservados quando for eficiente
+[ ] Componente month com compatibilidade para o firefox
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
 [ ] Edição da escala diária
 
 ## Medio
 [ ] Revisar keybind, casos de tecla aparentemente presa (F10)
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
-[ ] Afastamento sem data de retorno (INSS), ação de desligar funcionário, situação/filtro na lista de operadores (CSV respeitando filtros) e PDF do resumo do quadro para o RH — plano: `docs/proposal/misfits/plan_crew_leave_termination_v1.md`
 
 ## Baixo
 [ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
-[ ] Separar conceito de preparo e conclusao de servico
+[-] Separar conceito de preparo e conclusao de servico
 [-] Unificar metodo de geração de CSV entre listpages (fragmentado em cada pagina hoje)
 
 
