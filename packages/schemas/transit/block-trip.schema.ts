@@ -19,7 +19,7 @@ export const blockTripSchema = withMeta(
       domain:         'transit',
       labelField:     'departureMinutes',
       listVisibility: 'visible',
-      keybind:        'v',
+      keybind:        'e',
     }),
 
     sequence: z.number().int().min(1).meta({

@@ -5,7 +5,7 @@ import { withMeta } from '../with-meta'
 export const branchSchema = withMeta(
   z.object({
     id:        z.uuid().meta({listVisibility: 'hidden'}),
-    companyId: z.uuid().meta({ label: 'Empresa', listVisibility: 'hidden', className: 'md:w-1/2', widget: 'select', resource: 'company', labelField: 'legalName', keybind: 'q', filter: { type: 'relation', endpoint: 'core/company', labelField: 'legalName' } }),
+    companyId: z.uuid().meta({ label: 'Empresa', listVisibility: 'hidden', className: 'md:w-1/2', widget: 'select', resource: 'company', labelField: 'legalName', keybind: 'a', filter: { type: 'relation', endpoint: 'core/company', labelField: 'legalName' } }),
     // Geral
     name:      z.string().min(2).regex(/^[^|]*$/, 'Não pode conter "|"').meta({ label: 'Nome', className: 'md:w-1/2', listVisibility: 'visible', placeholder: 'Nome abreviado', keybind: 'g' }),
     taxId:     z.string().length(14).nullable().optional().meta({ label: 'CNPJ', mask: 'cnpj', className: 'md:w-64', placeholder: '00.000.000/00', listVisibility: 'hidden', keybind: 'x' }),
@@ -15,9 +15,9 @@ export const branchSchema = withMeta(
     email:     z.email().nullable().optional().meta({ label: 'E-mail', widget: 'email', className: 'md:w-64', placeholder: 'contato@filial.com.br', listVisibility: 'hidden', keybind: 'e' }),
     // Endereço
     address:   z.string().nullable().optional().meta({ label: 'Endereço', placeholder: 'Rua, número, complemento', listVisibility: 'never', keybind: 'd' }),
-    city:      z.string().nullable().optional().meta({ label: 'Cidade', className: 'md:w-1/2', listVisibility: 'visible', keybind: 'v' }),
+    city:      z.string().nullable().optional().meta({ label: 'Cidade', className: 'md:w-1/2', listVisibility: 'visible', keybind: 'o' }),
     state:     z.string().max(2).nullable().optional().meta({ label: 'UF', className: 'w-24', placeholder: 'SP', listVisibility: 'visible', keybind: 'y' }),
-    zipCode:   z.string().nullable().optional().meta({ label: 'CEP', mask: 'cep', className: 'md:w-64', placeholder: '00000-000', listVisibility: 'never', keybind: 'p' }),
+    zipCode:   z.string().nullable().optional().meta({ label: 'CEP', mask: 'cep', className: 'md:w-64', placeholder: '00000-000', listVisibility: 'never', keybind: 's' }),
     // Controle
     createdAt: z.date().meta({ showInForm: false }),
     updatedAt: z.date().meta({ showInForm: false }),

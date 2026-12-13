@@ -39,7 +39,7 @@ export const lineServiceRequirementSchema = withMeta(
       listVisibility: 'visible',
       filter:         { type: 'relation', endpoint: 'transit/day-type', labelField: 'name' },
       className:      'md:w-1/3',
-      keybind:        't',
+      keybind:        'e',
     }),
 
     direction: z.enum(['OUTBOUND', 'INBOUND', 'CIRCULAR']).meta({
@@ -57,7 +57,7 @@ export const lineServiceRequirementSchema = withMeta(
       listVisibility: 'visible',
       filter:         true,
       className:      'md:w-50',
-      keybind:        'n',
+      keybind:        'k',
       optionLabels:   SERVICE_REQUIREMENT_KIND_LABEL,
     }),
 
@@ -70,7 +70,7 @@ export const lineServiceRequirementSchema = withMeta(
       labelField:     'name',
       listVisibility: 'visible',
       className:      'md:w-1/3',
-      keybind:        'p',
+      keybind:        'o',
     }),
 
     earliestMinutes: z.number().int().min(0).meta({
@@ -78,7 +78,7 @@ export const lineServiceRequirementSchema = withMeta(
       widget:         'time',
       listVisibility: 'visible',
       className:      'md:w-28',
-      keybind:        'i',
+      keybind:        'l',
     }),
 
     latestMinutes: z.number().int().min(0).meta({

@@ -31,7 +31,7 @@ export const tripSchema = withMeta(
       labelField:     'name',
       listVisibility: 'visible',
       filter:         { type: 'relation', endpoint: 'transit/transit-route', labelField: 'name' },
-      keybind:        'r',
+      keybind:        'e',
     }),
 
     // minutes from operational day start — allows values > 1440 for overnight trips
@@ -39,14 +39,14 @@ export const tripSchema = withMeta(
       label:          'Partida (min)',
       listVisibility: 'visible',
       className:      'md:w-40',
-      keybind:        'p',
+      keybind:        'a',
     }),
 
     arrivalMinutes: z.number().int().min(0).meta({
       label:          'Chegada (min)',
       listVisibility: 'visible',
       className:      'md:w-40',
-      keybind:        'h',
+      keybind:        'o',
     }),
 
     requiredVehicleType: vehicleTypeSchema.optional().meta({
@@ -54,7 +54,7 @@ export const tripSchema = withMeta(
       listVisibility: 'hidden',
       filter:         true,
       className:      'md:w-48',
-      keybind:        'v',
+      keybind:        's',
       optionLabels:   VEHICLE_TYPE_LABELS,
     }),
 

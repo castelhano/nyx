@@ -127,7 +127,7 @@ export const vehiclePlanSchema = withMeta(
       labelField:     'name',
       listVisibility: 'hidden',
       helpText:       'Só em Férias/Especial: o tipo de dia cujas OSOs as linhas podem continuar usando.',
-      keybind:        'b',
+      keybind:        'a',
     }),
 
     // filter only — plans whose scope the branch operates (ScopeOperator), see VehiclePlanService

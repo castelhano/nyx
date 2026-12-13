@@ -16,7 +16,7 @@ export const dutyActivitySchema = withMeta(
       label:          'Tipo',
       listVisibility: 'visible',
       filter:         true,
-      keybind:        't',
+      keybind:        'e',
       optionLabels: {
         SIGN_ON:  'Apresentação',
         SIGN_OFF: 'Encerramento',
@@ -34,13 +34,13 @@ export const dutyActivitySchema = withMeta(
       domain:         'transit',
       labelField:     'name',
       listVisibility: 'visible',
-      keybind:        'n',
+      keybind:        'a',
     }),
 
     startMinutes: z.number().int().min(0).meta({
       label:          'Início (min)',
       listVisibility: 'visible',
-      keybind:        'i',
+      keybind:        'd',
     }),
 
     endMinutes: z.number().int().min(0).meta({

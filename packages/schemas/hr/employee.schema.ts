@@ -51,7 +51,7 @@ export const employeeSchema = withMeta(
       label: 'Nome Preferido',
       listVisibility: 'hidden',
       className: 'md:w-1/3',
-      keybind: 'm',
+      keybind: 'e',
     }),
 
     taxId: z.string().meta({

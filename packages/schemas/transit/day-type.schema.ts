@@ -34,7 +34,7 @@ export const dayTypeSchema = withMeta(
       placeholder:    'Ex: Dia Útil',
       listVisibility: 'visible',
       className:      'md:w-96',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     description: z.string().optional().meta({
@@ -56,7 +56,7 @@ export const dayTypeSchema = withMeta(
       label:       'Prioridade',
       placeholder: '0',
       className:   'md:w-28',
-      keybind:     'p',
+      keybind:     'e',
       helpText:    'Número menor = maior prioridade na resolução automática quando mais de um padrão é ativo para a mesma data',
     }),
 

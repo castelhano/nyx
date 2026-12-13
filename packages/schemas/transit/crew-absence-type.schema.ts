@@ -35,7 +35,7 @@ export const crewAbsenceTypeSchema = withMeta(
       label:          'Nome',
       listVisibility: 'visible',
       className:      'md:w-1/2',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     effect: z.enum(CREW_ABSENCE_EFFECTS).default('ABSENCE').meta({

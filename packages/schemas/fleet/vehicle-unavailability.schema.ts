@@ -30,7 +30,7 @@ export const vehicleUnavailabilitySchema = withMeta(
       placeholder:    'Ex.: Manutenção preventiva',
       listVisibility: 'visible',
       className:      'md:w-1/2',
-      keybind:        'm',
+      keybind:        'e',
     }),
 
     notes: z.string().optional().meta({

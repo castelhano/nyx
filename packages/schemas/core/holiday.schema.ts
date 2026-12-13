@@ -19,7 +19,7 @@ export const holidaySchema = withMeta(
       label:          'Nome',
       listVisibility: 'visible',
       className:      'md:w-1/2',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     branchId: z.uuid().optional().nullable().meta({

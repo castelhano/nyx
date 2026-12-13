@@ -58,7 +58,7 @@ export const dutyPieceSchema = withMeta(
       domain:         'transit',
       labelField:     'blockNumber',
       listVisibility: 'visible',
-      keybind:        'b',
+      keybind:        'e',
     }),
 
     // assigned by the server in chronological order
@@ -72,7 +72,7 @@ export const dutyPieceSchema = withMeta(
     startMinutes: z.number().int().min(0).meta({
       label:          'Início (min)',
       listVisibility: 'visible',
-      keybind:        'i',
+      keybind:        'd',
     }),
 
     endMinutes: z.number().int().min(0).meta({

@@ -19,19 +19,19 @@ export const blockIntervalSchema = withMeta(
       domain:         'transit',
       labelField:     'name',
       listVisibility: 'visible',
-      keybind:        't',
+      keybind:        'e',
     }),
 
     departureMinutes: z.number().int().min(0).meta({
       label:          'Início (min)',
       listVisibility: 'visible',
-      keybind:        'p',
+      keybind:        'd',
     }),
 
     arrivalMinutes: z.number().int().min(0).meta({
       label:          'Fim (min)',
       listVisibility: 'visible',
-      keybind:        'h',
+      keybind:        'a',
     }),
 
     // trip group member (TransitTrip.bundleId) — managed from the vehicle plan Gantt only

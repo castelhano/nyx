@@ -127,7 +127,7 @@ export const dutySchema = withMeta(
       filter:         true,
       defaultValue:   'DRIVER',
       className:      'md:w-40',
-      keybind:        'p',
+      keybind:        'e',
       optionLabels:   CREW_ROLE_LABEL,
     }),
 
@@ -136,7 +136,7 @@ export const dutySchema = withMeta(
       label:          'Tabela',
       listVisibility: 'visible',
       className:      'md:w-28',
-      keybind:        'n',
+      keybind:        'c',
     }),
 
     kind: z.enum(DUTY_KINDS).default('STRAIGHT').meta({
@@ -145,7 +145,7 @@ export const dutySchema = withMeta(
       filter:         true,
       defaultValue:   'STRAIGHT',
       className:      'md:w-44',
-      keybind:        't',
+      keybind:        'd',
       optionLabels:   DUTY_KIND_LABEL,
     }),
 

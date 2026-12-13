@@ -45,13 +45,13 @@ export const blockDeadrunSchema = withMeta(
     departureMinutes: z.number().int().min(0).meta({
       label:          'Partida (min)',
       listVisibility: 'visible',
-      keybind:        'p',
+      keybind:        'e',
     }),
 
     arrivalMinutes: z.number().int().min(0).meta({
       label:          'Chegada (min)',
       listVisibility: 'visible',
-      keybind:        'h',
+      keybind:        'a',
     }),
 
     // trip group member (TransitTrip.bundleId) — managed from the vehicle plan Gantt only

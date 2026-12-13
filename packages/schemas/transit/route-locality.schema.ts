@@ -65,7 +65,7 @@ export const routeLocalitySchema = withMeta(
       widget:         'switch',
       listVisibility: 'visible',
       filter:         true,
-      keybind:        't',
+      keybind:        'e',
     }),
 
     // the crew may take the meal break here on this route — a meal BREAK elsewhere is

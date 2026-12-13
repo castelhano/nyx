@@ -22,7 +22,7 @@ export const lineDepartureSchema = withMeta(
       labelField:     'name',
       listVisibility: 'visible',
       filter:         { type: 'relation', endpoint: 'transit/transit-route', labelField: 'name' },
-      keybind:        'r',
+      keybind:        'e',
     }),
 
     departureMinutes: z.number().int().min(0).meta({
@@ -37,7 +37,7 @@ export const lineDepartureSchema = withMeta(
       listVisibility: 'visible',
       filter:         true,
       className:      'md:w-48',
-      keybind:        'v',
+      keybind:        'd',
       optionLabels:   VEHICLE_TYPE_LABELS,
     }),
 

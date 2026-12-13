@@ -139,11 +139,15 @@ taxId: z.string().meta({ label: 'CNPJ Raiz', keybind: 'x' }),
 **Rules:**
 - Keys must be a single lowercase letter (`a–z`). Do not use digits or special characters.
 - **Do not use the reserved letters below** — they are intercepted by the browser before reaching the app.
-- Boolean, switch, checkbox, and radio fields do not receive keybinds (they don't accept focus).
+- `AutoForm` gives no keybind to boolean, switch, checkbox and radio fields. A custom page may: the `Switch` takes an `id` and focus (the goal planning form binds two), and a box around it may toggle on click.
 - Bindings are scoped to the form's Keywatch group and unregistered on unmount — no global pollution.
 - Only one field per form may declare the same key.
 - These shortcuts have `display: false` — they do not appear in the `Alt+K` shortcuts modal.
 - Custom pages (that don't use `AutoForm`) must call `useFieldKeybinds()` from `lib/keywatch` manually.
+
+#### Enter moves to the next field
+
+Inside a form, `Enter` on an input, a select, a `Switch` (`role=switch`) or a closed `MultiSelect` (`role=combobox`, `aria-expanded` not `true`) moves focus to the form's next focusable field (Keywatch `tabOnEnter`, on by default). An open `MultiSelect` keeps `Enter` to toggle its highlighted option, and `Esc` closes its list keeping the focus. A field opts out with `data-keywatch="default"` (the browser's own Enter) or `"none"` (Enter does nothing).
 
 #### Reserved letters — Ctrl+Shift+[key] (Chrome / Edge on Windows)
 
@@ -169,7 +173,7 @@ taxId: z.string().meta({ label: 'CNPJ Raiz', keybind: 'x' }),
 | `M` | Guest profile switcher in some Chrome versions |
 | `V` | Special paste (read-only) |
 
-**Confirmed safe:** `A` `C` `D` `E` `F` `G` `K` `L` `M` `O` `S` `U` `X` `Y`
+**Confirmed safe:** `A` `C` `D` `E` `F` `G` `K` `L` `O` `S` `X` `Y` (`U` is reserved on Linux, `M` is risky — see above)
 
 ---
 ### Standard combinations

@@ -11,13 +11,13 @@ export const calendarExceptionSchema = withMeta(
       listVisibility: 'visible',
       filter:         { type: 'date_range' },
       defaultValue:   '$today',
-      keybind:        'i',
+      keybind:        'd',
     }),
 
     validTo: z.date().optional().meta({
       label:          'Fim',
       listVisibility: 'visible',
-      keybind:        'v',
+      keybind:        'a',
     }),
 
     // every line of the scope, including lines created later. Either scopeId or lineIds,
@@ -73,7 +73,7 @@ export const calendarExceptionSchema = withMeta(
       label:          'Observações',
       widget:         'textarea',
       listVisibility: 'never',
-      keybind:        'n',
+      keybind:        'x',
     }),
 
     createdAt: z.date().meta({ showInForm: false, listVisibility: 'never' }),

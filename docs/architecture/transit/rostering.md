@@ -351,7 +351,8 @@ staff JWT):
   staff on his behalf, requested or approved, count; a portal request over the quota is refused, one
   launched on his behalf passes with a warning on the launch form (`transit/crew-member/:id/portal-quotas`).
 - **Requests**: one day each, `REQUESTED`, what was asked kept (`createFromPortal`); approval stays
-  on the Escala screen.
+  on the Escala screen — but a folga compensada request the generator (or Compensar sobra) met is
+  approved when its day is published, and he's told in the portal (Generator › compensate).
 - **Change requests** (`CrewChangeRequest`, `portal-change-request.service.ts`): a lasting change
   with no date — another shift (of his empresa) or another group of his rest pattern, which he picks
   by its days off over the next 4 weeks (holidays counted when the pattern is `offOnHolidays`). One

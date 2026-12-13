@@ -31,7 +31,7 @@ export const lineRevisionSchema = withMeta(
       listVisibility: 'visible',
       defaultValue:   '$today',
       className:      'md:w-48',
-      keybind:        'i',
+      keybind:        'e',
     }),
 
     description: z.string().min(2).meta({

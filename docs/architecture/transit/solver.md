@@ -87,7 +87,7 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 
 | Rule | Description |
 |---|---|
-| Chaining | same locality: `cur.dep − prev.arr ≥ minLayoverMinutes` — or ≥ 0 when the plan already has those two trips back to back (start current); another locality of the same place (within `sameLocalityMaxKm`): `cur.dep − prev.arr ≥ max(minLayoverMinutes, matrix minutes)`, no displacement; elsewhere: `cur.dep ≥ prev.arr + 1 + matrix(prev.dest → cur.origin)` |
+| Chaining | same locality: `cur.dep − prev.arr ≥ layover` — or ≥ 0 when the plan already has those two trips back to back (start current); another locality of the same place (within `sameLocalityMaxKm`): `cur.dep − prev.arr ≥ max(layover, matrix minutes)`, no displacement; elsewhere: `cur.dep ≥ prev.arr + 2 + matrix(prev.dest → cur.origin)` — the displacement leaves a minute after the arrival and gets there a minute before the departure (`DEADRUN_GAP` at each end). `layover` = `minLayoverMinutes`, or the line's own turnaround after the trip when larger (`layoverAfter`: the OSO load and Redistribuir only) |
 | Line change | going on as another line where the arriving route doesn't allow it (`allowsLineChange` off) only through the depot — whatever the place; a line change between two localities of the same place is still a line change |
 | Depot reach | depot → first trip and last trip → depot exist in the matrix |
 | Vehicle type | one type accepted by every trip (required type, else the line's allowed) |

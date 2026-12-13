@@ -101,7 +101,8 @@ chart of supply × demand, longest run of days worked in the cycle.
 
 **Lines per shift** (`lineAnalysis`, the "Linhas" section — never the whole day: spare crew in the
 morning don't cover the afternoon). The plantão is one more line (`STANDBY_LINE`). A duty counts for
-every line it runs, and who may take it needs all of them plus a vehicle type he doesn't block —
+every line it runs — a child line (`parentLineId`) as its parent, the only one listed (`lineFamilyRoot`,
+rostering.md › CrewMemberLine) —, and who may take it needs all of them plus a vehicle type he doesn't block —
 as the generator. Day by day over the window: the enabled **working** (rest pattern and group)
 against the line's duties of the day, so enabled crew all in one group show short on its day off.
 The day's duties (and the margin) never count above the shift's crew working that day: a day the

@@ -907,7 +907,7 @@ export default function LineScheduleDetailPage() {
     { key: 'd', fieldId: 'ls-dayTypeId' },           // LineSchedule.dayTypeId
     { key: 'e', fieldId: 'ls-notes' },                // LineSchedule.notes
     { key: 'l', fieldId: 'ld-departureMinutes' },    // LineDeparture.departureMinutes
-    { key: 'v', fieldId: 'ld-requiredVehicleType' }, // LineDeparture.requiredVehicleType
+    { key: 'x', fieldId: 'ld-requiredVehicleType' }, // LineDeparture.requiredVehicleType
     { key: 's', fieldId: 'ld-stopPattern' },          // LineDeparture.stopPattern
     { key: 'a', fieldId: 'ld-notes' },                // LineDeparture.notes
     { key: 'k', fieldId: 'ld-markingInput' },         // new marking field
@@ -1207,7 +1207,7 @@ export default function LineScheduleDetailPage() {
                       <Select
                         id="ld-requiredVehicleType"
                         size="sm"
-                        keybind="v"
+                        keybind="x"
                         value={pendingNew.requiredVehicleType ?? ''}
                         onChange={e => patchPendingNew({ requiredVehicleType: (e.target.value || undefined) as VehicleType | undefined })}
                       >
@@ -1389,7 +1389,7 @@ export default function LineScheduleDetailPage() {
                             else e.target.value = minutesToHHMM(focused.departureMinutes)
                           }}
                         />
-                        <KeyHint k="s" />
+                        <KeyHint k="l" />
                       </div>
                     </div>
 
@@ -1398,7 +1398,7 @@ export default function LineScheduleDetailPage() {
                       <Select
                         id="ld-requiredVehicleType"
                         size="sm"
-                        keybind="v"
+                        keybind="x"
                         value={focused.requiredVehicleType ?? ''}
                         onChange={e => patchDeparture(focused.id, { requiredVehicleType: (e.target.value || undefined) as VehicleType | undefined })}
                       >
@@ -1412,7 +1412,7 @@ export default function LineScheduleDetailPage() {
                       <Select
                         id="ld-stopPattern"
                         size="sm"
-                        keybind="p"
+                        keybind="s"
                         value={focused.stopPattern}
                         onChange={e => patchDeparture(focused.id, { stopPattern: e.target.value as StopPattern })}
                       >

@@ -10,7 +10,7 @@ export const lineGroupSchema = withMeta(
       label:          'Nome',
       listVisibility: 'visible',
       className: 'md:w-1/2',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     branchId: z.uuid().optional().meta({

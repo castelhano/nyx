@@ -15,7 +15,7 @@ export const restPatternSchema = withMeta(
       placeholder:    'Ex.: 6x1 revezamento sáb/dom',
       listVisibility: 'visible',
       className:      'md:w-1/2',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     anchorDate: z.date().meta({
@@ -23,7 +23,7 @@ export const restPatternSchema = withMeta(
       helpText:       'Primeiro dia do ciclo do grupo A.',
       listVisibility: 'visible',
       className:      'md:w-44',
-      keybind:        'b',
+      keybind:        'e',
     }),
 
     offOnHolidays: z.boolean().default(false).meta({

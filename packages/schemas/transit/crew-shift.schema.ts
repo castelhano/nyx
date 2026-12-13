@@ -34,7 +34,7 @@ export const crewShiftSchema = withMeta(
       listVisibility: 'visible',
       // two columns of the rows below (2 × w-32 + gap-x-3)
       className:      'md:w-[16.75rem]',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     priority: z.number().int().min(0).default(0).meta({

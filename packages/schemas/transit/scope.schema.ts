@@ -10,7 +10,7 @@ export const scopeSchema = withMeta(
       label:          'Nome',
       listVisibility: 'visible',
       className:      'md:w-1/2',
-      keybind:        'n',
+      keybind:        'g',
     }),
 
     description: z.string().optional().meta({

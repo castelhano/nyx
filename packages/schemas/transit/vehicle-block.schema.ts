@@ -32,7 +32,7 @@ export const vehicleBlockSchema = withMeta(
       label:          'Bloco',
       listVisibility: 'visible',
       className:      'md:w-28',
-      keybind:        'b',
+      keybind:        'e',
     }),
 
     branchId: z.uuid().optional().meta({
@@ -61,7 +61,7 @@ export const vehicleBlockSchema = withMeta(
       listVisibility: 'visible',
       filter:         true,
       className:      'md:w-48',
-      keybind:        't',
+      keybind:        'd',
       optionLabels:   VEHICLE_TYPE_LABELS,
     }),
 

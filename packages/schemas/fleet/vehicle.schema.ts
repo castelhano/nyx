@@ -101,7 +101,7 @@ export const vehicleSchema = withMeta(
       filter:         true,
       defaultValue:   'STANDARD',
       className:      'md:w-48',
-      keybind:        'p',
+      keybind:        'e',
       optionLabels:   VEHICLE_TYPE_LABELS,
     }),
 
