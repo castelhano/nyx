@@ -779,15 +779,23 @@ function renderOsoSheet(
   setCell(ws, addr(4, tvRow), '', { border: { top: THIN, bottom: THIN } })
   setCell(ws, addr(5, tvRow), '', { border: { top: THIN, bottom: THIN, left: THIN } })
   setCell(ws, addr(6, tvRow), '', { border: { top: THIN, bottom: THIN } })
-  // G:H fits 5 values per line. The breaks are explicit and the row grows by hand: neither
-  // Excel nor LibreOffice auto-fits the height of a merged cell
-  const CYCLE_TIMES_PER_LINE = 5
-  const cycleTimeLines: string[] = []
-  for (let i = 0; i < summary.cycleTimesMinutes.length; i += CYCLE_TIMES_PER_LINE) {
-    cycleTimeLines.push(summary.cycleTimesMinutes.slice(i, i + CYCLE_TIMES_PER_LINE).map(m => `${m}'`).join(' '))
+  // the cell wraps on its own; only the row's height is set here, since neither Excel nor
+  // LibreOffice grows a row to fit a merged cell. G:H holds about 22 characters of it per
+  // line (measured on the PDF: "86' 99' 108' 116' 123'" fits, "113' 131' 144' 150' 158'"
+  // doesn't), so the lines are counted wrapping word by word at that width
+  const CYCLE_TIMES_LINE_CHARS = 22
+  let cycleTimeLineCount = 1
+  let lineChars = 0
+  for (const word of summary.cycleTimesMinutes.map(m => `${m}'`)) {
+    if (lineChars > 0 && lineChars + 1 + word.length > CYCLE_TIMES_LINE_CHARS) {
+      cycleTimeLineCount++
+      lineChars = word.length
+    } else {
+      lineChars += (lineChars > 0 ? 1 : 0) + word.length
+    }
   }
-  setCell(ws, addr(7, tvRow), cycleTimeLines.join('\n'), { font: baseFont({ bold: true }), align: { vertical: 'middle', wrapText: true }, border: { top: THIN, bottom: THIN, left: HAIR, right: MEDIUM }, merge: rangeAddr(7, tvRow, 8, tvRow) })
-  if (cycleTimeLines.length > 1) ws.getRow(tvRow).height = ws.properties.defaultRowHeight * cycleTimeLines.length
+  setCell(ws, addr(7, tvRow), summary.cycleTimesMinutes.map(m => `${m}'`).join(' '), { font: baseFont({ bold: true }), align: { vertical: 'middle', wrapText: true }, border: { top: THIN, bottom: THIN, left: HAIR, right: MEDIUM }, merge: rangeAddr(7, tvRow, 8, tvRow) })
+  if (cycleTimeLineCount > 1) ws.getRow(tvRow).height = ws.properties.defaultRowHeight * cycleTimeLineCount
 
   resumoTriplet(4, 'Frota Operacional', op1?.fleet, op2?.fleet, summary.totals.fleet, '0')
   resumoTriplet(7, 'Horas Operadas', op1 ? duration(op1.operatingMinutes) : undefined, op2 ? duration(op2.operatingMinutes) : undefined, duration(summary.totals.operatingMinutes), '[h]:mm')
