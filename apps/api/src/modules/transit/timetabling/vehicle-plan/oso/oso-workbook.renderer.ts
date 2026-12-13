@@ -919,11 +919,52 @@ function renderOsoSheet(
   // exceljs only prefixes the column with $, and LibreOffice ignores the mixed reference that
   // leaves — the frequency panels below would land on the PDF
   ws.pageSetup.printArea = `${colLetter(1)}$1:${colLetter(LAST_DATA_COL)}$${sigRow + 1}`
+  paginate(ws, [...bandTops.slice(1).map(top => top - 2), resumoStart], sigRow + 1)
   const variantOf = new Map<string, number>()
   for (const e of assembled.carros.flatMap(c => c.events)) {
     if (e.kind === 'trip' && e.childLineCode !== undefined && e.variantRank !== undefined) variantOf.set(e.childLineCode, e.variantRank)
   }
   renderFrequencyPanels(ws, buildFrequencyPanels(assembled), variantOf)
+}
+
+// A4 landscape inside the margins set in renderOsoSheet
+const PRINTABLE_HEIGHT_CM = 21 - 1 - 0.5
+// what LibreOffice scales the fixed A:U width to when fitting it to the page, measured on the
+// PDF (a 12.75pt row prints 10.75pt tall) — the same for every sheet, the width never changes
+const WIDTH_SCALE = 0.843
+// LibreOffice grows the rows whose labels wrap, so the heights read here run up to ~1.5% short
+// of what it prints: a page is filled only this far
+const PAGE_FILL = 0.97
+// below this, fitting the sheet on one page makes the times too small to read
+const MIN_SINGLE_PAGE_SCALE = 0.68
+// repeated at the top of every page after the first: title, operator, line, day type
+const TITLE_ROWS = 4
+
+// A sheet whose height would push the scale below MIN_SINGLE_PAGE_SCALE is fitted to the width
+// alone, as a one-band OSO is, over as many pages as it takes — broken only where a band
+// starts, or before the RESUMO, which always goes with the signatures
+function paginate(ws: ExcelJS.Worksheet, blockStarts: number[], lastRow: number): void {
+  const rowHeightCm = (r: number) => (ws.getRow(r).height ?? ws.properties.defaultRowHeight) / 72 * 2.54
+  const heightCm    = (from: number, to: number) => { let h = 0; for (let r = from; r <= to; r++) h += rowHeightCm(r); return h }
+
+  if (PRINTABLE_HEIGHT_CM / heightCm(1, lastRow) >= MIN_SINGLE_PAGE_SCALE) return
+
+  const capacity = PRINTABLE_HEIGHT_CM / WIDTH_SCALE * PAGE_FILL
+  const titleCm  = heightCm(1, TITLE_ROWS)
+
+  const ends = [...blockStarts.map(s => s - 1), lastRow]
+  let used = 0
+  ends.forEach((end, i) => {
+    const block = heightCm(i === 0 ? 1 : ends[i - 1] + 1, end)
+    if (used > 0 && used + block > capacity) {
+      ws.getRow(ends[i - 1]).addPageBreak()
+      used = titleCm
+    }
+    used += block
+  })
+
+  ws.pageSetup.fitToHeight    = 0
+  ws.pageSetup.printTitlesRow = `1:${TITLE_ROWS}`
 }
 
 // The RESUMO's km, worked out in the blank area to its right (I:U over its 13 rows): each
