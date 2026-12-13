@@ -566,6 +566,13 @@ export default function VehiclePlanPage() {
               onClick:  () => setChangeDepotOpen(true),
               disabled: isPending || selectedLineIds.size === 0,
             },
+            {
+              // same as q+w+o: staged, the whole plan renumbered on Salvar
+              label:    'Reordenar blocos',
+              icon:     Icons.ListOrdered,
+              onClick:  handleRenumberBlocks,
+              disabled: isPending,
+            },
             { separator: true as const },
             {
               label:    'Ajustar Ciclo',
