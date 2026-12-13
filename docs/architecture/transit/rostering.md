@@ -82,6 +82,10 @@ titles that should have one.
     `preferredLineGrades`;
   - `priority` = the empresa's priority lines for him (no limit, the crew portal can't change them).
   - A preferred or priority line must be one he may operate.
+  - Parent lines only: a child line (`TransitLine.parentLineId`) follows its parent — it isn't
+    listed (operator's lines screen, crew portal, Painel) nor accepted, and every crew line rule
+    (generator, the day's checks, Painel) reads a child line's trips as the parent's
+    (`lineFamilyRoot`). The duty labels keep the trips' own lines.
 - **`RestPattern`** (regime de folga) — `pattern` one char per day (`T` works, `F` off) from
   `anchorDate`. The day of the cycle on a date = `(date − anchor + restOffset) mod length`, so the
   crew of one pattern with different offsets are its **groups** (A, B…): a week apart

@@ -9,6 +9,7 @@ import { OPEN_CHANGE, changeRequestSelect, changeText, settleChangeRequests } fr
 import { parseDay } from '../timetabling/dop/dop-resolution'
 import { contractOn } from '../../hr/contract/contract-on'
 import { STANDBY_LINE } from '../daily/roster/roster-generator.calc'
+import { lineFamilyRoot } from '../network/line/line-family'
 import { type ConsoleCrew, type ConsoleDuty, type ConsoleInput, type ConsolePattern } from './console.calc'
 
 // What the Painel de Escala reads from the database — one load per request, the figures in
@@ -75,7 +76,7 @@ export async function loadConsoleInput(
   const dayTypes = await prisma.dayType.findMany({ where: { id: { in: typeIds } }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, code: true, name: true } })
 
   const [lines, schedules] = await Promise.all([
-    prisma.transitLine.findMany({ where: { scopeId: scope.id, isActive: true }, orderBy: { code: 'asc' }, select: { id: true, code: true } }),
+    prisma.transitLine.findMany({ where: { scopeId: scope.id, isActive: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, parentLineId: true } }),
     // a line runs on a day type when it has an approved OS for it
     prisma.lineSchedule.findMany({ where: { status: 'APPROVED', validTo: null, line: { scopeId: scope.id, isActive: true } }, select: { lineId: true, dayTypeId: true } }),
   ])
@@ -113,9 +114,11 @@ export async function loadConsoleInput(
     }),
   ])
   const typeOfBlock = new Map(blocks.map(b => [b.id, b.vehicleType as string]))
+  // a child line counts as its parent (lineFamilyRoot)
+  const root = await lineFamilyRoot(prisma, blockTrips.map(bt => bt.trip.route.lineId))
   const tripsOf = new Map<string, { lineId: string; start: number; end: number }[]>()
   for (const bt of blockTrips) {
-    tripsOf.set(bt.vehicleBlockId, [...(tripsOf.get(bt.vehicleBlockId) ?? []), { lineId: bt.trip.route.lineId, start: bt.trip.departureMinutes, end: bt.trip.arrivalMinutes }])
+    tripsOf.set(bt.vehicleBlockId, [...(tripsOf.get(bt.vehicleBlockId) ?? []), { lineId: root(bt.trip.route.lineId), start: bt.trip.departureMinutes, end: bt.trip.arrivalMinutes }])
   }
   const dayTypeOfPlan = new Map([...planOf.values()].flatMap(vp => vp.crewPlans.map(c => [c.id, vp.dayTypeId] as const)))
 
@@ -309,7 +312,7 @@ export async function loadConsoleInput(
     scopeId: scope.id, branchId, role, today,
     scopes: operated.map(o => ({ id: o.scope.id, name: o.scope.name })),
     days, dayTypes, shifts, plans, duties, crew, patterns,
-    lines: lines.map(l => ({ id: l.id, code: l.code })),
+    lines: lines.filter(l => !l.parentLineId).map(l => ({ id: l.id, code: l.code })),
     lineAccessMode: settings.lineAccessMode, lineMarginPct: settings.lineMarginPct, ruleModes: settings.ruleModes,
     restFloor: crewSettings.range.interShiftRest.floor, bankCompPct: settings.hourBankCompPct,
     noProfile, fixedCar, requests,

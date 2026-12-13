@@ -50,11 +50,11 @@ export class CrewMemberLineService extends BaseService<CrewMemberLine, CreateCre
   }
 
   // active lines the empresa operates: one of their LineOperators, or (no operators) any
-  // operator of their Scope
+  // operator of their Scope — the parents only: a child line follows its parent (lineFamilyRoot)
   private operatedLines(branchId: string) {
     return this.prisma.transitLine.findMany({
       where: {
-        isActive: true,
+        isActive: true, parentLineId: null,
         OR: [
           { operators: { some: { branchId } } },
           { operators: { none: {} }, scope: { operators: { some: { branchId } } } },
@@ -152,9 +152,10 @@ export class CrewMemberLineService extends BaseService<CrewMemberLine, CreateCre
     // the empresa must operate the line: one of its LineOperators, or any operator of its Scope
     const line = await this.prisma.transitLine.findUnique({
       where:  { id: row.lineId },
-      select: { scopeId: true, operators: { select: { branchId: true } } },
+      select: { scopeId: true, parentLineId: true, operators: { select: { branchId: true } } },
     })
     if (!line) throw new BadRequestException('Linha não encontrada')
+    if (line.parentLineId) throw new BadRequestException('Linha filha segue a linha pai — defina na linha pai')
     const operated = line.operators.length
       ? line.operators.some(o => o.branchId === branchId)
       : !!line.scopeId && !!(await this.prisma.scopeOperator.findFirst({ where: { scopeId: line.scopeId, branchId }, select: { id: true } }))

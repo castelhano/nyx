@@ -19,6 +19,7 @@ import { defaultIntervalMaxMinutes, samePlaceRule } from '../timetabling/vehicle
 import { addDays, dayOf, fromToday, localToday, parseStartDate, toDbDate, type Day } from '../timetabling/plan-validity'
 import { systemAbsenceTypeId } from '../crew/crew-absence-type/system-types'
 import { notifyChange } from '../crew/crew-member/crew-change-request'
+import { lineFamilyRoot } from '../network/line/line-family'
 import { materializeDay } from './daily-materialize'
 import { loadDailyRelief } from './daily-relief'
 import { crewIssues, loadCrewFacts, vehicleIssues, type BlockFacts, type DutyFacts } from './daily-checks'
@@ -537,12 +538,14 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
     const dutyPins = new Map(logical.map(d => [d.id, (d.constraints as { crewMemberIds?: string[] } | null)?.crewMemberIds ?? []]))
     const bundleCrew = new Map(plans.flatMap(p => Object.entries((p.constraints as VehiclePlanConstraints | null)?.bundleCrew ?? {})))
     const coverOf = new Map(covers.map(c => [c.crewMemberId, c.coverCrewMemberId!]))
+    // the line rules of a duty read a child line as its parent (lineFamilyRoot)
+    const root = await lineFamilyRoot(this.prisma, [...relief.values()].flatMap(rb => rb?.trips.map(t => t.lineId) ?? []))
     const dutyFacts: DutyFacts[] = duties.map(d => {
       const live = d.pieces.filter(p => !result.pieces.get(p.id)?.isStale && p.dailyBlockId)
       const lineIds = new Set<string>(), types = new Set<VehicleTypeValue>()
       for (const p of live) {
         const rb = relief.get(p.dailyBlockId!)
-        for (const t of rb?.trips ?? []) if (t.arrivalMinutes > p.startMinutes && t.departureMinutes < p.endMinutes) lineIds.add(t.lineId)
+        for (const t of rb?.trips ?? []) if (t.arrivalMinutes > p.startMinutes && t.departureMinutes < p.endMinutes) lineIds.add(root(t.lineId))
         const b = blockById.get(p.dailyBlockId!)
         if (b) types.add(b.vehicle?.vehicleType ?? b.vehicleType)
       }

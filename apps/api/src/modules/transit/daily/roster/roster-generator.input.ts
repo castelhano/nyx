@@ -5,6 +5,7 @@ import type { TransitRosterConfigService } from '../../settings/transit-roster-c
 import type { BankPosition } from '../../hour-bank/hour-bank.service'
 import { addDays, dayOf, toDbDate, type Day } from '../../timetabling/plan-validity'
 import { crewLimit } from '../daily-checks'
+import { lineFamilyRoot } from '../../network/line/line-family'
 import { contractOn } from '../../../hr/contract/contract-on'
 import { COMP_REQUEST_LOOKAHEAD, NOT_PUBLISHED, STANDBY_LINE, isChange, signatureGroup, type RgDuty, type RgFixed, type RgInput, type RgMember, type RgStatus } from './roster-generator.calc'
 
@@ -432,6 +433,8 @@ export async function dutyLines(prisma: PrismaService, dutyIds: string[]) {
   const tripsByBlock = new Map<string, typeof trips>()
   for (const t of trips) tripsByBlock.set(t.dailyBlockId!, [...(tripsByBlock.get(t.dailyBlockId!) ?? []), t])
   const typeOf = new Map(blocks.map(b => [b.id, b.vehicle?.vehicleType ?? b.vehicleType]))
+  // a child line's minutes count for its parent (lineFamilyRoot)
+  const root = await lineFamilyRoot(prisma, trips.flatMap(t => t.lineId ?? []))
 
   const out = new Map<string, { lines: { lineId: string; minutes: number }[]; vehicleTypes: string[]; bundles: string[] }>()
   for (const p of pieces) {
@@ -443,9 +446,10 @@ export async function dutyLines(prisma: PrismaService, dutyIds: string[]) {
       const minutes = Math.min(t.endMinutes, p.endMinutes) - Math.max(t.startMinutes, p.startMinutes)
       if (minutes > 0 && t.bundleId && !f.bundles.includes(t.bundleId)) f.bundles.push(t.bundleId)
       if (minutes <= 0 || !t.lineId) continue
-      const l = f.lines.find(x => x.lineId === t.lineId)
+      const lineId = root(t.lineId)
+      const l = f.lines.find(x => x.lineId === lineId)
       if (l) l.minutes += minutes
-      else f.lines.push({ lineId: t.lineId, minutes })
+      else f.lines.push({ lineId, minutes })
     }
   }
   return out
