@@ -1118,22 +1118,17 @@ export interface FixedTripCandidate {
 
 // ── shared packing primitive ────────────────────────────────────────────────
 //
-// Both assignFixedTripsToBlocks (below) and redistributeTrips (Fase
-// "Redistribuir" — see docs/FLOW.md) need the exact same greedy loop: walk
-// candidates in departure order, and for each one scan every still-open block
-// for the tightest still-valid fit, opening a new block only when none
-// qualifies. What differs between them is only what "fits" means and what
-// placing a candidate into a block actually commits — a fixed, already-known
-// arrival for the OSO-switch case; a cycle that may retroactively shrink the
-// block's last trip (within its margin) for the elastic Redistribuir case.
+// redistributeTrips (Fase "Redistribuir" — see docs/FLOW.md) walks candidates in
+// departure order, and for each one scans every still-open block for the tightest
+// still-valid fit, opening a new block only when none qualifies — a cycle that may
+// retroactively shrink the block's last trip (within its margin). (Loading an OSO
+// into a plan no longer packs here: the server places it with the solver's line
+// stage — vehicle-solver proposeLineBlocks.)
 // `evaluate` decides both: it returns null when the candidate can't go in that
 // block at all, or `{ score, commit }` when it can — `score` is what the
-// tightest-fit comparison ranks by (so both a static field comparison and an
-// elastic one that can prefer a block only reachable by shrinking share the
-// same ranking), and `commit()` performs the actual mutation, invoked only for
-// the block that wins. `openNew` builds the first item of a fresh block from a
-// candidate that fit nowhere — trivial (identity) for the fixed case, but a
-// real transform (candidate → placed item, cycle resolved) for the elastic one.
+// tightest-fit comparison ranks by, and `commit()` performs the actual mutation,
+// invoked only for the block that wins. `openNew` builds the first item of a fresh
+// block from a candidate that fit nowhere (candidate → placed item, cycle resolved).
 interface PackBlock<T> { items: T[] }
 
 function packGreedy<C, T>(
@@ -1157,48 +1152,6 @@ function packGreedy<C, T>(
   }
 
   return open.map(b => b.items)
-}
-
-/** Same greedy tightest-fit idea as assignRoundsToBlocks, for trips whose
- *  departureMinutes is already fixed by an approved LineDeparture — never shifts a
- *  trip's time to make it fit (no maneuver-margin tolerance: an approved partida's
- *  time isn't negotiable), and never mixes vehicle types in the same block. Used by
- *  the OSO-switch feature (switch-schedule-logic.ts), where trips come straight from
- *  the target schedule's departures instead of being generated from frequency
- *  windows — so, unlike a round (which already bundles ida+volta as one unit),
- *  each trip here is an independent leg and nothing pre-pairs them. A block can only
- *  take a trip whose originLocalityId matches where its last trip left the vehicle
- *  (or any trip at all if the block is still empty) — without this, tightest-fit-by-
- *  time-alone happily chains ida→ida→ida whenever departures are frequent enough,
- *  which no real vehicle can do without teleporting back to the origin. The next
- *  trip also can't depart before the previous one's own registered turnback/interval
- *  time has elapsed (`intervalMinutes`, when known) — same requirement redistributeTrips
- *  enforces, so a plan freshly loaded from an OSO doesn't start out with back-to-back
- *  pairings tighter than the line's own registered interval, only for Redistribuir to
- *  immediately reshuffle them the first time it runs. */
-export function assignFixedTripsToBlocks<T extends FixedTripCandidate>(trips: T[]): T[][] {
-  const byVehicleType = new Map<string, T[]>()
-  for (const trip of trips) {
-    const key   = trip.requiredVehicleType ?? ''
-    const group = byVehicleType.get(key)
-    if (group) group.push(trip)
-    else byVehicleType.set(key, [trip])
-  }
-
-  const blocks: T[][] = []
-
-  for (const group of byVehicleType.values()) {
-    const sorted = [...group].sort((a, b) => a.departureMinutes - b.departureMinutes)
-    blocks.push(...packGreedy<T, T>(sorted, (block, candidate) => {
-      const last = block.items[block.items.length - 1]
-      if (last.destinationLocalityId !== candidate.originLocalityId) return null
-      const availableFrom = last.arrivalMinutes + (last.intervalMinutes ?? 0)
-      if (availableFrom > candidate.departureMinutes) return null
-      return { score: availableFrom, commit: () => { block.items.push(candidate) } }
-    }, candidate => candidate))
-  }
-
-  return blocks
 }
 
 // ── Redistribuir (docs/FLOW.md) — margin-aware repack of a line's existing trips ──

@@ -24,6 +24,9 @@ export async function loadVehicleSolverInput(
   reportSettings: PlanningSettings,
   settings:       PlanningSettings,
   params:         VehicleSolverParams,
+  // one line's departures not saved yet (loading an OSO): they're the trips, the plan's blocks
+  // without that line stay as they are (locked) and the ones with it are left out — they go away
+  only?:          { lineId: string; trips: LineTripDraft[] },
 ): Promise<{ input: VehicleSolverInput; baseline: VehicleSolverSummary }> {
   const plan = await prisma.vehiclePlan.findUnique({
     where:  { id: planId },
@@ -34,7 +37,7 @@ export async function loadVehicleSolverInput(
   const general = await generalConfig.get()
   const lineSelect = { select: { code: true, metrics: true, vehicleTypes: true, parentLineId: true } } as const
   const [tripRows, blockRows, matrixRows, depotRows, standRows, noLineChangeRows, intervalType, operatorRows] = await Promise.all([
-    prisma.transitTrip.findMany({
+    only ? draftTrips(prisma, only.lineId, only.trips, lineSelect) : prisma.transitTrip.findMany({
       where:  { vehiclePlanId: planId },
       select: {
         id: true, departureMinutes: true, arrivalMinutes: true, requiredVehicleType: true,
@@ -95,12 +98,14 @@ export async function loadVehicleSolverInput(
     vehicleType: b.vehicleType, branchId: b.branchId, depotId: b.depotId,
     blockTrips: b.blockTrips, blockDeadruns: b.blockDeadruns, blockIntervals: b.blockIntervals,
   }, matrixKm)
-  const isLocked = (b: (typeof blockRows)[number]) => !!(b.constraints as { locked?: boolean } | null)?.locked
+  const isLocked = (b: (typeof blockRows)[number]) => only
+    ? !b.blockTrips.some(bt => bt.trip.route.lineId === only.lineId)
+    : !!(b.constraints as { locked?: boolean } | null)?.locked
 
   const locked: LockedBlock[] = withTrips.filter(isLocked).map(b => ({
     depotId: b.depotId, branchId: b.branchId, vehicleType: b.vehicleType, hasIssues: b.hasIssues, aggregate: aggregateOf(b),
   }))
-  const lockedTripIds = new Set(withTrips.filter(isLocked).flatMap(b => b.blockTrips.map(bt => bt.tripId)))
+  const lockedTripIds = new Set(only ? [] : withTrips.filter(isLocked).flatMap(b => b.blockTrips.map(bt => bt.tripId)))
   const seed: SeedBlock[] = params.start === 'scratch' ? [] : withTrips.filter(b => !isLocked(b)).map(b => ({
     depotId: b.depotId, branchId: b.branchId, vehicleType: b.vehicleType, tripIds: b.blockTrips.map(bt => bt.tripId),
   }))
@@ -143,6 +148,23 @@ export async function loadVehicleSolverInput(
     depotId: b.depotId, branchId: b.branchId, vehicleType: b.vehicleType, hasIssues: b.hasIssues, aggregate: aggregateOf(b),
   })))
   return { input, baseline }
+}
+
+// a departure of an OSO being loaded, its arrival already worked out (tempId: the screen's)
+export interface LineTripDraft { tempId: string; routeId: string; departureMinutes: number; arrivalMinutes: number; requiredVehicleType?: VehicleTypeValue | null }
+
+// the drafts in the shape of the plan's trips (no trip group)
+async function draftTrips<S>(prisma: PrismaService, lineId: string, drafts: LineTripDraft[], lineSelect: S) {
+  const routes = await prisma.transitRoute.findMany({
+    where:  { id: { in: [...new Set(drafts.map(d => d.routeId))] }, lineId },
+    select: { id: true, lineId: true, originLocalityId: true, destinationLocalityId: true, direction: true, homeDepotId: true, line: lineSelect as { select: { code: true; metrics: true; vehicleTypes: true; parentLineId: true } } },
+  })
+  const byId = new Map(routes.map(r => [r.id, r]))
+  if (drafts.some(d => !byId.has(d.routeId))) throw new BadRequestException('Partida com rota de outra linha')
+  return drafts.map(d => {
+    const { id: _id, ...route } = byId.get(d.routeId)!
+    return { id: d.tempId, departureMinutes: d.departureMinutes, arrivalMinutes: d.arrivalMinutes, requiredVehicleType: d.requiredVehicleType ?? null, routeId: d.routeId, bundleId: null as string | null, route }
+  })
 }
 
 function groupLineOperators(rows: { lineId: string; branchId: string }[]): Map<string, string[]> {

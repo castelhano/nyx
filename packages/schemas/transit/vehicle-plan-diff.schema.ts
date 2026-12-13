@@ -21,6 +21,9 @@ const pendingAddTripSchema = z.object({
   stopPattern:         z.enum(['LOCAL', 'LIMITED', 'EXPRESS']).optional(),
   access: z.object({ localityId: z.string(), travelMinutes: z.number() }).optional(),
   return: z.object({ localityId: z.string(), travelMinutes: z.number() }).optional(),
+  // blockId 'new': the new block's depot, empresa and vehicle type as proposed (an OSO loaded
+  // through the solver's line stage) — absent: the server picks them (resolveOrCreateBlock)
+  newBlock: z.object({ depotId: z.string(), branchId: z.string().nullable(), vehicleType: vehicleTypeSchema }).optional(),
 })
 
 const pendingAddDeadrunSchema = z.object({

@@ -11,11 +11,12 @@ import { PrismaService } from '../../../../prisma/prisma.service'
 import { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 import { VehiclePlanService } from '../vehicle-plan/vehicle-plan.service'
 import { SAVE_MS, SolverRunStore, fingerprintOf, stopReasonOf, type SolverRunPatch } from '../solver-run/solver-run.store'
-import { loadVehicleSolverInput } from './vehicle-solver.input'
+import { loadVehicleSolverInput, type LineTripDraft } from './vehicle-solver.input'
+import { VehicleModel, constructBlocks, toProposalBlocks } from './vehicle-solver.calc'
 import {
   DEFAULT_VEHICLE_SOLVER_PARAMS,
   type VehicleSolverMessage, type VehicleSolverParams, type VehicleSolverProposal, type VehicleSolverStart,
-  type VehicleSolverSummary, type VehicleSolverWorkerData,
+  type VehicleSolverSummary, type VehicleSolverWorkerData, type ProposalBlock,
 } from './vehicle-solver.types'
 
 // "Otimizar" of the vehicle plan — runs the vehicle solver in worker threads, streams progress
@@ -35,6 +36,13 @@ import {
 // generation runs several workers from different seeds side by side (general.solverMaxSearches,
 // capped at the cores − 1): they all start from the same point, the job keeps the best proposal
 // of them all, its progress sums them up and it ends when the last one does.
+
+// what proposeLineBlocks gives the screen: the blocks (trip ids = the drafts' tempIds) and the
+// default interval type their intervals are of
+export interface LineBlocksProposal {
+  blocks:       ProposalBlock[]
+  intervalType: { id: string; code: string; name: string; isPaid: boolean; minMinutes: number | null; maxMinutes: number | null } | null
+}
 
 type Done = Extract<VehicleSolverMessage, { type: 'done' | 'error' }>
 type Progress = Extract<VehicleSolverMessage, { type: 'progress' }>
@@ -127,6 +135,30 @@ export class VehicleSolverService {
     private readonly vehiclePlans:  VehiclePlanService,
     private readonly saved:         SolverRunStore,
   ) {}
+
+  // "Recriar viagens" from an OSO: the line's departures (not saved yet) placed as the solver's
+  // construction does its line stage — the fewest vehicles, a one-way line going back empty when
+  // that saves one — with the depot, access / return and intervals it'd persist. Nothing is
+  // written: the screen stages it as pending changes. The rest of the plan only counts as the
+  // depots' occupation.
+  async proposeLineBlocks(planId: string, lineId: string, trips: LineTripDraft[]): Promise<LineBlocksProposal> {
+    if (!lineId || !Array.isArray(trips) || !trips.length) throw new BadRequestException('Nenhuma partida para posicionar')
+    const plan = await this.prisma.vehiclePlan.findUnique({ where: { id: planId }, select: { status: true } })
+    if (!plan) throw new NotFoundException('VehiclePlan not found')
+    if (plan.status !== 'DRAFT') throw new BadRequestException('Only DRAFT plans can be modified')
+    const { settings } = await this.vehiclePlans.resolveSettings(planId)
+    const params: VehicleSolverParams = { start: 'scratch', direction: 'balanced', stopAfter: 'line' }
+    const { input } = await loadVehicleSolverInput(this.prisma, this.generalConfig, planId, settings, settings, params, { lineId, trips })
+    const { blocks } = constructBlocks(new VehicleModel(input))
+    const general = await this.generalConfig.get()
+    const intervalType = general.defaultIntervalTypeId
+      ? await this.prisma.intervalType.findUnique({
+          where:  { id: general.defaultIntervalTypeId },
+          select: { id: true, code: true, name: true, isPaid: true, minMinutes: true, maxMinutes: true },
+        })
+      : null
+    return { blocks: toProposalBlocks(blocks), intervalType }
+  }
 
   // The solver rewrites blocks of every operator of the Scope — only a user with access to all
   // of them (or an admin) may run it

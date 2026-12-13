@@ -2,11 +2,26 @@
 // Gantt — mirrors line-generator.ts (packages/schemas)'s separation (logic here, UI in
 // SwitchLineScheduleModal.tsx). Unlike the schedule generator, trips here aren't
 // generated from frequency windows: they come 1:1 from the target LineSchedule's
-// approved LineDeparture rows, so departureMinutes is fixed and only
-// arrivalMinutes/block placement need computing.
+// approved LineDeparture rows, so departureMinutes is fixed and only arrivalMinutes needs
+// computing here — the blocks come from the server (solver/line-blocks: the solver's line stage,
+// with the empty returns of a one-way line).
+
+// one block as the server proposes it (ProposalBlock): trip ids = the candidates' _tempId
+export interface ProposedLineBlock {
+  depotId:     string
+  branchId:    string | null
+  vehicleType: string
+  tripIds:     string[]
+  deadruns:    { type: 'ACCESS' | 'RETURN' | 'DISPLACEMENT'; originLocalityId: string; destinationLocalityId: string; departureMinutes: number; arrivalMinutes: number }[]
+  intervals:   { departureMinutes: number; arrivalMinutes: number }[]
+}
+export interface LineBlocksProposal {
+  blocks:       ProposedLineBlock[]
+  intervalType: { id: string; code: string; name: string; isPaid: boolean; minMinutes: number | null; maxMinutes: number | null } | null
+}
 
 import { getTravelTime } from './travel-time'
-import { resolveCycleWindow, assignFixedTripsToBlocks, type LineMetrics, type FixedTripCandidate } from '@nyx/schemas'
+import { resolveCycleWindow, type LineMetrics, type FixedTripCandidate } from '@nyx/schemas'
 
 export interface LineDepartureForSwitch {
   id:                   string
@@ -45,13 +60,12 @@ export function compareDepartures(
 }
 
 export interface ScheduleSwitchResult {
-  blocks:   FixedTripCandidate[][]
+  trips:    FixedTripCandidate[]
   warnings: string[]
 }
 
 /** Resolves arrivalMinutes for every departure of the target schedule — cycle time
- *  from TransitLine.metrics.windows first, travel-time matrix as fallback — then
- *  packs them into blocks with assignFixedTripsToBlocks. A departure with neither
+ *  from TransitLine.metrics.windows first, travel-time matrix as fallback. A departure with neither
  *  cycle nor matrix data gets a warning and is skipped (can't safely place a trip
  *  whose duration is unknown). */
 export async function computeScheduleSwitch(
@@ -76,14 +90,10 @@ export async function computeScheduleSwitch(
       destinationLocalityId: d.route.destinationLocalityId,
       departureMinutes:      d.departureMinutes,
       arrivalMinutes:        d.departureMinutes + Math.round(minutes),
-      // Only known when a registered cycle window covers this departure — the
-      // travel-time-matrix fallback above has no interval concept, so it's left
-      // unset (assignFixedTripsToBlocks treats that as no gap required).
-      intervalMinutes:       window?.intervalMinutes,
       requiredVehicleType:   d.requiredVehicleType ?? undefined,
       stopPattern:           d.stopPattern,
     })
   }
 
-  return { blocks: assignFixedTripsToBlocks(candidates), warnings }
+  return { trips: candidates, warnings }
 }

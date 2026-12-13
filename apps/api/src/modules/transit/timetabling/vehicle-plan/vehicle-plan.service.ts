@@ -883,11 +883,24 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // most — always among the depots the empresa may use (DepotConfig.operators), else the first.
   private async resolveOrCreateBlock(
     tx: any, planId: string, blockId?: string, refBlockId?: string, origin?: { lineId: string; homeDepotId: string | null },
+    // a new block's depot, empresa and vehicle type as proposed by the solver — taken as they are
+    proposed?: { depotId: string; branchId: string | null; vehicleType: string },
   ): Promise<string> {
     if (blockId) {
       const block = await tx.vehicleBlock.findFirst({ where: { id: blockId, vehiclePlanId: planId }, select: { id: true } })
       if (!block) throw new NotFoundException('VehicleBlock not found in this plan')
       return block.id
+    }
+    if (proposed) {
+      const [lastBlock, depot] = await Promise.all([
+        tx.vehicleBlock.findFirst({ where: { vehiclePlanId: planId }, orderBy: { blockNumber: 'desc' }, select: { blockNumber: true } }),
+        tx.transitLocality.findFirst({ where: { id: proposed.depotId, isDepot: true }, select: { id: true } }),
+      ])
+      if (!depot) throw new BadRequestException('Depósito proposto não encontrado')
+      const created = await tx.vehicleBlock.create({
+        data: { vehiclePlanId: planId, blockNumber: (lastBlock?.blockNumber ?? 0) + 1, depotId: proposed.depotId, branchId: proposed.branchId, vehicleType: proposed.vehicleType },
+      })
+      return created.id
     }
 
     const [lastBlock, refBlock, lineOperators] = await Promise.all([
@@ -1193,7 +1206,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
             },
           })
 
-          resolvedBlockId = await this.resolveOrCreateBlock(tx, planId, rawBlockId, undefined, origin)
+          resolvedBlockId = await this.resolveOrCreateBlock(tx, planId, rawBlockId, undefined, origin, entry.blockId === 'new' ? entry.newBlock : undefined)
           const maxSeq = await tx.blockTrip.aggregate({ where: { vehicleBlockId: resolvedBlockId }, _max: { sequence: true } })
           await tx.blockTrip.create({ data: { vehicleBlockId: resolvedBlockId, tripId: trip.id, sequence: (maxSeq._max.sequence ?? -1) + 1 } })
 

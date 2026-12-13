@@ -5,6 +5,7 @@ import { CaslAbilityFactory } from '../../../../auth/casl.factory'
 import { JwtOrQueryGuard } from '../../../../auth/policies.guard'
 import { VehicleSolverService } from './vehicle-solver.service'
 import type { VehicleSolverParams } from './vehicle-solver.types'
+import type { LineTripDraft } from './vehicle-solver.input'
 
 // Vehicle plan sub-routes for "Otimizar" — starting reads the plan, accepting rewrites its
 // blocks in place. JwtOrQueryGuard: the SSE stream passes the JWT as ?token=.
@@ -22,6 +23,15 @@ export class VehicleSolverController {
     await this.assert(req.user, 'update')
     await this.solver.start(id, body?.jobId, body?.params, req.user)
     return { ok: true }
+  }
+
+  // "Recriar viagens" from an OSO — the line's departures placed like the solver's line stage
+  // (nothing written)
+  @Post(':id/solver/line-blocks')
+  @HttpCode(200)
+  async lineBlocks(@Req() req: { user?: AuthUser }, @Param('id') id: string, @Body() body: { lineId: string; trips: LineTripDraft[] }) {
+    await this.assert(req.user, 'update')
+    return this.solver.proposeLineBlocks(id, body?.lineId, body?.trips)
   }
 
   @Sse(':id/solver/stream')

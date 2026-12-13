@@ -59,6 +59,8 @@ export interface PendingAddTrip {
   stopPattern?:        'LOCAL' | 'LIMITED' | 'EXPRESS'
   access?: { localityId: string; travelMinutes: number }
   return?: { localityId: string; travelMinutes: number }
+  // blockId 'new': the new block's depot, empresa and vehicle type as the solver proposed them
+  newBlock?: { depotId: string; branchId: string | null; vehicleType: string }
 }
 
 export interface PendingAddDeadrun {
