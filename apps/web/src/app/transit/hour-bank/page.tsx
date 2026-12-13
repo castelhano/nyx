@@ -10,6 +10,7 @@ import { KeyHint }          from '@/core/FieldRenderer'
 import { usePageGuard }     from '@/core/usePageGuard'
 import { Select }           from '@/components/ui/select'
 import { DurationInput }    from '@/components/ui/duration-input'
+import { MonthInput }       from '@/components/ui/month-input'
 import { useTopbarActions } from '@/components/layout/topbar-actions-context'
 import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import { Button }           from '@/components/ui/button'
@@ -206,11 +207,7 @@ export default function HourBankPage() {
           {!branchId && <option value="">Empresa…</option>}
           {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </Select>
-        <div className="flex items-center">
-          <button type="button" onClick={() => setMonth(m => shiftMonth(m, -1))} className="p-1 rounded hover:bg-muted"><Icons.ChevronLeft className="w-4 h-4" /></button>
-          <input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} className={cn(ctl, 'w-40')} />
-          <button type="button" onClick={() => setMonth(m => shiftMonth(m, 1))} className="p-1 rounded hover:bg-muted"><Icons.ChevronRight className="w-4 h-4" /></button>
-        </div>
+        <MonthInput value={month} onChange={v => v && setMonth(v)} className="w-40" />
         <div className="relative">
           <input ref={searchRef} value={search} onChange={e => setSearch(e.target.value)} placeholder="Matrícula ou nome…" className={cn(ctl, 'w-48 md:pr-10')} />
           <KeyHint k="c" className="right-2" />
@@ -443,7 +440,7 @@ function Statement({ crewMemberId, month, closed, canCreate, canDelete, onClose,
               <option value="OPENING">Saldo inicial</option>
             </Select>
             {entry.kind === 'OPENING'
-              ? <input type="month" value={entry.date.slice(0, 7)} onChange={e => e.target.value && setEntry(x => ({ ...x, date: `${e.target.value}-01` }))} className={cn(ctl, 'w-36')} title="Mês de origem do saldo (vence no fim do mês seguinte)" />
+              ? <MonthInput value={entry.date.slice(0, 7)} onChange={v => v && setEntry(x => ({ ...x, date: `${v}-01` }))} className="w-36" title="Mês de origem do saldo (vence no fim do mês seguinte)" />
               : <input type="date" value={entry.date} onChange={e => e.target.value && setEntry(x => ({ ...x, date: e.target.value }))} className={cn(ctl, 'w-36')} />}
             <button type="button" onClick={() => setEntry(x => ({ ...x, negative: !x.negative }))}
               className={cn(ctl, 'w-8 font-medium', entry.negative ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400')} title="Crédito / débito">

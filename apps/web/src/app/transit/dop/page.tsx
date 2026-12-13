@@ -12,6 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { DopPeriodSummary, DopLineDayTypeBreakdown } from '@nyx/schemas'
 import { Icons } from '@/lib/icons'
 import { Select } from '@/components/ui/select'
+import { MonthInput } from '@/components/ui/month-input'
 import { Button } from '@/components/ui/button'
 import { AutoBreadcrumb } from '@/core/AutoBreadcrumb'
 import { usePageGuard } from '@/core/usePageGuard'
@@ -335,11 +336,10 @@ export default function DopPage() {
           </div>
           <div>
             <label className="block text-[10px] text-muted-foreground mb-1">Competência</label>
-            <input
-              type="month"
+            <MonthInput
               value={month}
-              onChange={e => handleMonthChange(e.target.value)}
-              className="h-[30px] rounded-sm border border-input text-xs px-2 w-32"
+              onChange={v => v && handleMonthChange(v)}
+              className="h-[30px] text-xs w-32"
             />
           </div>
           <div>

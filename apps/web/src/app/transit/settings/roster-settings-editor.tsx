@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { COMP_ADJACENCY_LABEL, LINE_ACCESS_MODE_LABEL, PORTAL_PREFERRED_LINES_LABEL, ROSTER_RULE_LABEL, ROSTER_RULE_MODE_LABEL, type RangeCriterion, type RosterReserveTarget, type RosterSettings } from '@nyx/schemas'
 import { Button } from '@/components/ui/button'
 import { ClockInput } from '@/components/ui/clock-input'
+import { MonthInput } from '@/components/ui/month-input'
 import { Select } from '@/components/ui/select'
 import { apiFetch } from '@/lib/auth'
 import { Icons } from '@/lib/icons'
@@ -173,9 +174,9 @@ export function RosterSettingsEditor({ value, reference, onChange }: Props) {
           label="Banco de Horas — Início"
           hint="Mês de corte: a partir dele o banco é calculado e os saldos iniciais são lançados. Vazio = sem banco de horas"
         >
-          <input
-            type="month" value={value.hourBankStart ?? ''} onChange={(e) => onChange({ ...value, hourBankStart: e.target.value || null })}
-            className="h-8 w-40 border border-input rounded-sm text-sm bg-input-bg px-2"
+          <MonthInput
+            value={value.hourBankStart} onChange={(v) => onChange({ ...value, hourBankStart: v || null })}
+            clearable className="w-40" placeholder="sem banco"
           />
           <span className="text-sm text-muted-foreground w-6"></span>
         </Row>
