@@ -268,13 +268,12 @@ export async function assembleOso(
 
     const chronological = [...(block.blockTrips as any[])].sort((a, b) => a.trip.departureMinutes - b.trip.departureMinutes)
 
-    // the block's own true last trip of this family, chronologically — once it arrives, this
-    // family is recolhida in this block (real or synthetic RETURN below marks that same point).
-    // A DISPLACEMENT anchored at/after that arrival isn't repositioning within this family's
-    // service anymore, it's the block heading off into another line entirely, so it's not part
-    // of this OSO — only a DISPLACEMENT that still has a family trip ahead of it belongs here.
-    const lastFamilyBlockTripForAnchor = chronological.filter(bt => familyLineIds.has(bt.trip.route.lineId)).at(-1)
-    const familyClosesAt = lastFamilyBlockTripForAnchor?.trip.arrivalMinutes as number | undefined
+    const isFamily = (bt: any) => familyLineIds.has(bt.trip.route.lineId)
+    const nextTripAfter = (minutes: number) => chronological.find(bt => bt.trip.departureMinutes >= minutes)
+
+    // a DISPLACEMENT belongs here only when the trip it leads to is one of this family's — one
+    // leading to another line is the block heading off there (800: from Guia to Aguaçu for
+    // R03 mid-morning, back on 800 in the afternoon), and the sheet closes with a RECO instead
 
     // a RECO belongs to this sheet only right after one of its trips
     const returnsFromFamilyTrip = (dr: any) => {
@@ -285,7 +284,10 @@ export async function assembleOso(
     for (const dr of block.blockDeadruns as any[]) {
       if (dr.type !== 'RETURN' && dr.type !== 'DISPLACEMENT') continue
       if (dr.type === 'RETURN' ? !returnsFromFamilyTrip(dr) : !anchoredDeadrunIdSet.has(dr.id)) continue
-      if (dr.type === 'DISPLACEMENT' && familyClosesAt !== undefined && dr.departureMinutes >= familyClosesAt) continue
+      if (dr.type === 'DISPLACEMENT') {
+        const next = nextTripAfter(dr.departureMinutes)
+        if (!next || !isFamily(next)) continue
+      }
       events.push({
         kind:             'deadrun',
         id:                dr.id,
@@ -309,21 +311,23 @@ export async function assembleOso(
       })
     }
 
-    // a family trip that isn't the block's own true last trip may have no RETURN after it —
-    // the block simply keeps running other lines afterward.
-    // From this line's own OSO there's no more of it left in the block, so that's exactly
-    // "recolhida" as far as this sheet is concerned: a synthetic RETURN closes the family's
-    // event stream here instead of leaving its last trip open-ended with no volta/RECO at all.
-    const lastBlockTripId    = chronological.at(-1)?.trip.id as string | undefined
-    const lastFamilyBlockTrip = lastFamilyBlockTripForAnchor
-    const alreadyClosed = events.some(e => e.kind !== 'trip' && e.departureMinutes >= (familyClosesAt ?? Infinity))
-    if (lastFamilyBlockTrip && lastFamilyBlockTrip.trip.id !== lastBlockTripId && !alreadyClosed) {
+    // a family trip followed by another line's trip may have no RETURN after it — the block
+    // keeps running that other line, for the rest of the day or until it comes back. From this
+    // line's own OSO the carro is gone, so that's exactly "recolhida" as far as this sheet is
+    // concerned: a synthetic RETURN closes it there, unless the sheet already shows something
+    // in that gap
+    for (const [i, bt] of chronological.entries()) {
+      const next = chronological[i + 1]
+      if (!isFamily(bt) || !next || isFamily(next)) continue
+      const arrival = bt.trip.arrivalMinutes as number
+      const closed  = events.some(e => e.kind !== 'trip' && e.departureMinutes >= arrival && e.departureMinutes < next.trip.departureMinutes)
+      if (closed) continue
       events.push({
         kind:             'deadrun',
-        id:                `synthetic-reco-${block.id}-${lastFamilyBlockTrip.trip.id}`,
+        id:                `synthetic-reco-${block.id}-${bt.trip.id}`,
         type:             'RETURN',
-        departureMinutes: lastFamilyBlockTrip.trip.arrivalMinutes,
-        arrivalMinutes:   lastFamilyBlockTrip.trip.arrivalMinutes,
+        departureMinutes: arrival,
+        arrivalMinutes:   arrival,
       })
     }
 
@@ -341,7 +345,7 @@ export async function assembleOso(
       ordinal:       null,
       operatorLabel:    branchId ? (abbrByBranch.get(branchId) ?? nameByBranch.get(branchId) ?? null) : null,
       operatorFullName: branchId ? (legalNameByBranch.get(branchId) ?? null) : null,
-      leavesForOtherLine: otherTrips.some(bt => bt.trip.departureMinutes >= (familyClosesAt ?? Infinity)),
+      leavesForOtherLine: otherTrips.some(bt => bt.trip.departureMinutes >= familyTrips.at(-1).trip.arrivalMinutes),
       comesFromOtherLine: otherTrips.some(bt => bt.trip.arrivalMinutes <= familyTrips[0].trip.departureMinutes),
       events: shownEvents,
     })
