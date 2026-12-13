@@ -388,7 +388,7 @@ function Statement({ crewMemberId, month, closed, canCreate, canDelete, onClose,
       {data && (
         <table className="w-full text-xs tabular-nums">
           <thead className="text-muted-foreground">
-            <tr><th className="text-left font-medium">Mês</th><th className="text-right font-medium">Créd.</th><th className="text-right font-medium" title="Pago à parte: os outros 50% das extras e os feriados">Pago</th><th className="text-right font-medium">Déb.</th><th className="text-right font-medium">Vencido</th><th className="text-right font-medium">Perdoado</th><th className="text-right font-medium">Saldo</th></tr>
+            <tr><th className="text-left font-medium">Mês</th><th className="text-right font-medium">Créd.</th><th className="text-right font-medium" title="Pago à parte: os outros 50% das extras e os feriados">Pago</th><th className="text-right font-medium">Déb.</th><th className="text-right font-medium">Vencido</th><th className="text-right font-medium">Prescrito</th><th className="text-right font-medium">Saldo</th></tr>
           </thead>
           <tbody>
             {data.months.slice(-6).map(m => (
