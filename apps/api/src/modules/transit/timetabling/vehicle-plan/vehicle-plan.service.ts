@@ -55,6 +55,7 @@ const SCORING_BLOCK_INCLUDE = {
               originLocalityId:      true,
               destinationLocalityId: true,
               direction:             true,
+              homeDepotId:           true,
               line: { select: { metrics: true, vehicleTypes: true } },
             },
           },

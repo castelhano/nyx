@@ -306,6 +306,8 @@ export class PlanScoreState {
   private productiveMinutes = 0
   private preferredTrips    = 0
   private preferredMisses   = 0
+  private homeDepotTrips    = 0
+  private homeDepotMisses   = 0
   private lineTransfers     = 0
   private tripCount         = 0
   // fleet / productive km of the operators with a share — productive, so deadrun km can't buy
@@ -348,6 +350,8 @@ export class PlanScoreState {
     this.productiveMinutes += sign * agg.productiveMinutes
     this.preferredTrips    += sign * agg.preferredTripCount
     this.preferredMisses   += sign * agg.preferredMissCount
+    this.homeDepotTrips    += sign * agg.homeDepotTripCount
+    this.homeDepotMisses   += sign * agg.homeDepotMissCount
     this.lineTransfers     += sign * agg.lineTransfers
     this.tripCount         += sign * agg.tripCount
 
@@ -402,6 +406,8 @@ export class PlanScoreState {
     }
     if (range.preferredVehicleType.active && this.preferredTrips > 0)
       plan('preferredVehicleType', (this.preferredMisses / this.preferredTrips) * 100)
+    if (range.preferredDepot.active && this.homeDepotTrips > 0)
+      plan('preferredDepot', (this.homeDepotMisses / this.homeDepotTrips) * 100)
     // shares only mean something with at least two operators to split between
     if (this.shareTarget.size > 1) {
       if (range.operatorShareFleet.active) plan('operatorShareFleet', this.shareDeviation(this.branchFleet, true))

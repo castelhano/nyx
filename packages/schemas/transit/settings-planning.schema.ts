@@ -39,6 +39,10 @@ const rangeDefault = {
   // % of the trips of lines with a preferred vehicle type (TransitLine.vehicleTypes) running
   // in another type — the required type is a hard rule of the solver, not a criterion
   preferredVehicleType: { active: true, modifier: 30, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 35  },
+  // % of the trips of routes with a home depot (TransitRoute.homeDepotId) running in a block of
+  // another depot — a preference, not a rule: the solver tries the route's depot first and only
+  // leaves it when it doesn't fit or the rest of the score pays for it
+  preferredDepot:       { active: true, modifier: 30, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 20  },
   // largest gap (p.p.) between an operator's share of the fleet and its ScopeOperator.share,
   // among the operators with a share (normalized over them), the share taken as the closest split
   // in whole vehicles — docs/architecture/transit/solver.md
@@ -99,6 +103,7 @@ export const planningSettingsSchema = withMeta(z.object({
     deadrunRatio:         rangeCriterionSchema,
     // own defaults: settings stored before these criteria existed still parse
     preferredVehicleType: rangeCriterionSchema.default(rangeDefault.preferredVehicleType),
+    preferredDepot:       rangeCriterionSchema.default(rangeDefault.preferredDepot),
     operatorShareFleet:   rangeCriterionSchema.default(rangeDefault.operatorShareFleet),
     operatorShareKm:      rangeCriterionSchema.default(rangeDefault.operatorShareKm),
   }).default(rangeDefault),

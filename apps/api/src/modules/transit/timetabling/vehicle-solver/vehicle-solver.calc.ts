@@ -50,6 +50,8 @@ export interface BundleTrip {
   arr:       number
   direction: string
   line:      { metrics: unknown; vehicleTypes: unknown }
+  // TransitRoute.homeDepotId — the depot the block running it should rather use
+  homeDepot: string | null
 }
 
 export interface SolverTrip {
@@ -63,6 +65,8 @@ export interface SolverTrip {
   direction: string
   // the line as the aggregate builder reads it (extensionKm, preferred type)
   line:      { metrics: unknown; vehicleTypes: unknown }
+  // TransitRoute.homeDepotId — the depot the block running it should rather use
+  homeDepot: string | null
   // hard rule: requiredVehicleType, else the line's allowed types; null = any type
   allowed:   VehicleTypeValue[] | null
   preferred: VehicleTypeValue | null
@@ -416,11 +420,11 @@ export class VehicleModel {
     const rows = this.materialize(trips, depotId)
     if (!rows) return null
     const agg = buildAggregateFromPersisted({
-      vehicleType, branchId,
+      vehicleType, branchId, depotId,
       blockTrips: trips.flatMap(expand).map(t => ({
         trip: {
           departureMinutes: t.dep, arrivalMinutes: t.arr,
-          route: { lineId: t.lineId, originLocalityId: t.origin, destinationLocalityId: t.dest, direction: t.direction, line: t.line },
+          route: { lineId: t.lineId, originLocalityId: t.origin, destinationLocalityId: t.dest, direction: t.direction, homeDepotId: t.homeDepot, line: t.line },
         },
       })),
       blockDeadruns:  rows.deadruns,
@@ -441,7 +445,9 @@ export class VehicleModel {
       for (const d of depots) {
         if (!cap.fits(d.id, type)) continue
         const b = this.build(trips, branchId, d.id, type)
-        if (b && (!best || b.agg.deadrunKm < best.agg.deadrunKm)) best = b
+        // the routes' home depot first (preferredDepot), then the least deadrun km
+        if (b && (!best || b.agg.homeDepotMissCount < best.agg.homeDepotMissCount
+          || (b.agg.homeDepotMissCount === best.agg.homeDepotMissCount && b.agg.deadrunKm < best.agg.deadrunKm))) best = b
       }
       if (best) return best
     }

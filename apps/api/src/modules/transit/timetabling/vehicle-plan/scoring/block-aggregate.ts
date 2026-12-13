@@ -17,6 +17,8 @@ export interface BlockAggregate {
   lineTransfers:      number
   preferredTripCount: number   // trips of lines with a preferred vehicle type
   preferredMissCount: number   // ...running in another type
+  homeDepotTripCount: number   // trips of routes with a home depot
+  homeDepotMissCount: number   // ...in a block of another depot
 }
 
 export interface PersistedBlockTripInput {
@@ -28,6 +30,8 @@ export interface PersistedBlockTripInput {
       originLocalityId:      string
       destinationLocalityId: string
       direction:             string
+      // TransitRoute.homeDepotId — absent: the route has no depot of its own
+      homeDepotId?:          string | null
       // vehicleTypes: LineVehicleTypes (packages/schemas/transit/line.schema.ts)
       line: { metrics: unknown; vehicleTypes?: unknown }
     }
@@ -37,6 +41,8 @@ export interface PersistedBlockTripInput {
 export interface PersistedBlockInput {
   vehicleType:    string
   branchId:       string | null
+  // absent: the home depot criterion isn't counted
+  depotId?:       string
   blockTrips:     PersistedBlockTripInput[]   // must already be ordered chronologically (sequence asc)
   blockDeadruns:  { originLocalityId: string; destinationLocalityId: string; departureMinutes: number; arrivalMinutes: number }[]
   blockIntervals: { departureMinutes: number; arrivalMinutes: number }[]
@@ -53,6 +59,8 @@ export function buildAggregateFromPersisted(
   let lineTransfers      = 0
   let preferredTripCount = 0
   let preferredMissCount = 0
+  let homeDepotTripCount = 0
+  let homeDepotMissCount = 0
   let lastLineId: string | null = null
 
   for (const bt of block.blockTrips) {
@@ -70,6 +78,10 @@ export function buildAggregateFromPersisted(
     if (preferred) {
       preferredTripCount++
       if (preferred !== block.vehicleType) preferredMissCount++
+    }
+    if (route.homeDepotId && block.depotId) {
+      homeDepotTripCount++
+      if (route.homeDepotId !== block.depotId) homeDepotMissCount++
     }
   }
 
@@ -96,5 +108,7 @@ export function buildAggregateFromPersisted(
     lineTransfers,
     preferredTripCount,
     preferredMissCount,
+    homeDepotTripCount,
+    homeDepotMissCount,
   }
 }

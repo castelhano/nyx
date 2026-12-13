@@ -39,7 +39,7 @@ export async function loadVehicleSolverInput(
       select: {
         id: true, departureMinutes: true, arrivalMinutes: true, requiredVehicleType: true,
         routeId: true, bundleId: true,
-        route: { select: { lineId: true, originLocalityId: true, destinationLocalityId: true, direction: true, line: lineSelect } },
+        route: { select: { lineId: true, originLocalityId: true, destinationLocalityId: true, direction: true, homeDepotId: true, line: lineSelect } },
       },
     }),
     prisma.vehicleBlock.findMany({
@@ -53,7 +53,7 @@ export async function loadVehicleSolverInput(
             trip: {
               select: {
                 departureMinutes: true, arrivalMinutes: true,
-                route: { select: { lineId: true, originLocalityId: true, destinationLocalityId: true, direction: true, line: lineSelect } },
+                route: { select: { lineId: true, originLocalityId: true, destinationLocalityId: true, direction: true, homeDepotId: true, line: lineSelect } },
               },
             },
           },
@@ -92,7 +92,7 @@ export async function loadVehicleSolverInput(
 
   const withTrips = blockRows.filter(b => b.blockTrips.length > 0)
   const aggregateOf = (b: (typeof blockRows)[number]) => buildAggregateFromPersisted({
-    vehicleType: b.vehicleType, branchId: b.branchId,
+    vehicleType: b.vehicleType, branchId: b.branchId, depotId: b.depotId,
     blockTrips: b.blockTrips, blockDeadruns: b.blockDeadruns, blockIntervals: b.blockIntervals,
   }, matrixKm)
   const isLocked = (b: (typeof blockRows)[number]) => !!(b.constraints as { locked?: boolean } | null)?.locked
@@ -113,6 +113,7 @@ export async function loadVehicleSolverInput(
     return {
       id: t.id, lineId: t.route.lineId, lineCode: t.route.line.code, origin: t.route.originLocalityId, dest: t.route.destinationLocalityId,
       dep: t.departureMinutes, arr: t.arrivalMinutes, direction: t.route.direction, line: t.route.line,
+      homeDepot: t.route.homeDepotId,
       allowed:   t.requiredVehicleType ? [t.requiredVehicleType] : lineTypes.allowed.length ? lineTypes.allowed : null,
       preferred: lineTypes.preferred,
       standAtOrigin: standPoints.has(`${t.routeId}:${t.route.originLocalityId}`),
@@ -209,7 +210,7 @@ function bundleUnits(
       standAtDest: last.standAtDest,
       lineChangeAtDest: last.lineChangeAtDest,
       bundle: {
-        trips: trips.map(t => ({ id: t.id, lineId: t.lineId, lineCode: t.lineCode, origin: t.origin, dest: t.dest, dep: t.dep, arr: t.arr, direction: t.direction, line: t.line })),
+        trips: trips.map(t => ({ id: t.id, lineId: t.lineId, lineCode: t.lineCode, origin: t.origin, dest: t.dest, dep: t.dep, arr: t.arr, direction: t.direction, line: t.line, homeDepot: t.homeDepot })),
         rows, fromDepot, toDepot,
       },
     })
