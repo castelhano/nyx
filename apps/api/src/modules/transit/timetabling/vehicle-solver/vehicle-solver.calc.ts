@@ -143,6 +143,12 @@ export interface VehicleSolverInput {
   maxStandMinutes: number | null
   // lineId → branchIds operating it, when settings.restrictToBranchLines — null: the rule is off
   lineOperators:   Map<string, string[]> | null
+  // Redistribuir (line stage, vehicle-solver.cover lineChains): per trip, the most its arrival may
+  // be pulled in so the next trip can follow (its cycle "apertado") — none: never
+  shrink?:         Record<string, number>
+  // per trip: the line's own turnaround after it (its cycle window's interval) — a stop at the
+  // same place is at least this, besides minLayoverMinutes
+  layoverAfter?:   Record<string, number>
 }
 
 export interface Rows {
@@ -301,14 +307,15 @@ export class VehicleModel {
   // the stop between two trips: same place, at least the minimum layover; elsewhere, what's
   // left after the displacement — null when they can't follow each other
   private standMinutes(prev: SolverTrip, cur: SolverTrip): number | null {
+    const layover = Math.max(this.minLayover, this.input.layoverAfter?.[prev.id] ?? 0)
     if (prev.dest === cur.origin) {
       const stop = cur.dep - prev.arr
-      return stop >= this.minLayover || (stop >= 0 && this.keptLinks.has(`${prev.id}>${cur.id}`)) ? stop : null
+      return stop >= layover || (stop >= 0 && this.keptLinks.has(`${prev.id}>${cur.id}`)) ? stop : null
     }
     // another locality of the same place: the layover has to cover the way between them too
     if (this.samePlace(prev.dest, cur.origin)) {
       const stop = cur.dep - prev.arr
-      return stop >= Math.max(this.minLayover, this.edge(prev.dest, cur.origin)!.minutes) ? stop : null
+      return stop >= Math.max(layover, this.edge(prev.dest, cur.origin)!.minutes) ? stop : null
     }
     const e = this.edge(prev.dest, cur.origin)
     if (!e) return null

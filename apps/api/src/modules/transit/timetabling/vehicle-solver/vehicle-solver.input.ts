@@ -142,6 +142,8 @@ export async function loadVehicleSolverInput(
     standThreshold:  intervalType?.minMinutes ?? DEFAULT_STAND_THRESHOLD,
     maxStandMinutes: intervalType?.maxMinutes ?? null,
     lineOperators:   operatorRows ? groupLineOperators(operatorRows) : null,
+    ...(only?.trips.some(t => t.maxShrink) ? { shrink: Object.fromEntries(only.trips.map(t => [t.tempId, t.maxShrink ?? 0])) } : {}),
+    ...(only?.trips.some(t => t.minLayover) ? { layoverAfter: Object.fromEntries(only.trips.map(t => [t.tempId, t.minLayover ?? 0])) } : {}),
   }
 
   const baseline = summarizeBlocks(reportSettings, planTrips, shares, withTrips.map(b => ({
@@ -150,8 +152,13 @@ export async function loadVehicleSolverInput(
   return { input, baseline }
 }
 
-// a departure of an OSO being loaded, its arrival already worked out (tempId: the screen's)
-export interface LineTripDraft { tempId: string; routeId: string; departureMinutes: number; arrivalMinutes: number; requiredVehicleType?: VehicleTypeValue | null }
+// a departure of an OSO being loaded, or a trip of a line being redistributed, its arrival already
+// worked out (tempId: the screen's). minLayover: the line's own turnaround after it (its cycle
+// window's interval); maxShrink: Redistribuir — the most its arrival may be pulled in
+export interface LineTripDraft {
+  tempId: string; routeId: string; departureMinutes: number; arrivalMinutes: number; requiredVehicleType?: VehicleTypeValue | null
+  minLayover?: number; maxShrink?: number
+}
 
 // the drafts in the shape of the plan's trips (no trip group)
 async function draftTrips<S>(prisma: PrismaService, lineId: string, drafts: LineTripDraft[], lineSelect: S) {

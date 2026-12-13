@@ -12,7 +12,8 @@ import { useShortcutContext } from '@/lib/keywatch'
 import type { GanttBlock } from '../views/vehicles.view'
 import type { LineMetrics } from '@nyx/schemas'
 import type { PendingAddEntry } from './AddTripModal'
-import { compareDepartures, computeScheduleSwitch, type LineBlocksProposal, type LineDepartureForSwitch } from '../switch-schedule-logic'
+import { compareDepartures, computeScheduleSwitch, type LineDepartureForSwitch } from '../switch-schedule-logic'
+import { proposeLineBlocks, stageLineBlocks, type LineTripDraft } from '../line-blocks'
 
 interface LineScheduleRow {
   id:          string
@@ -331,68 +332,18 @@ export function SwitchLineScheduleModal({
 
       // the blocks as the solver's line stage builds them: the fewest vehicles — a one-way line
       // goes back empty (reserved) when that saves one —, with depot, access / return and intervals
-      const res = await apiFetch(`/transit/vehicle-plan/${planId}/solver/line-blocks`, {
-        method: 'POST',
-        body:   JSON.stringify({
-          lineId: l.lineId,
-          trips:  scheduleTrips.map(t => ({ tempId: t._tempId, routeId: t.routeId, departureMinutes: t.departureMinutes, arrivalMinutes: t.arrivalMinutes, requiredVehicleType: t.requiredVehicleType ?? null })),
-        }),
+      const drafts: LineTripDraft[] = scheduleTrips.map(t => {
+        const route = routeById.get(t.routeId)!
+        return {
+          tempId: t._tempId, routeId: t.routeId, direction: route.direction,
+          originLocalityId: route.originLocalityId, destinationLocalityId: route.destinationLocalityId,
+          departureMinutes: t.departureMinutes, arrivalMinutes: t.arrivalMinutes,
+          requiredVehicleType: t.requiredVehicleType ?? null, stopPattern: t.stopPattern, minLayover: t.intervalMinutes,
+        }
       })
-      const proposal = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(extractError(proposal))
-      const { blocks: proposed, intervalType } = proposal as LineBlocksProposal
-      const tripById = new Map(scheduleTrips.map(t => [t._tempId, t]))
-      const localityRef = (id: string) => ({ id, name: localityById.get(id) ?? '' })
-
-      for (const block of proposed) {
-        const anchorTempId = block.tripIds[0]
-        const blockTrips = block.tripIds.map(id => tripById.get(id)!)
-        const first = blockTrips[0], last = blockTrips[blockTrips.length - 1]
-        // the access before the first trip and the return after the last one go with them; the
-        // rest (empty returns, a trip to the depot between peaks) are the block's own deadruns
-        const access = block.deadruns.find(d => d.type === 'ACCESS' && d.arrivalMinutes <= first.departureMinutes)
-        const back   = block.deadruns.find(d => d.type === 'RETURN' && d.departureMinutes >= last.arrivalMinutes)
-        for (const trip of blockTrips) {
-          const route = routeById.get(trip.routeId)!
-          const originLocality      = localityRef(route.originLocalityId)
-          const destinationLocality = localityRef(route.destinationLocalityId)
-          onPendingAdd({
-            _kind:               'trip',
-            _tempId:             trip._tempId,
-            routeId:             trip.routeId,
-            direction:           route.direction,
-            lineId:              l.lineId,
-            lineCode:            l.line.code,
-            lineName:            l.line.name,
-            lineMetrics:         l.line.metrics,
-            originLocality, destinationLocality,
-            departureMinutes:    trip.departureMinutes,
-            arrivalMinutes:      trip.arrivalMinutes,
-            blockId:             trip === first ? 'new' : `pending:${anchorTempId}`,
-            requiredVehicleType: trip.requiredVehicleType,
-            stopPattern:         trip.stopPattern,
-            ...(trip === first ? { newBlock: { depotId: block.depotId, branchId: block.branchId, vehicleType: block.vehicleType } } : {}),
-            ...(trip === first && access ? { access: { localityId: access.originLocalityId, travelMinutes: access.arrivalMinutes - access.departureMinutes } } : {}),
-            ...(trip === last && back ? { return: { localityId: back.destinationLocalityId, travelMinutes: back.arrivalMinutes - back.departureMinutes } } : {}),
-          })
-        }
-        for (const d of block.deadruns) {
-          if (d === access || d === back) continue
-          onPendingAdd({
-            _kind: 'deadrun', _tempId: crypto.randomUUID(),
-            originLocality: localityRef(d.originLocalityId), destinationLocality: localityRef(d.destinationLocalityId),
-            departureMinutes: d.departureMinutes, arrivalMinutes: d.arrivalMinutes, blockId: `pending:${anchorTempId}`,
-          })
-        }
-        if (intervalType) for (const i of block.intervals) {
-          onPendingAdd({
-            _kind: 'break', _tempId: crypto.randomUUID(),
-            intervalTypeId: intervalType.id, intervalTypeCode: intervalType.code, intervalTypeName: intervalType.name, isPaid: intervalType.isPaid,
-            minMinutes: intervalType.minMinutes, maxMinutes: intervalType.maxMinutes,
-            departureMinutes: i.departureMinutes, arrivalMinutes: i.arrivalMinutes, blockId: `pending:${anchorTempId}`,
-          })
-        }
-      }
+      const proposal = await proposeLineBlocks(planId, l.lineId, drafts)
+      stageLineBlocks(proposal, proposal.blocks, drafts, { lineId: l.lineId, lineCode: l.line.code, lineName: l.line.name, lineMetrics: l.line.metrics },
+        id => localityById.get(id) ?? '', onPendingAdd)
 
       const currentTripIds = lineTrips(l.lineId).map(t => t.id)
       if (currentTripIds.length > 0) onQueueTripDeletes(currentTripIds)

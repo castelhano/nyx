@@ -28,6 +28,10 @@ const VEHICLE_COST = 1_000_000
 const LINE_CHANGE_COST = 1_500
 // a displacement on a link, on top of its minutes — a link in place is preferred
 const DISPLACEMENT_COST = 10
+// Redistribuir (input.shrink): a minute of a cycle pulled in, and a link through an empty return —
+// both far below a vehicle; the shrink of a whole margin (10 min) below an empty return
+const SHRINK_MINUTE_COST = 100
+const EMPTY_RETURN_COST  = 2_000
 // complete: a line change only right after the trip (minutes of stop, displacement included) —
 // longer, the vehicle might as well go on with its own line
 const CROSS_LINE_WINDOW = 90
@@ -44,6 +48,7 @@ export function coverChains(model: VehicleModel, stage: CoverStage, from: Solver
   const byLine = new Map<string, SolverTrip[]>()
   for (const t of from) byLine.set(t.lineId, [...(byLine.get(t.lineId) ?? []), t])
   let chains = [...byLine.values()].flatMap(trips => fit(model, lineChains(model, trips)))
+  if (model.input.shrink) chains = chains.map(c => pullIn(model, c))
   if (stage === 'line') return chains
   const family = (lineId: string) => model.input.lineFamily[lineId] ?? lineId
   chains = fit(model, joinChains(model, chains, (a, b) => family(lastTrip(a).lineId) === family(firstTrip(b).lineId)))
@@ -58,10 +63,15 @@ function linkCost(model: VehicleModel, a: SolverTrip, b: SolverTrip, depots: Sol
   return b.dep - a.arr + displacement + (lastTrip(a).lineId !== firstTrip(b).lineId ? LINE_CHANGE_COST : 0)
 }
 
-// one line's trips: every link that holds (and keeps the block's span and a common type), covered
+// one line's trips: every link that holds (and keeps the block's span and a common type), covered.
+// With input.shrink (Redistribuir) a link may also pull the previous trip's arrival in, up to its
+// shrink — SHRINK_MINUTE_COST a minute — and a link through an empty return costs
+// EMPTY_RETURN_COST more: among covers with the same vehicles, waiting comes first, then a cycle
+// "apertado", then going back empty. A trip has one next trip, so it's pulled in once at most.
 function lineChains(model: VehicleModel, trips: SolverTrip[]): SolverTrip[][] {
   const sorted = [...trips].sort((a, b) => a.dep - b.dep || a.arr - b.arr)
   const depots = model.depotsForTrips(sorted.slice(0, 1))
+  const shrink = model.input.shrink
   const arcs: Arc[] = []
   for (let i = 0; i < sorted.length; i++) {
     for (let j = i + 1; j < sorted.length; j++) {
@@ -69,11 +79,36 @@ function lineChains(model: VehicleModel, trips: SolverTrip[]): SolverTrip[][] {
       if (b.dep - a.dep > model.maxSpan) break
       if (b.arr - a.dep > model.maxSpan) continue
       if (!typesMeet(a, b)) continue
-      const cost = linkCost(model, a, b, depots)
-      if (cost != null) arcs.push({ from: i, to: j, cost })
+      if (!shrink) {
+        const cost = linkCost(model, a, b, depots)
+        if (cost != null) arcs.push({ from: i, to: j, cost })
+        continue
+      }
+      const s = shrinkFor(model, a, b, depots)
+      if (s == null) continue
+      const cost = linkCost(model, s ? { ...a, arr: a.arr - s } : a, b, depots)!
+      arcs.push({ from: i, to: j, cost: cost + SHRINK_MINUTE_COST * s + (model.samePlace(a.dest, b.origin) ? 0 : EMPTY_RETURN_COST) })
     }
   }
   return walk(minCostCover(sorted.length, arcs), sorted.map(t => [t]))
+}
+
+// input.shrink: the links a chain kept (after fit) — each previous trip pulled in as much as its
+// link needs
+function pullIn(model: VehicleModel, chain: SolverTrip[]): SolverTrip[] {
+  const depots = model.depotsForTrips(chain.slice(0, 1))
+  return chain.map((t, k) => {
+    const s = k + 1 < chain.length ? shrinkFor(model, t, chain[k + 1], depots) ?? 0 : 0
+    return s ? { ...t, arr: t.arr - s } : t
+  })
+}
+
+// the least `a`'s arrival must be pulled in for `b` to follow it (0: it follows as it is) — null:
+// not within its shrink
+function shrinkFor(model: VehicleModel, a: SolverTrip, b: SolverTrip, depots: SolverDepot[]): number | null {
+  const max = Math.min(model.input.shrink?.[a.id] ?? 0, a.arr - a.dep - 1)
+  for (let s = 0; s <= max; s++) if (linkCost(model, s ? { ...a, arr: a.arr - s } : a, b, depots) != null) return s
+  return null
 }
 
 // every trip at once: links within the block span, of the same line (the closest SAME_LINE_LINKS)

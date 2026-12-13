@@ -6,19 +6,6 @@
 // computing here — the blocks come from the server (solver/line-blocks: the solver's line stage,
 // with the empty returns of a one-way line).
 
-// one block as the server proposes it (ProposalBlock): trip ids = the candidates' _tempId
-export interface ProposedLineBlock {
-  depotId:     string
-  branchId:    string | null
-  vehicleType: string
-  tripIds:     string[]
-  deadruns:    { type: 'ACCESS' | 'RETURN' | 'DISPLACEMENT'; originLocalityId: string; destinationLocalityId: string; departureMinutes: number; arrivalMinutes: number }[]
-  intervals:   { departureMinutes: number; arrivalMinutes: number }[]
-}
-export interface LineBlocksProposal {
-  blocks:       ProposedLineBlock[]
-  intervalType: { id: string; code: string; name: string; isPaid: boolean; minMinutes: number | null; maxMinutes: number | null } | null
-}
 
 import { getTravelTime } from './travel-time'
 import { resolveCycleWindow, type LineMetrics, type FixedTripCandidate } from '@nyx/schemas'
@@ -90,6 +77,8 @@ export async function computeScheduleSwitch(
       destinationLocalityId: d.route.destinationLocalityId,
       departureMinutes:      d.departureMinutes,
       arrivalMinutes:        d.departureMinutes + Math.round(minutes),
+      // the line's turnaround after it — only known when a registered cycle window covers it
+      intervalMinutes:       window?.intervalMinutes,
       requiredVehicleType:   d.requiredVehicleType ?? undefined,
       stopPattern:           d.stopPattern,
     })

@@ -1177,6 +1177,7 @@ export default function VehiclePlanPage() {
           if (!line) return null
           return (
             <RedistributeModal
+              planId={id}
               lineId={redistributeModal.lineId}
               lineCode={line.line.code}
               lineName={line.line.name}

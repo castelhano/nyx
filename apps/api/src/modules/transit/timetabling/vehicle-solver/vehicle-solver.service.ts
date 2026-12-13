@@ -12,7 +12,7 @@ import { TransitGeneralConfigService } from '../../settings/transit-general-conf
 import { VehiclePlanService } from '../vehicle-plan/vehicle-plan.service'
 import { SAVE_MS, SolverRunStore, fingerprintOf, stopReasonOf, type SolverRunPatch } from '../solver-run/solver-run.store'
 import { loadVehicleSolverInput, type LineTripDraft } from './vehicle-solver.input'
-import { VehicleModel, constructBlocks, toProposalBlocks } from './vehicle-solver.calc'
+import { VehicleModel, constructBlocks, expand, toProposalBlocks } from './vehicle-solver.calc'
 import {
   DEFAULT_VEHICLE_SOLVER_PARAMS,
   type VehicleSolverMessage, type VehicleSolverParams, type VehicleSolverProposal, type VehicleSolverStart,
@@ -41,6 +41,8 @@ import {
 // default interval type their intervals are of
 export interface LineBlocksProposal {
   blocks:       ProposalBlock[]
+  // Redistribuir: trip (tempId) → its arrival pulled in, for those whose cycle was shrunk
+  arrivals:     Record<string, number>
   intervalType: { id: string; code: string; name: string; isPaid: boolean; minMinutes: number | null; maxMinutes: number | null } | null
 }
 
@@ -136,9 +138,10 @@ export class VehicleSolverService {
     private readonly saved:         SolverRunStore,
   ) {}
 
-  // "Recriar viagens" from an OSO: the line's departures (not saved yet) placed as the solver's
-  // construction does its line stage — the fewest vehicles, a one-way line going back empty when
-  // that saves one — with the depot, access / return and intervals it'd persist. Nothing is
+  // "Recriar viagens" from an OSO, and Redistribuir: the line's trips (not saved as they'll be)
+  // placed as the solver's construction does its line stage — the fewest vehicles, a one-way line
+  // going back empty when that saves one; with Redistribuir's margins a cycle may be pulled in
+  // first (maxShrink) — with the depot, access / return and intervals it'd persist. Nothing is
   // written: the screen stages it as pending changes. The rest of the plan only counts as the
   // depots' occupation.
   async proposeLineBlocks(planId: string, lineId: string, trips: LineTripDraft[]): Promise<LineBlocksProposal> {
@@ -150,6 +153,9 @@ export class VehicleSolverService {
     const params: VehicleSolverParams = { start: 'scratch', direction: 'balanced', stopAfter: 'line' }
     const { input } = await loadVehicleSolverInput(this.prisma, this.generalConfig, planId, settings, settings, params, { lineId, trips })
     const { blocks } = constructBlocks(new VehicleModel(input))
+    // Redistribuir: the arrivals pulled in
+    const draftArr = new Map(trips.map(t => [t.tempId, t.arrivalMinutes]))
+    const arrivals = Object.fromEntries(blocks.flatMap(b => b.trips.flatMap(expand)).filter(t => t.arr !== draftArr.get(t.id)).map(t => [t.id, t.arr]))
     const general = await this.generalConfig.get()
     const intervalType = general.defaultIntervalTypeId
       ? await this.prisma.intervalType.findUnique({
@@ -157,7 +163,7 @@ export class VehicleSolverService {
           select: { id: true, code: true, name: true, isPaid: true, minMinutes: true, maxMinutes: true },
         })
       : null
-    return { blocks: toProposalBlocks(blocks), intervalType }
+    return { blocks: toProposalBlocks(blocks), arrivals, intervalType }
   }
 
   // The solver rewrites blocks of every operator of the Scope — only a user with access to all

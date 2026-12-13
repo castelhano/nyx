@@ -11,7 +11,8 @@ import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { ShortcutSection } from '@/lib/keywatch'
 import type { GanttBlock } from '../views/vehicles.view'
 import type { PendingAddEntry } from './AddTripModal'
-import { redistributeTrips, type Direction, type LineMetrics, type RedistributeTripCandidate } from '@nyx/schemas'
+import { resolveCycleWindow, type Direction, type LineMetrics } from '@nyx/schemas'
+import { arrivalOf, proposeLineBlocks, stageLineBlocks, type LineTripDraft } from '../line-blocks'
 
 const DIR_LABEL: Record<Direction, string> = { OUTBOUND: 'Ida', INBOUND: 'Volta', CIRCULAR: 'Circular' }
 const DIR_ORDER: Direction[] = ['OUTBOUND', 'INBOUND', 'CIRCULAR']
@@ -24,13 +25,14 @@ interface RouteRecord {
 }
 
 interface Props {
+  planId:             string
   lineId:             string
   lineCode:           string
   lineName:           string
   lineMetrics:        LineMetrics | null
   dayTypeCode:        string
   blocks:             GanttBlock[]
-  // trips covering a LineServiceRequirement — their cycle is never shrunk (see redistributeTrips)
+  // trips covering a LineServiceRequirement — their cycle is never shrunk
   coveringTripIds:    Set<string>
   hasPendingChanges:  boolean
   onClose:            () => void
@@ -39,7 +41,7 @@ interface Props {
 }
 
 export function RedistributeModal({
-  lineId, lineCode, lineName, lineMetrics, dayTypeCode, blocks, coveringTripIds, hasPendingChanges,
+  planId, lineId, lineCode, lineName, lineMetrics, dayTypeCode, blocks, coveringTripIds, hasPendingChanges,
   onClose, onPendingAdd, onQueueTripDeletes,
 }: Props) {
   useShortcutContext('redistribute_md')
@@ -93,18 +95,23 @@ export function RedistributeModal({
     setMarginByDirection(prev => ({ ...prev, [direction]: Math.max(0, Math.min(10, value)) }))
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  const [busy, setBusy] = useState(false)
+
+  // The line's trips placed again by the server (solver/line-blocks — the vehicle solver's line
+  // stage): the fewest vehicles, a cycle pulled in within the margin first, an empty return
+  // after that — each trip at its registered cycle (else its current duration). Groups identical
+  // to a block that exists stay as they are; the rest is staged (trips deleted and re-added).
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (hasPendingChanges) return
+    if (hasPendingChanges || busy) return
 
     const localityNameById = new Map<string, string>()
-    const candidates: RedistributeTripCandidate[] = []
-    // Signature (ordered "tripId:arrivalMinutes") of each original block's
-    // candidate trips — used below to recognize a packed group that's byte-for-
-    // byte identical to a block that already exists, so it can be skipped
-    // instead of deleted and recreated for no reason.
+    const drafts: LineTripDraft[] = []
+    // tempId → the trip it stands for
+    const tripOf = new Map<string, string>()
+    // Signature (ordered "tripId:arrivalMinutes") of each original block's line trips — a
+    // proposed group identical to one is skipped instead of deleted and recreated for no reason
     const originalSignatures = new Set<string>()
-    let skippedNoRoute = 0
 
     for (const block of blocks) {
       const lineTrips = block.blockTrips.filter(bt => bt.trip.route.line.id === lineId)
@@ -116,96 +123,63 @@ export function RedistributeModal({
       if (!keepOnlyProductive && blockHasNonTrip) continue
 
       const sortedLineTrips = [...lineTrips].sort((a, b) => a.trip.departureMinutes - b.trip.departureMinutes)
-      const signatureParts: string[] = []
-
       for (const bt of sortedLineTrips) {
-        localityNameById.set(bt.trip.route.originLocality.id,      bt.trip.route.originLocality.name)
-        localityNameById.set(bt.trip.route.destinationLocality.id, bt.trip.route.destinationLocality.name)
-
-        const direction = bt.trip.route.direction as Direction
-        const route      = routeByDirection.get(direction)
-        if (!route) { skippedNoRoute++; continue }
-
-        candidates.push({
-          _tempId:                 crypto.randomUUID(),
-          tripId:                  bt.trip.id,
-          routeId:                 route.id,
-          direction,
-          vehicleType:             block.vehicleType,
-          originLocalityId:        bt.trip.route.originLocality.id,
-          destinationLocalityId:   bt.trip.route.destinationLocality.id,
-          departureMinutes:        bt.trip.departureMinutes,
-          originalDurationMinutes: bt.trip.arrivalMinutes - bt.trip.departureMinutes,
-          coversRequirement:       coveringTripIds.has(bt.trip.id),
+        const t = bt.trip
+        localityNameById.set(t.route.originLocality.id,      t.route.originLocality.name)
+        localityNameById.set(t.route.destinationLocality.id, t.route.destinationLocality.name)
+        const direction = t.route.direction as Direction
+        const window = resolveCycleWindow(lineMetrics, dayTypeCode, direction, t.departureMinutes)
+        const arrival = t.departureMinutes + (window?.minutes ?? t.arrivalMinutes - t.departureMinutes)
+        const tempId = crypto.randomUUID()
+        tripOf.set(tempId, t.id)
+        drafts.push({
+          tempId, routeId: t.routeId, direction,
+          originLocalityId: t.route.originLocality.id, destinationLocalityId: t.route.destinationLocality.id,
+          departureMinutes: t.departureMinutes, arrivalMinutes: arrival,
+          requiredVehicleType: t.requiredVehicleType ?? null, stopPattern: t.stopPattern,
+          minLayover: keepInterval ? window?.intervalMinutes : undefined,
+          // a trip covering a service requirement keeps its cycle
+          maxShrink: coveringTripIds.has(t.id) ? 0 : Math.min(marginByDirection[direction] ?? 0, arrival - t.departureMinutes),
         })
-        signatureParts.push(`${bt.trip.id}:${bt.trip.arrivalMinutes}`)
       }
-
-      if (signatureParts.length > 0) originalSignatures.add(signatureParts.join('|'))
+      originalSignatures.add(sortedLineTrips.map(bt => `${bt.trip.id}:${bt.trip.arrivalMinutes}`).join('|'))
     }
 
-    if (candidates.length === 0) {
+    if (drafts.length === 0) {
       toast.error('Nenhuma viagem elegível para redistribuir')
       return
     }
 
-    const margin: Partial<Record<Direction, number>> = {}
-    for (const d of directions) margin[d] = marginByDirection[d] ?? 0
+    setBusy(true)
+    try {
+      const proposal = await proposeLineBlocks(planId, lineId, drafts)
+      const draftById = new Map(drafts.map(d => [d.tempId, d]))
+      // groups whose trips, order and arrivals match a block that exists are left alone
+      const changed = proposal.blocks.filter(b =>
+        !originalSignatures.has(b.tripIds.map(id => `${tripOf.get(id)}:${arrivalOf(proposal, draftById.get(id)!)}`).join('|')))
+      const touched = changed.flatMap(b => b.tripIds)
+      const shrunk = Object.keys(proposal.arrivals).length
 
-    const { blocks: packed, warnings } = redistributeTrips(candidates, lineMetrics, dayTypeCode, margin, keepInterval)
-
-    // Groups whose composition, order and timing exactly match an already-
-    // persisted block are left alone entirely — same trip ids can only produce
-    // the same signature once, so a match here really is that same block,
-    // nothing left to stage for it.
-    let touchedTripCount   = 0
-    let touchedGroupCount  = 0
-    let unchangedGroupCount = 0
-    const touchedTripIds: string[] = []
-
-    for (const group of packed) {
-      const signature = group.map(rt => `${rt.candidate.tripId}:${rt.arrivalMinutes}`).join('|')
-      if (originalSignatures.has(signature)) { unchangedGroupCount++; continue }
-
-      touchedGroupCount++
-      let anchorTempId: string | null = null
-      for (const rt of group) {
-        touchedTripCount++
-        touchedTripIds.push(rt.candidate.tripId)
-        const originLocality      = { id: rt.candidate.originLocalityId,      name: localityNameById.get(rt.candidate.originLocalityId)      ?? '' }
-        const destinationLocality = { id: rt.candidate.destinationLocalityId, name: localityNameById.get(rt.candidate.destinationLocalityId) ?? '' }
-        onPendingAdd({
-          _kind:               'trip',
-          _tempId:             rt.candidate._tempId,
-          routeId:             rt.candidate.routeId,
-          direction:           rt.candidate.direction,
-          lineId, lineCode, lineName, lineMetrics,
-          originLocality, destinationLocality,
-          departureMinutes:    rt.candidate.departureMinutes,
-          arrivalMinutes:      rt.arrivalMinutes,
-          blockId:             anchorTempId ? `pending:${anchorTempId}` : 'new',
-        })
-        if (!anchorTempId) anchorTempId = rt.candidate._tempId
+      if (touched.length === 0) {
+        toast.success('Nenhuma alteração necessária — distribuição atual já é a mais eficiente dentro da margem informada')
+        onClose()
+        return
       }
-    }
 
-    if (touchedTripCount === 0) {
-      toast.success('Nenhuma alteração necessária — distribuição atual já é a mais eficiente dentro da margem informada'
-        + (skippedNoRoute > 0 ? ` (${skippedNoRoute} ignorada(s) por falta de sentido cadastrado)` : ''))
+      stageLineBlocks(proposal, changed, drafts, { lineId, lineCode, lineName, lineMetrics }, id => localityNameById.get(id) ?? '', onPendingAdd)
+      onQueueTripDeletes(touched.map(id => tripOf.get(id)!))
+
+      const parts = [
+        `${touched.length} viagem(ns) redistribuída(s) em ${changed.length} bloco(s)`,
+        proposal.blocks.length > changed.length ? `${proposal.blocks.length - changed.length} bloco(s) mantido(s) sem alteração` : null,
+        shrunk > 0 ? `${shrunk} ciclo(s) apertado(s)` : null,
+      ].filter(Boolean)
+      toast.success(`${parts.join(' — ')} — use Salvar para persistir`)
       onClose()
-      return
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao redistribuir')
+      setBusy(false)
     }
-
-    onQueueTripDeletes(touchedTripIds)
-
-    const parts = [
-      `${touchedTripCount} viagem(ns) redistribuída(s) em ${touchedGroupCount} bloco(s)`,
-      unchangedGroupCount > 0 ? `${unchangedGroupCount} bloco(s) mantido(s) sem alteração` : null,
-      skippedNoRoute > 0 ? `${skippedNoRoute} ignorada(s) por falta de sentido cadastrado` : null,
-      ...warnings,
-    ].filter(Boolean)
-    toast.success(`${parts.join(' — ')} — use Salvar para persistir`)
-    onClose()
   }
 
   return (
@@ -267,7 +241,7 @@ export function RedistributeModal({
                 Manter intervalo entre viagens inalterado
               </span>
               <p className="text-xs text-muted-foreground">
-                Desmarcado, usa o mínimo de 1min entre viagens ao invés do intervalo cadastrado
+                Desmarcado, usa a parada mínima das configurações do planejamento ao invés do intervalo cadastrado
               </p>
             </div>
           </div>
@@ -277,8 +251,8 @@ export function RedistributeModal({
           <Button type="button" variant="cancel" size="sm" tabIndex={-1} onClick={onClose}>
             Cancelar
           </Button>
-          <Button type="submit" size="sm" disabled={hasPendingChanges || directions.length === 0}>
-            Redistribuir
+          <Button type="submit" size="sm" disabled={hasPendingChanges || directions.length === 0 || busy}>
+            {busy ? 'Calculando…' : 'Redistribuir'}
           </Button>
         </div>
       </form>
