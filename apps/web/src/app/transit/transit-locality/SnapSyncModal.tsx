@@ -45,7 +45,10 @@ export function SnapSyncModal({ onClose, onApplied }: Props) {
     apiFetch('/transit/transit-locality?page=1&pageSize=9999')
       .then((r) => r.json())
       .then(({ data }: { data: LocalityRow[] }) => {
-        const withSnap = data.filter((l) => l.snapInfo != null)
+        // largest variation first — the ones most worth reviewing; ties keep the API's name order
+        const withSnap = data
+          .filter((l) => l.snapInfo != null)
+          .sort((a, b) => (b.snapInfo?.distanceM ?? 0) - (a.snapInfo?.distanceM ?? 0))
         setLocalities(withSnap)
         setSelected(new Set(withSnap.map((l) => l.id)))
       })
