@@ -788,7 +788,7 @@ function renderOsoSheet(
 
   resumoTriplet(4, 'Frota Operacional', op1?.fleet, op2?.fleet, summary.totals.fleet, '0')
   resumoTriplet(7, 'Horas Operadas', op1 ? duration(op1.operatingMinutes) : undefined, op2 ? duration(op2.operatingMinutes) : undefined, duration(summary.totals.operatingMinutes), '[h]:mm')
-  resumoTriplet(10, 'Quilometragem Rodada (km)', op1?.km, op2?.km, summary.totals.km, '0.0')
+  resumoTriplet(10, 'Quilometragem Rodada (km)', op1?.km, op2?.km, summary.totals.km, '#,##0.00')
   // I:U's own bottom edge at the last triplet's Total row — B:H already gets one from the
   // "EXTENSÃO DA LINHA" header row's top:medium directly below it, but I onward has nothing
   // below to borrow that edge from until row43's own I:K/L cells, which don't reach past L
@@ -983,12 +983,12 @@ function renderKmDetail(ws: ExcelJS.Worksheet, detail: OsoKmDetail, kmTotal: num
   const line = (label: string, km: number | null, operator: string, quantity: number, quantityFmt: string, unit: string, total: number, bold = false) => {
     if (row > lastRow) return
     setCell(ws, addr(9, row), label, { font: font(bold), align: { horizontal: 'left' }, merge: rangeAddr(9, row, 12, row) })
-    setCell(ws, addr(13, row), km ?? '', { font: font(bold), numFmt: '0.00', align: { horizontal: 'right' } })
+    setCell(ws, addr(13, row), km ?? '', { font: font(bold), numFmt: '#,##0.00', align: { horizontal: 'right' } })
     setCell(ws, addr(14, row), km === null ? '' : operator, { font: font(bold) })
     setCell(ws, addr(15, row), quantity, { font: font(bold), numFmt: quantityFmt, align: { horizontal: 'right' } })
     setCell(ws, addr(16, row), unit, { font: font(bold), align: { horizontal: 'left' } })
     setCell(ws, addr(17, row), '=', { font: font(bold) })
-    setCell(ws, addr(18, row), total, { font: font(bold), numFmt: '0.00', align: { horizontal: 'right' } })
+    setCell(ws, addr(18, row), total, { font: font(bold), numFmt: '#,##0.00', align: { horizontal: 'right' } })
     row++
   }
   const quantityFmt = (r: OsoKmDetailRow) => (r.unit === 'viagens' ? '0.0' : '0')
@@ -1001,7 +1001,7 @@ function renderKmDetail(ws: ExcelJS.Worksheet, detail: OsoKmDetail, kmTotal: num
   for (const r of detail.ociosa) line(r.label, r.km, '×', r.quantity, quantityFmt(r), kmDetailUnit(r), r.total)
   if (row <= lastRow) {
     setCell(ws, addr(9, row), 'Quilometragem Rodada', { font: font(true), align: { horizontal: 'left' }, merge: rangeAddr(9, row, 12, row) })
-    setCell(ws, addr(18, row), kmTotal, { font: font(true), numFmt: '0.00', align: { horizontal: 'right' } })
+    setCell(ws, addr(18, row), kmTotal, { font: font(true), numFmt: '#,##0.00', align: { horizontal: 'right' } })
   }
 }
 
