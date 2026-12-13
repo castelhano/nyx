@@ -68,7 +68,7 @@ export class RosterBoardService {
         },
         orderBy: { dutyNumber: 'asc' },
         select: {
-          id: true, dailyOperationId: true, dutyNumber: true, kind: true, shiftId: true, summary: true, issues: true, isStale: true,
+          id: true, dailyOperationId: true, dutyNumber: true, role: true, kind: true, shiftId: true, summary: true, issues: true, isStale: true,
           pieces: {
             orderBy: { startMinutes: 'asc' },
             select: { startMinutes: true, endMinutes: true, isStale: true, dailyBlockId: true, block: { select: { blockNumber: true, vehicleId: true, issues: true, vehicle: { select: { code: true } } } } },
@@ -228,7 +228,7 @@ export class RosterBoardService {
       }
       const pieces = d.pieces.filter(p => !p.isStale).map(p => ({ start: p.startMinutes, end: p.endMinutes, lines: linesOf(p.dailyBlockId, p.startMinutes, p.endMinutes), blockId: p.dailyBlockId }))
       return {
-        id: d.id, operationId: op.id, date: dayOf(op.date), scope: scopeName.get(op.scopeId) ?? '', number: d.dutyNumber, kind: d.kind, shiftId: d.shiftId,
+        id: d.id, operationId: op.id, date: dayOf(op.date), scope: scopeName.get(op.scopeId) ?? '', number: d.dutyNumber, role: d.role, kind: d.kind, shiftId: d.shiftId,
         start: s?.startMinutes ?? null, end: s?.endMinutes ?? null, paid: s?.paidMinutes ?? 0,
         lines: [...new Set(pieces.flatMap(p => p.lines))],
         pieces, blocks: [...blocks.values()],

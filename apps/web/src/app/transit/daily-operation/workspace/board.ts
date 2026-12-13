@@ -1,4 +1,4 @@
-import { DAILY_ISSUE_LABEL, DUTY_ISSUE_LABEL, VEHICLE_BLOCK_ISSUE_LABEL } from '@nyx/schemas'
+import { DAILY_ISSUE_LABEL, DUTY_ISSUE_LABEL, VEHICLE_BLOCK_ISSUE_LABEL, formatDutyNumber } from '@nyx/schemas'
 import type { DailyIssue, RosterBoard, RosterBoardCell, RosterBoardDuty, RosterBoardMember } from '@nyx/schemas'
 import { apiFetch } from '@/lib/auth'
 import { extractError } from '@/lib/utils'
@@ -45,9 +45,9 @@ export function shiftPeriod(mode: Mode, date: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-// T07 — a plantão (STANDBY) is P07
-export const dutyName = (d: Pick<RosterBoardDuty, 'number' | 'scope' | 'kind'>, multiScope: boolean) =>
-  `${multiScope ? `${d.scope.slice(0, 3)} ` : ''}${d.kind === 'STANDBY' ? 'P' : 'T'}${String(d.number).padStart(2, '0')}`
+// D7 / C7 / A7 by role, as the crew plan names it (formatDutyNumber)
+export const dutyName = (d: Pick<RosterBoardDuty, 'number' | 'scope' | 'role'>, multiScope: boolean) =>
+  `${multiScope ? `${d.scope.slice(0, 3)} ` : ''}${formatDutyNumber(d.role, d.number)}`
 
 // a name for a tight column — the nickname (the board's name already prefers it) or, without
 // one, the first and last names

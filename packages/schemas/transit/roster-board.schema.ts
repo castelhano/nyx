@@ -1,5 +1,6 @@
 import type { DailyIssue } from './daily-operation.schema'
 import type { RosterQuality } from './roster-generator.schema'
+import type { CrewRole } from './duty.schema'
 
 // The "Escala" screen's data for one empresa/role over a period — GET /transit/roster-board
 // (one request: days, duties, operators, their days, requests and pendências).
@@ -31,6 +32,7 @@ export interface RosterBoardDuty {
   // Scope name — shown when the empresa operates more than one
   scope:       string
   number:      number
+  role:        CrewRole
   kind:        string
   shiftId:     string | null
   start:       number | null
