@@ -913,7 +913,7 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
                   <div className="flex flex-wrap items-start gap-x-6 gap-y-2 mb-5">
                     <div>
                       <h3 className="font-semibold text-sm">Fator de Ocupação por Hora</h3>
-                      <p className="text-xs text-muted-foreground mt-0.5">FOC = demanda / oferta · acima de {FOC_AXIS_MAX.toFixed(1)} a barra é cortada e mostra o valor</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">FOC = demanda / oferta · visualização limitada a {Math.round(FOC_AXIS_MAX * 100)}%</p>
                     </div>
                     <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
                       {focDirections.length > 1 && focDirections.map((d, i) => (
