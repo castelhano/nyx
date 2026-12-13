@@ -173,6 +173,19 @@ export async function resolveLayouts(
       if (shape) columns.push(...buildColumns(direction, shape))
     }
 
+    // one way only and no route back to pair with (308B runs Bispo -> CPA 3, its other route
+    // leaves CPA 3 for Alencastro): the way back still gets its column, at the terminal the
+    // trips end at — where the reserved return leaves from and the carro's last arrival shows
+    if (directions.length === 1 && directions[0] !== 'CIRCULAR') {
+      const direction = directions[0] as 'OUTBOUND' | 'INBOUND'
+      const shape = shapes.get(routeByDirection.get(direction)!)
+      if (shape) {
+        const back: OsoColumn = { direction: OPPOSITE[direction], routeLocalityId: shape.destinationLocalityId, timing: 'DEPARTURE' }
+        if (direction === 'OUTBOUND') columns.push(back)
+        else columns.unshift(back)
+      }
+    }
+
     // rule 4 — cycles run vs. the band's row budget decides if this carro alone needs a
     // second block of the same columns; approximated as the fullest direction's trip count
     const cycles = directions.length > 0
