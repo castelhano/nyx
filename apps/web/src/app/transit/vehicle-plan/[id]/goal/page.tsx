@@ -856,21 +856,35 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
   branchAbbr:       (key: string) => string
   filteredBranches: string[]
 }) {
-  const [showAll, setShowAll] = useState(false)
+  const [showAll, setShowAll]     = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
   const cutOf = (i: number) => levers.find(l => l.lineId === line.lineId && l.bandIndex === i)?.cut ?? 0
   const rows  = line.bands
     .map((band, i) => ({ band, i }))
     .filter(({ band, i }) => band.fleet > 0 && band.cycleMinutes > 0 && (showAll || cutOf(i) !== 0))
+  const adjusted = line.bands.filter((_, i) => cutOf(i) !== 0).length
 
   return (
     <div className={cn('rounded-lg border border-border', excluded && 'opacity-50')}>
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-border">
+      {/* the header's free space collapses the card too; its own controls keep their click */}
+      <div
+        onClick={() => setCollapsed(v => !v)}
+        className={cn('flex flex-wrap items-center gap-2 px-4 py-2.5 cursor-pointer select-none', !collapsed && 'border-b border-border')}
+      >
+        <button
+          type="button" aria-expanded={!collapsed} title={collapsed ? 'Mostrar faixas' : 'Ocultar faixas'}
+          onClick={e => { e.stopPropagation(); setCollapsed(v => !v) }}
+          className="-ml-1 p-0.5 rounded-sm text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <Icons.ChevronDown className={cn('w-4 h-4 transition-transform', collapsed && '-rotate-90')} />
+        </button>
         <input
-          type="checkbox" checked={!excluded} onChange={onToggle}
+          type="checkbox" checked={!excluded} onChange={onToggle} onClick={e => e.stopPropagation()}
           title={excluded ? 'Considerar esta linha no ajuste' : 'Desconsiderar esta linha (as alterações dela deixam de contar para a meta)'}
           className="h-4 w-4 accent-current cursor-pointer"
         />
         <span className="text-sm font-semibold">{line.code}</span>
+        {collapsed && <span className="text-xs text-muted-foreground">{adjusted} {adjusted === 1 ? 'faixa ajustada' : 'faixas ajustadas'}</span>}
         {excluded && <Badge label="Desconsiderada" color="muted" />}
         {substitute && !excluded && <Badge label="Substituta" color="info" />}
         {line.alerts.map(a => (
@@ -878,11 +892,13 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
             <Icons.AlertTriangle className="w-3.5 h-3.5" />{LINE_ALERT[a].split(':')[0]}
           </span>
         ))}
-        <button type="button" className="ml-auto text-xs text-muted-foreground hover:text-foreground" onClick={() => setShowAll(v => !v)}>
-          {showAll ? 'Só faixas ajustadas' : 'Todas as faixas'}
-        </button>
+        {!collapsed && (
+          <button type="button" className="ml-auto text-xs text-muted-foreground hover:text-foreground" onClick={e => { e.stopPropagation(); setShowAll(v => !v) }}>
+            {showAll ? 'Só faixas ajustadas' : 'Todas as faixas'}
+          </button>
+        )}
       </div>
-      <table className="w-full text-sm tabular-nums">
+      {!collapsed && <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="text-xs text-muted-foreground">
             <th className="px-4 py-1.5 text-left font-medium">Faixa</th>
@@ -928,7 +944,7 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
             )
           })}
         </tbody>
-      </table>
+      </table>}
     </div>
   )
 }
@@ -1010,13 +1026,15 @@ function TrunkPanel({ rows, rejected, onToggle }: {
       </div>
       <ul className="flex flex-col gap-1 text-sm">
         {rows.map(r => (
-          <li key={r.key} className={cn('flex flex-wrap items-center gap-2', rejected.includes(r.key) && 'opacity-50')}>
-            <input type="checkbox" checked={!rejected.includes(r.key)} onChange={() => onToggle(r.key)} className="h-4 w-4 accent-current cursor-pointer" />
-            <span><span className="font-semibold">{r.aligner}</span> se encaixa no <span className="font-semibold">{r.base}</span></span>
-            <span className="text-xs text-muted-foreground">
-              {r.stretch.stops.join(' → ')} ({DIRECTION_LABEL[r.stretch.direction] ?? r.stretch.direction} do {r.aligner})
-              {' · '}{r.baseRegenerated ? `o ${r.base} é gerado primeiro` : `o ${r.base} mantém os horários atuais`}
-            </span>
+          <li key={r.key} className={cn(rejected.includes(r.key) && 'opacity-50')}>
+            <label className="flex flex-wrap items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={!rejected.includes(r.key)} onChange={() => onToggle(r.key)} className="h-4 w-4 accent-current cursor-pointer" />
+              <span><span className="font-semibold">{r.aligner}</span> se encaixa no <span className="font-semibold">{r.base}</span></span>
+              <span className="text-xs text-muted-foreground">
+                {r.stretch.stops.join(' → ')} ({DIRECTION_LABEL[r.stretch.direction] ?? r.stretch.direction} do {r.aligner})
+                {' · '}{r.baseRegenerated ? `o ${r.base} é gerado primeiro` : `o ${r.base} mantém os horários atuais`}
+              </span>
+            </label>
           </li>
         ))}
       </ul>
