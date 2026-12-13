@@ -4,7 +4,7 @@ import { useEffect, useState, useMemo, Fragment, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ResponsiveContainer, ComposedChart, BarChart, Bar, Line, XAxis, YAxis,
-  Tooltip, CartesianGrid, ReferenceLine, Cell,
+  Tooltip, CartesianGrid, ReferenceLine, Cell, LabelList,
 } from 'recharts'
 import { apiFetch } from '@/lib/auth'
 import { cn } from '@/lib/utils'
@@ -245,17 +245,64 @@ function ChartTooltip({ active, payload, label }: any) {
   )
 }
 
-function LFTooltip({ active, payload, label }: any) {
+// FOC chart: fixed axis so one extreme hour can't flatten the rest — an hour with demand and no
+// supply is pinned at 2 by the API, which used to stretch the chart to 2. A bar past the axis
+// is cut at the top and labelled with its real value; an hour with demand and no supply has no
+// FOC at all, so it shows as a dashed gray column instead of a saturated one (1 pax with no
+// trip would otherwise read like a full red bar)
+const FOC_AXIS_MAX = 1.2
+
+const FOC_LEVELS = [
+  { color: 'var(--sim-lf-ok)',       label: '< 0.75',    title: 'Confortável' },
+  { color: 'var(--sim-lf-moderate)', label: '0.75–0.90', title: 'Moderado' },
+  { color: 'var(--sim-lf-high)',     label: '0.90–1.0',  title: 'Elevado' },
+  { color: 'var(--sim-lf-critical)', label: '> 1.0',     title: 'Saturado' },
+]
+
+// a direction's bars tell apart by fill alone — the color already carries the FOC level
+const DIR_BAR_STYLE = [
+  { fillOpacity: 0.9,  strokeOpacity: 0 },
+  { fillOpacity: 0.35, strokeOpacity: 1 },
+]
+
+interface FocPoint {
+  // null: demand with no supply at all
+  foc:    number | null
+  demand: number
+  supply: number
+}
+
+function focOf(demand: number, supply: number): number | null {
+  return supply > 0 ? demand / supply : demand > 0 ? null : 0
+}
+
+function fmtFoc(v: number | null): string {
+  return v === null ? 'sem oferta' : v.toFixed(2)
+}
+
+function FocTooltip({ active, payload, label, directions }: any) {
   if (!active || !payload?.length) return null
-  const lf = payload[0]?.value ?? 0
+  const row = payload[0].payload
+  const lines: { name: string; point: FocPoint }[] = [
+    ...(directions as string[]).map(d => ({ name: DIR_LABEL[d] ?? d, point: row.dirs[d] as FocPoint })),
+    ...((directions as string[]).length > 1 ? [{ name: 'Geral', point: row.combined as FocPoint }] : []),
+  ]
   return (
     <div className="bg-card border border-border rounded-lg px-3 py-2 text-xs shadow-2xl">
       <p className="font-semibold text-primary mb-1.5">{label}</p>
-      <div className="flex items-center gap-2">
-        <span className="w-2 h-2 rounded-sm" style={{ background: lfColor(lf) }} />
-        <span className="text-muted-foreground">Fator Ocup.:</span>
-        <span className="tabular-nums font-semibold" style={{ color: lfColor(lf) }}>{lf.toFixed(2)}</span>
-      </div>
+      {lines.map(({ name, point }) => {
+        const color = point.foc === null ? 'var(--sim-lf-critical)' : lfColor(point.foc)
+        return (
+          <div key={name} className="flex items-center gap-2 leading-5">
+            <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: color }} />
+            <span className="text-muted-foreground w-10">{name}</span>
+            <span className="tabular-nums font-semibold" style={{ color }}>{fmtFoc(point.foc)}</span>
+            <span className="tabular-nums text-muted-foreground">
+              {point.demand.toLocaleString('pt-BR')} / {point.supply.toLocaleString('pt-BR')} pax
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -447,6 +494,23 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
   const peakSupplyHour = chartData.reduce<typeof chartData[number] | null>(
     (max, h) => (!max || h.supply > max.supply) ? h : max, null,
   )
+
+  const focDirections = (hourly?.byDirection ?? []).map(d => d.direction)
+  const focData = chartData.map(h => {
+    const row: Record<string, unknown> = {
+      hourLabel: h.hourLabel,
+      combined:  { foc: focOf(h.demand, h.supply), demand: h.demand, supply: h.supply },
+      dirs:      {},
+    }
+    for (const d of hourly?.byDirection ?? []) {
+      const p = d.hours[h.hour]
+      const point: FocPoint = { foc: focOf(p.demand, p.supply), demand: p.demand, supply: p.supply }
+      ;(row.dirs as Record<string, FocPoint>)[d.direction] = point
+      row[`plot_${d.direction}`]  = point.foc === null ? FOC_AXIS_MAX : Math.min(point.foc, FOC_AXIS_MAX)
+      row[`label_${d.direction}`] = point.foc !== null && point.foc > FOC_AXIS_MAX ? point.foc.toFixed(2) : ''
+    }
+    return row
+  })
 
   const directionCharts = (hourly?.byDirection ?? []).map(d => ({
     direction: d.direction,
@@ -765,23 +829,6 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
                         pico às {peakSupplyHour?.hourLabel ?? '—'}
                       </p>
                     </div>
-
-                    <div className="space-y-2 pt-1 border-t border-border">
-                      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground pt-1">
-                        Fator de Ocupação (FOC)
-                      </p>
-                      {[
-                        { color: 'var(--sim-lf-ok)', label: 'FOC < 0.75 — Confortável' },
-                        { color: 'var(--sim-lf-moderate)', label: 'FOC 0.75–0.90 — Moderado' },
-                        { color: 'var(--sim-lf-high)', label: 'FOC 0.90–1.0 — Elevado' },
-                        { color: 'var(--sim-lf-critical)', label: 'FOC > 1.0 — Saturado' },
-                      ].map(item => (
-                        <div key={item.label} className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                          <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: item.color }} />
-                          {item.label}
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 </div>
 
@@ -860,33 +907,68 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
                   ))}
                 </div>
 
-                {/* Load factor chart */}
+                {/* Load factor chart — one bar per direction: the combined figure hides a full ida
+                    behind an empty volta in the same hour */}
                 <div className="bg-card border border-border rounded-xl p-5">
-                  <div className="flex items-center gap-3 mb-5">
-                    <h3 className="font-semibold text-sm">Fator de Ocupação por Hora</h3>
-                    <span className="text-xs text-muted-foreground ml-auto">FOC = demanda / oferta</span>
+                  <div className="flex flex-wrap items-start gap-x-6 gap-y-2 mb-5">
+                    <div>
+                      <h3 className="font-semibold text-sm">Fator de Ocupação por Hora</h3>
+                      <p className="text-xs text-muted-foreground mt-0.5">FOC = demanda / oferta · acima de {FOC_AXIS_MAX.toFixed(1)} a barra é cortada e mostra o valor</p>
+                    </div>
+                    <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+                      {focDirections.length > 1 && focDirections.map((d, i) => (
+                        <span key={d} className="flex items-center gap-1.5">
+                          <span className={cn('w-3 h-3 rounded-sm inline-block border border-muted-foreground', i === 0 ? 'bg-muted-foreground' : 'bg-muted-foreground/30')} />
+                          {DIR_LABEL[d] ?? d}
+                        </span>
+                      ))}
+                      {focDirections.length > 1 && <span className="h-3 w-px bg-border" />}
+                      {FOC_LEVELS.map(l => (
+                        <span key={l.label} className="flex items-center gap-1.5" title={l.title}>
+                          <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ background: l.color }} />
+                          {l.label}
+                        </span>
+                      ))}
+                      <span className="flex items-center gap-1.5" title="Demanda numa hora sem nenhuma viagem">
+                        <span className="w-2.5 h-2.5 rounded-sm inline-block border border-dashed border-muted-foreground bg-muted-foreground/15" />
+                        sem oferta c/ demanda
+                      </span>
+                    </div>
                   </div>
-                  <ResponsiveContainer width="100%" height={180}>
-                    <BarChart data={chartData} margin={{ top: 5, right: 10, bottom: 0, left: 0 }}>
+                  <ResponsiveContainer width="100%" height={200}>
+                    <BarChart data={focData} margin={{ top: 18, right: 10, bottom: 0, left: 0 }} barGap={1}>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                       <XAxis dataKey="hourLabel" tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <YAxis
                         tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 10 }}
                         axisLine={false} tickLine={false}
-                        domain={[0, 1]}
-                        tickFormatter={v => v.toFixed(1)}
-                        width={32}
+                        domain={[0, FOC_AXIS_MAX]}
+                        ticks={[0, 0.25, 0.5, 0.75, 1, FOC_AXIS_MAX]}
+                        tickFormatter={v => v.toFixed(2)}
+                        width={36}
+                        allowDataOverflow
                       />
-                      <Tooltip content={<LFTooltip />} />
+                      <Tooltip content={<FocTooltip directions={focDirections} />} cursor={{ fill: 'hsl(var(--muted) / 0.4)' }} />
                       <ReferenceLine y={1.0} stroke="var(--sim-lf-critical)" strokeDasharray="5 3" strokeWidth={1.5}
                         label={{ value: '100%', fill: 'var(--sim-lf-critical)', fontSize: 9, position: 'insideTopRight' }} />
                       <ReferenceLine y={0.75} stroke="var(--sim-lf-moderate)" strokeDasharray="3 3" strokeWidth={1}
                         label={{ value: '75%', fill: 'var(--sim-lf-moderate)', fontSize: 9, position: 'insideTopRight' }} />
-                      <Bar dataKey="loadFactor" name="Fator Ocupação" radius={[2, 2, 0, 0]} maxBarSize={26}>
-                        {chartData.map((entry, index) => (
-                          <Cell key={index} fill={lfColor(entry.loadFactor)} fillOpacity={0.85} />
-                        ))}
-                      </Bar>
+                      {focDirections.map((d, di) => {
+                        const style = DIR_BAR_STYLE[Math.min(di, DIR_BAR_STYLE.length - 1)]
+                        return (
+                          <Bar key={d} dataKey={`plot_${d}`} name={DIR_LABEL[d] ?? d} radius={[2, 2, 0, 0]} maxBarSize={focDirections.length > 1 ? 14 : 26} isAnimationActive={false}>
+                            {focData.map((row, index) => {
+                              const foc = (row.dirs as Record<string, FocPoint>)[d].foc
+                              if (foc === null) {
+                                return <Cell key={index} fill="hsl(var(--muted-foreground))" fillOpacity={0.15} stroke="hsl(var(--muted-foreground))" strokeOpacity={0.8} strokeDasharray="3 2" />
+                              }
+                              const color = lfColor(foc)
+                              return <Cell key={index} fill={color} stroke={color} fillOpacity={style.fillOpacity} strokeOpacity={style.strokeOpacity} />
+                            })}
+                            <LabelList dataKey={`label_${d}`} position="top" fontSize={9} fill="var(--sim-lf-critical)" />
+                          </Bar>
+                        )
+                      })}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
