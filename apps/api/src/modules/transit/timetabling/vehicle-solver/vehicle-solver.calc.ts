@@ -29,7 +29,8 @@ import { coverChains } from './vehicle-solver.cover'
 //    other. A stop of standThreshold or more (the default interval type's min) is an interval;
 //  - a vehicle arriving where its route doesn't allow a line change (RouteLocality
 //    .allowsLineChange off — passengers stay aboard for the way back) only goes on as another
-//    line through the depot, unless the seed already has that link (a planner made it by hand).
+//    line from that same place through the depot, unless the seed already has that link (a
+//    planner made it by hand); going on from elsewhere, after a DISPLACEMENT, is fine.
 //
 // A trip group (bundleId) is one SolverTrip: it moves as a unit, from its first trip's
 // departure to its last one's arrival, and its inside — the trips and the deadruns / intervals
@@ -290,8 +291,15 @@ export class VehicleModel {
     if (this.viaDepotOnly(prev, cur)) return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
     const stand = this.standMinutes(prev, cur)
     if (stand == null) return false
-    if (stand <= this.waitLimit(prev) || prev.standAtDest || cur.standAtOrigin) return true
+    if (this.waitOf(prev, cur, stand) <= this.waitLimit(prev) || prev.standAtDest || cur.standAtOrigin) return true
     return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+  }
+
+  // the wait a stop of `stand` minutes is, as the plan's check measures it (validateBlock: from one
+  // movement's end to the next one's start): through a displacement the minute between it and the
+  // trip waiting on it counts too
+  private waitOf(prev: SolverTrip, cur: SolverTrip, stand: number): number {
+    return this.samePlace(prev.dest, cur.origin) ? stand : stand + DEADRUN_GAP
   }
 
   // the longest wait after `prev` where the vehicle may not stand: the planning setting, never
@@ -308,10 +316,13 @@ export class VehicleModel {
     return this.input.depots.filter(d => ids.has(d.id))
   }
 
-  // `cur` runs another line than the one `prev` arrived on, where that route keeps its passengers
-  // aboard: the vehicle has to go back to the depot in between
+  // `cur` runs another line than the one `prev` arrived on, from the same place, where that route
+  // keeps its passengers aboard: the vehicle has to go back to the depot in between. When `cur`
+  // starts elsewhere the vehicle leaves empty anyway (a DISPLACEMENT) — no one stays aboard, as
+  // with a RETURN — so the line change goes through (e.g. a retorno reservado trip ending downtown)
   private viaDepotOnly(prev: SolverTrip, cur: SolverTrip): boolean {
     if (prev.lineChangeAtDest || this.seedLinks.has(`${prev.id}>${cur.id}`)) return false
+    if (!this.samePlace(prev.dest, cur.origin)) return false
     return expand(prev)[expand(prev).length - 1].lineId !== expand(cur)[0].lineId
   }
 
@@ -398,7 +409,7 @@ export class VehicleModel {
       // null only when the link holds through the depot alone (viaDepotOnly)
       const stand = this.standMinutes(prev, cur)
       // longer than a vehicle may wait where it can't stand: it stands where it may, else recolhe
-      const long  = stand != null && stand > this.waitLimit(prev)
+      const long  = stand != null && this.waitOf(prev, cur, stand) > this.waitLimit(prev)
       // a trip ending / starting at the depot: the vehicle waits parked there — it leaves through
       // an ACCESS (not a displacement) and comes back through a RETURN, no interval
       const fromDepot = prev.dest === depotId, toDepot = cur.origin === depotId
@@ -414,12 +425,14 @@ export class VehicleModel {
         deadrun('ACCESS', depotId, cur.origin, rt.accDep, cur.dep - DEADRUN_GAP)
         continue
       }
-      // stands where it may: at the next trip's origin (displacing first) or, when only the
-      // arrival allows it, at the arrival (displacing at the end)
+      // waits where it may: at the next trip's origin (displacing first) or, when only the arrival
+      // allows it, at the arrival — displacing at the end, right before the next trip, however
+      // short the wait (none at a point where the vehicle may not stand)
       let standFrom = prev.arr, standTo = cur.dep
       if (!this.samePlace(prev.dest, cur.origin)) {
         const e = this.edge(prev.dest, cur.origin)!
-        if (long && !cur.standAtOrigin) {
+        const room = cur.dep - prev.arr - 2 * DEADRUN_GAP - e.minutes >= 0
+        if (!cur.standAtOrigin && (long || (prev.standAtDest && room))) {
           standTo = cur.dep - DEADRUN_GAP - e.minutes
           deadrun('DISPLACEMENT', prev.dest, cur.origin, standTo, cur.dep - DEADRUN_GAP)
         } else {

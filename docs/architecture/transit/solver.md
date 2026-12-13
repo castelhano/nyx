@@ -72,7 +72,7 @@ VehiclePlan.settings ?? Settings(transit.planning, Scope) ?? global
 | Matrix | `TravelTimeMatrix` (minutes = round(base × speedRatio), as the plan editor) | deadruns, reachability |
 | Same place | general `sameLocalityMaxKm` (default 0.3; 0 turns it off) | two localities this close by the matrix are one place — e.g. two platforms of a terminal |
 | Line family | `TransitLine.parentLineId` | the construction's `family` stage (a line, its children, siblings) |
-| Line change | `RouteLocality.allowsLineChange` at the arriving trip's destination | a vehicle goes on as another line there only through the depot |
+| Line change | `RouteLocality.allowsLineChange` at the arriving trip's destination | a vehicle goes on as another line from that same place only through the depot |
 | Trip groups | `bundleId` on `TransitTrip`, `BlockDeadrun`, `BlockInterval` | members sharing it are one fixed unit (see Trip groups) |
 
 `TransitRoute.homeDepot` is not used by the solver (only by the schedule generator).
@@ -88,7 +88,7 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Rule | Description |
 |---|---|
 | Chaining | same locality: `cur.dep − prev.arr ≥ layover` — or ≥ 0 when the plan already has those two trips back to back (start current); another locality of the same place (within `sameLocalityMaxKm`): `cur.dep − prev.arr ≥ max(layover, matrix minutes)`, no displacement; elsewhere: `cur.dep ≥ prev.arr + 2 + matrix(prev.dest → cur.origin)` — the displacement leaves a minute after the arrival and gets there a minute before the departure (`DEADRUN_GAP` at each end). `layover` = `minLayoverMinutes`, or the line's own turnaround after the trip when larger (`layoverAfter`: the OSO load and Redistribuir only) |
-| Line change | going on as another line where the arriving route doesn't allow it (`allowsLineChange` off) only through the depot — whatever the place; a line change between two localities of the same place is still a line change |
+| Line change | going on as another line where the arriving route doesn't allow it (`allowsLineChange` off) only through the depot when the next trip starts at the same place (the same locality, or another within `sameLocalityMaxKm` — still a line change); when it starts elsewhere the vehicle leaves empty through a DISPLACEMENT anyway and the line change goes through — e.g. a retorno reservado trip ending downtown and the vehicle going on as another line from a terminal |
 | Depot reach | depot → first trip and last trip → depot exist in the matrix |
 | Vehicle type | one type accepted by every trip (required type, else the line's allowed) |
 | Depot × operator | the block's operator is in the depot's `operators` (or the list is empty) |
@@ -108,9 +108,11 @@ Same conventions as the import's normalization (1 min between a trip and its dea
 ACCESS        depot → first.origin      arrives first.dep − 1
 between trips wait > maxNoStandWaitMinutes and neither point allows standing:
                 RETURN prev.dest → depot (prev.arr + 1), ACCESS depot → cur.origin (arrives cur.dep − 1)
-              otherwise, when not the same place, a DISPLACEMENT — right away (stands at cur.origin), or
-                at the end when only the arrival allows standing (stands at prev.dest) — and an
-                interval over the stop when it reaches the threshold
+              otherwise, when not the same place, a DISPLACEMENT — right away (waits at cur.origin), or
+                at the end, right before cur, when only the arrival allows standing (waits at
+                prev.dest — however short the wait) — and an interval over the stop when it reaches
+                the threshold. Through a displacement the wait counts the minute between it and the
+                trip waiting on it, as the plan's check measures it (STAND_NOT_ALLOWED)
 RETURN        last.dest → depot          leaves last.arr + 1
 ```
 
