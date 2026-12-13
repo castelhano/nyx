@@ -387,8 +387,11 @@ function buildCarroRows(
         cur[firstCols.length] = slot
         flush()
       } else {
-        if (lastArrival !== null) cur[firstCols.length - 1] = { minutes: lastArrival }
-        cur[firstCols.length] = slot
+        // the volta ends where the ida leaves from: its terminal's column, not the control
+        // points between them (309: PICOLLI, not CPA 3) — and the RECO/INTERV reads right
+        // beside it
+        if (lastArrival !== null) cur[0] = { minutes: lastArrival }
+        cur[1] = slot
         flush()
       }
       if (needsSpacerAfter(carro.events, idx)) rows.push(new Array(G).fill(null))
