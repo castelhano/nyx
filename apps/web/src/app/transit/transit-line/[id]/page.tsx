@@ -16,6 +16,7 @@ import { useToast }           from '@/lib/toast-context'
 import { useConfirm }         from '@/lib/confirm-context'
 import { msgs }               from '@/lib/messages'
 import { extractError }       from '@/lib/utils'
+import { downloadCsvRows }    from '@/lib/csv'
 import { Button }             from '@/components/ui/button'
 import { DemandChartModal, type DemandData } from '../DemandChartModal'
 import { VehicleTypesField } from './VehicleTypesField'
@@ -204,27 +205,17 @@ export default function TransitLineDetailPage() {
 
   function exportCycles() {
     if (!windows) return
-    const BOM  = '﻿'
-    const rows: string[] = ['tipo de dia;sentido;de;ate;viagem (min);intervalo (min)']
+    const rows: unknown[][] = []
     for (const [dayTypeCode, byDir] of Object.entries(windows)) {
       for (const [dir, entries] of Object.entries(byDir)) {
         if (!entries?.length) continue
         const label = DIR_LABEL[dir] ?? dir
         for (const w of entries) {
-          rows.push(`${dayTypeCode};${label};${w.from};${w.to};${w.minutes};${w.intervalMinutes}`)
+          rows.push([dayTypeCode, label, w.from, w.to, w.minutes, w.intervalMinutes])
         }
       }
     }
-    const blob = new Blob([BOM + rows.join('\n')], { type: 'text/csv;charset=utf-8;' })
-    const url  = URL.createObjectURL(blob)
-    const a    = Object.assign(document.createElement('a'), {
-      href:     url,
-      download: `ciclos_${String(record?.code ?? id)}.csv`,
-    })
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
+    downloadCsvRows(['tipo de dia', 'sentido', 'de', 'ate', 'viagem (min)', 'intervalo (min)'], rows, `ciclos_${String(record?.code ?? id)}`)
   }
 
   return (

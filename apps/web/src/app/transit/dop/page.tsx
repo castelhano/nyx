@@ -21,6 +21,7 @@ import { apiFetch } from '@/lib/auth'
 import { httpError, httpRetry } from '@/lib/query'
 import { useToast } from '@/lib/toast-context'
 import { cn } from '@/lib/utils'
+import { downloadCsvRows } from '@/lib/csv'
 import {
   fmtKm, fmtPct, fmtSpeed, fmtDateBr, STATUS_CLS, occupancyStatus, CHART_GREEN_CLS, CHART_AMBER_CLS,
   HEADER_GROUP_BG, HEADER_SUBGROUP_BG, GROUP_DIVIDER, StatTile,
@@ -146,11 +147,6 @@ function KmGroupCells({ block, divider, withTotal }: { block: DopLineDayTypeBrea
 
 // ── CSV export — uma linha por linha de ônibus, colunas de todas as 3 visões juntas ──
 
-function csvCell(value: string | number): string {
-  const s = String(value)
-  return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-}
-
 // a band's fleet as % of the morning peak's (the doc's "variação de frota") — null without a morning peak
 function fleetVariation(fleet: number | null, morning: number | null): number | null {
   return fleet == null || !morning ? null : Math.round((fleet / morning) * 100)
@@ -211,14 +207,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
     '', '', '', '', '',
   ]
 
-  const csv = '﻿' + [header, ...rows, totalRow].map(r => r.map(csvCell).join(';')).join('\r\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-  const url  = URL.createObjectURL(blob)
-  const a    = document.createElement('a')
-  a.href     = url
-  a.download = `dop_${data.scopeId}_${data.from}_${data.to}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadCsvRows(header, [...rows, totalRow], `dop_${data.scopeId}_${data.from}_${data.to}`)
 }
 
 export default function DopPage() {

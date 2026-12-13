@@ -6,6 +6,7 @@ import { useForm, FormProvider } from 'react-hook-form'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Icons } from '@/lib/icons'
 import { cn } from '@/lib/utils'
+import { downloadCsvRows } from '@/lib/csv'
 import { apiFetch, getToken } from '@/lib/auth'
 import { useJobProgress } from '@/lib/use-job-progress'
 import { useShortcutContext } from '@/lib/keywatch'
@@ -48,15 +49,7 @@ interface Props {
 }
 
 function downloadCsv(errors: ImportError[]) {
-  const header = 'Linha;Registro;Mensagem\n'
-  const rows   = errors.map(e => `${e.line};"${e.record.replace(/"/g, '""')}";"${e.message.replace(/"/g, '""')}"`).join('\n')
-  const blob   = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' })
-  const url    = URL.createObjectURL(blob)
-  const a      = document.createElement('a')
-  a.href       = url
-  a.download   = 'erros.csv'
-  a.click()
-  URL.revokeObjectURL(url)
+  downloadCsvRows(['Linha', 'Registro', 'Mensagem'], errors.map(e => [e.line, e.record, e.message]), 'erros')
 }
 
 export function SyncModal({ domain, resource, label, submitLabel = 'Sincronizar', outputLabels, extraBody, readonlyFields, onClose }: Props) {

@@ -9,18 +9,14 @@
 
 
 ## Alto
-[ ] Componente month com compatibilidade para o firefox
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
 [ ] Edição da escala diária
 
 ## Medio
-[ ] Revisar keybind, casos de tecla aparentemente presa (F10)
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
 
 ## Baixo
 [ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
-[-] Separar conceito de preparo e conclusao de servico
-[-] Unificar metodo de geração de CSV entre listpages (fragmentado em cada pagina hoje)
 
 
 ## Pendencias

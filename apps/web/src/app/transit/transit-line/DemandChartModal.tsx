@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { cn }     from '@/lib/utils'
 import { apiFetch } from '@/lib/auth'
+import { downloadCsvRows } from '@/lib/csv'
 
 type DirMap  = Record<string, number>              // hour → pax
 type DayData = Record<string, DirMap>              // direction → DirMap
@@ -79,22 +80,11 @@ export function DemandChartModal({ demand, onClose }: Props) {
     const allHours = [...new Set(allDirs.flatMap((d) => Object.keys(dayData[d]).map(Number)))]
       .sort((a, b) => a - b)
 
-    const header = ['hora', ...allDirs.map((d) => DIR_LABEL[d] ?? d)].join(';')
-    const rows   = allHours.map((h) =>
-      [h, ...allDirs.map((d) => dayData[d][String(h)] ?? 0)].join(';'),
+    downloadCsvRows(
+      ['hora', ...allDirs.map((d) => DIR_LABEL[d] ?? d)],
+      allHours.map((h) => [h, ...allDirs.map((d) => dayData[d][String(h)] ?? 0)]),
+      `demanda_${dayCode}`,
     )
-    const csv  = [header, ...rows].join('\n')
-    const BOM  = '﻿'
-    const blob = new Blob([BOM + csv], { type: 'text/csv;charset=utf-8;' })
-    const url  = URL.createObjectURL(blob)
-    const a    = Object.assign(document.createElement('a'), {
-      href:     url,
-      download: `demanda_${dayCode}.csv`,
-    })
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
   }
 
   return createPortal(
