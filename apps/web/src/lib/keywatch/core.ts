@@ -178,10 +178,14 @@ export class KeywatchCore {
         this.composedListener({ state: 0, scope, target })
       }
 
-      // tabOnEnter — avança foco ao pressionar Enter em inputs/selects
+      // tabOnEnter — avança foco ao pressionar Enter em inputs/selects, e nos campos feitos de
+      // botão que se declaram como tal (MultiSelect: combobox; Switch: switch). Um combobox
+      // aberto usa o Enter para marcar a opção
       const inputTarget = target as HTMLInputElement | null
+      const role = target?.getAttribute?.('role')
+      const fieldRole = role === 'switch' || (role === 'combobox' && target?.getAttribute('aria-expanded') !== 'true')
       if (!found && this.tabOnEnter && ev.key === 'Enter' && inputTarget?.form &&
-          (target?.nodeName === 'INPUT' || target?.nodeName === 'SELECT')) {
+          (target?.nodeName === 'INPUT' || target?.nodeName === 'SELECT' || fieldRole)) {
         const kw = target?.dataset?.keywatch
         if (kw === 'default') return
         ev.preventDefault()

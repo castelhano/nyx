@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/lib/icons'
 
@@ -38,6 +38,7 @@ export function MultiSelect({
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef    = useRef<HTMLButtonElement>(null)
   const listRef        = useRef<HTMLUListElement>(null)
+  const listId         = useId()
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -64,9 +65,15 @@ export function MultiSelect({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLButtonElement>) {
-    if (e.key === 'Escape') { setOpen(false); triggerRef.current?.blur(); return }
+    if (e.key === 'Escape') {
+      // open, Esc only closes the list — the field keeps the focus, so Enter carries on to
+      // the next one; closed, it leaves the field as before
+      if (open) { e.preventDefault(); setOpen(false) } else triggerRef.current?.blur()
+      return
+    }
     if (!open) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      // Enter is left to keywatch's tabOnEnter, which moves on to the next field as on a <select>
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === ' ') {
         e.preventDefault()
         setOpen(true)
       }
@@ -74,9 +81,10 @@ export function MultiSelect({
     }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => Math.min(c + 1, options.length - 1)); return }
     if (e.key === 'ArrowUp')   { e.preventDefault(); setCursor(c => Math.max(c - 1, 0)); return }
-    if ((e.key === 'Enter' || e.key === ' ') && options[cursor]) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      // open, Enter picks the option — keywatch's tabOnEnter leaves an expanded combobox alone
       e.preventDefault()
-      toggle(options[cursor].id)
+      if (options[cursor]) toggle(options[cursor].id)
     }
   }
 
@@ -92,6 +100,9 @@ export function MultiSelect({
         id={id}
         ref={triggerRef}
         type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
         disabled={disabled}
         onClick={() => setOpen(o => !o)}
         onKeyDown={onKeyDown}
@@ -109,13 +120,14 @@ export function MultiSelect({
 
       {open && (
         options.length > 0 ? (
-          <ul ref={listRef} className="absolute left-0 top-full mt-1 z-50 w-full max-h-64 overflow-y-auto bg-card border border-border rounded-(--radius) shadow-md py-1">
+          <ul id={listId} ref={listRef} className="absolute left-0 top-full mt-1 z-50 w-full max-h-64 overflow-y-auto bg-card border border-border rounded-(--radius) shadow-md py-1">
             {options.map((opt, i) => {
               const checked = value.includes(opt.id)
               return (
                 <li key={opt.id}>
                   <button
                     type="button"
+                    tabIndex={-1}
                     onMouseDown={(e) => { e.preventDefault(); toggle(opt.id) }}
                     onMouseEnter={() => setCursor(i)}
                     className={cn(
