@@ -276,7 +276,7 @@ neighbors (rest across days) in the background.
 empresa × role: **changes as little as possible** to fix them. Proposal → editable list (per
 target: the option found, or the options to pick from) → summary per day (published days flagged
 with the crew notified) → apply. Each option is a list of steps with what they expect to find
-(`RepairStep`: crew `from → to`, vehicle `from → to`, `compOff` removed); the apply checks them all
+(`RepairStep`: crew `from → to`, vehicle `from → to`, `compOff` removed, `compOffAdd` given); the apply checks them all
 against the day as it is (409 when it changed, 400 when one person / car is chosen twice on a day)
 and writes through `DailyOperationService` (recalculation, `DailyChangeLog` on PUBLISHED days).
 Locked duties and days off entered by hand never move.
@@ -299,6 +299,17 @@ Calling in someone on a day off (overtime) is not an option.
 empresa's, the same car on two blocks (it stays where it suits best). A free car by the vehicle
 step's preference (`carCost`); else a **type swap**: a block running a car that fits the target and
 accepting the free one swaps, the one losing the least preference.
+
+**Compensar sobra** (`surplus-repair.calc.ts`, kind `surplus`) — not a pendência: one day at a time
+(the day panel's "Compensar sobra", next to the surplus count), after a generation left crew over.
+Per shift (the crew member's own `CrewMemberShift`), as many as the shift has left over: the holders
+of the shift's duties with a positive hour bank, by the generator's priority (`bankPriority`: the
+previous month's balance first) — the folga takes a whole journey off, even below zero. Each one is
+tried in turn: his duty without him, covered by the surplus (the shift's own first) or by a swap /
+two-level swap (`findSwap`, shared with Crew), never adding a pendência; when nothing covers it he
+keeps the duty and the next one is tried. A fixed crew member on his duty, locked duties and
+holidays are out. The steps: the duty's moves, then `compOffAdd` (a folga compensada entered like
+one by hand — a new generation keeps it).
 
 ---
 

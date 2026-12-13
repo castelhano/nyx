@@ -20,6 +20,31 @@ import { WEEKDAY, fmtDay, weekday } from './board'
 
 const ORIGIN = 'apps/web/src/app/transit/daily-operation/workspace/RepairModal.tsx'
 
+// the words of each kind — "Compensar sobra" lists crew members, not pendências
+const COPY: Record<DayRepairKind, {
+  intro: string; columns: [string, string, string, string]; empty: string; skip: string; picked: (n: number, total: number) => string
+  summary: [string, string, string]; confirm: string
+}> = {
+  crew: {
+    intro:   'Primeiro quem está livre; depois trocas com o mínimo de operadores; sem isso, as opções de quadro insuficiente para escolher. Tabelas travadas não mudam.',
+    columns: ['Tabela', 'Pendência', 'Hoje', 'Solução'], empty: 'Nenhuma pendência a reparar no período.', skip: '— não reparar —',
+    picked:  (n, total) => `${n} de ${total} pendência(s) com solução escolhida`,
+    summary: ['Pendências', 'Reparadas', 'Restam'], confirm: 'Confirmar reparo',
+  },
+  vehicles: {
+    intro:   'Primeiro um carro livre do tipo certo; sem isso, um giro com um bloco que aceite o carro que sobrou.',
+    columns: ['Bloco', 'Pendência', 'Hoje', 'Solução'], empty: 'Nenhuma pendência a reparar no período.', skip: '— não reparar —',
+    picked:  (n, total) => `${n} de ${total} pendência(s) com solução escolhida`,
+    summary: ['Pendências', 'Reparadas', 'Restam'], confirm: 'Confirmar reparo',
+  },
+  surplus: {
+    intro:   'Por turno, tantos quantos sobraram: quem tem mais horas no banco (saldo do mês anterior primeiro) recebe folga compensada, e a tabela dele vai para a sobra — livre, ou por troca, mexendo no mínimo. Só entra quem a sobra consegue cobrir. Tabelas travadas e operadores fixos não mudam.',
+    columns: ['Operador', 'Turno · banco', 'Tabela', 'Quem assume'], empty: 'Nenhuma sobra a compensar no dia.', skip: '— não compensar —',
+    picked:  n => `${n} folga(s) compensada(s) escolhida(s)`,
+    summary: ['Propostas', 'Compensadas', 'Fora'], confirm: 'Confirmar compensação',
+  },
+}
+
 export interface RepairRequest { kind: DayRepairKind; from: string; to: string; onlyId?: string }
 
 interface Props extends RepairRequest {
@@ -40,10 +65,16 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, onApplied, onClose }: Props) {
   useShortcutContext('day_repair_md', `Atalhos — ${DAY_REPAIR_LABEL[kind]}`)
   const ctx = { branchId, role, from, to }
+  // Compensar sobra: who the user left out of this proposal ("Próximo") — the next in the bank's
+  // order takes his place; nothing kept once the modal closes
+  const [excluded, setExcluded] = useState<{ id: string; label: string }[]>([])
+  const proposeCtx = { ...ctx, exclude: excluded.map(e => e.id) }
   const { data, error: proposeError, isFetching } = useQuery<DayRepairProposal>({
-    queryKey: ['transit', 'day-repair', kind, ctx],
-    queryFn:  () => post(`/transit/day-repair/${kind}/propose`, ctx),
+    queryKey: ['transit', 'day-repair', kind, proposeCtx],
+    queryFn:  () => post(`/transit/day-repair/${kind}/propose`, proposeCtx),
     gcTime:   0,
+    // the list stays while the next proposal comes
+    placeholderData: prev => prev,
   })
   const items = useMemo(() => (data?.items ?? []).filter(i => !onlyId || i.id === onlyId), [data, onlyId])
 
@@ -85,7 +116,16 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
       setBusy(false)
     }
   }
-  const reset = () => { setChosen({}); setStep('list'); setError(null) }
+  const reset = () => { setChosen({}); setExcluded([]); setStep('list'); setError(null) }
+  // the crew member an item of Compensar sobra gives the folga to
+  const compMember = (it: RepairItem) => {
+    const s = it.options[0]?.steps.find(x => x.type === 'compOffAdd')
+    return s?.type === 'compOffAdd' ? s.crewMemberId : null
+  }
+  const leaveOut = (it: RepairItem) => {
+    const id = compMember(it)
+    if (id) setExcluded(list => [...list, { id, label: it.label }])
+  }
 
   useShortcut('alt+g', () => void next(), { desc: step === 'list' ? 'Resumo' : 'Confirmar reparo', icon: Icons.Save, context: 'day_repair_md', origin: ORIGIN })
   useShortcut('alt+l', reset, { desc: 'Voltar à proposta', icon: Icons.RotateCcw, context: 'day_repair_md', origin: ORIGIN, display: false })
@@ -114,23 +154,33 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
               <span className={cn(step === 'preview' && 'text-foreground font-medium')}>2 Resumo</span>
             </span>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {kind === 'crew'
-              ? 'Primeiro quem está livre; depois trocas com o mínimo de operadores; sem isso, as opções de quadro insuficiente para escolher. Tabelas travadas não mudam.'
-              : 'Primeiro um carro livre do tipo certo; sem isso, um giro com um bloco que aceite o carro que sobrou.'}
-          </p>
+          <p className="text-xs text-muted-foreground">{COPY[kind].intro}</p>
         </header>
 
         <div className="overflow-auto px-6 py-4 space-y-4">
           {isFetching && <p className="text-sm text-muted-foreground">Calculando a proposta…</p>}
           {proposeError && <p className="flex gap-2 text-sm text-destructive"><Icons.AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{proposeError instanceof Error ? proposeError.message : 'Erro'}</p>}
-          {data && !items.length && <p className="text-sm text-muted-foreground">Nenhuma pendência a reparar no período.</p>}
+          {data && !items.length && <p className="text-sm text-muted-foreground">{COPY[kind].empty}</p>}
+          {step === 'list' && excluded.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+              <span className="text-muted-foreground">Fora desta proposta:</span>
+              {excluded.map(e => (
+                <span key={e.id} className="inline-flex items-center gap-1 rounded-sm bg-card border border-border px-1.5 py-0.5">
+                  {e.label}
+                  <button type="button" title="Trazer de volta" className="text-muted-foreground hover:text-foreground"
+                    onClick={() => setExcluded(list => list.filter(x => x.id !== e.id))}>
+                    <Icons.X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           {step === 'list' && items.length > 0 && (
             <table className="w-full text-sm">
               <thead className="text-xs text-muted-foreground">
                 <tr className="[&>th]:py-1.5 [&>th]:px-2 [&>th]:text-left [&>th]:font-medium border-b border-border">
-                  <th>{kind === 'crew' ? 'Tabela' : 'Bloco'}</th><th>Pendência</th><th>Hoje</th><th className="w-[45%]">Solução</th>
+                  <th>{COPY[kind].columns[0]}</th><th>{COPY[kind].columns[1]}</th><th>{COPY[kind].columns[2]}</th><th className="w-[45%]">{COPY[kind].columns[3]}</th>
                 </tr>
               </thead>
               <tbody>
@@ -153,11 +203,20 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
                           <td>
                             {it.options.length ? (
                               <div className="space-y-1">
-                                <select value={k ?? ''} onChange={e => setChosen({ ...chosen, [it.id]: e.target.value === '' ? null : Number(e.target.value) })}
-                                  className={cn('h-7 w-full border rounded-sm text-xs bg-input-bg px-1.5', k == null ? 'border-amber-500/60 text-muted-foreground' : 'border-input')}>
-                                  <option value="">{it.proposed == null ? '— escolher (quadro insuficiente) —' : '— não reparar —'}</option>
-                                  {it.options.map((o, i) => <option key={i} value={i}>{REPAIR_OPTION_LABEL[o.kind]}: {o.text}</option>)}
-                                </select>
+                                <div className="flex items-center gap-1.5">
+                                  <select value={k ?? ''} onChange={e => setChosen({ ...chosen, [it.id]: e.target.value === '' ? null : Number(e.target.value) })}
+                                    className={cn('h-7 w-full border rounded-sm text-xs bg-input-bg px-1.5', k == null ? 'border-amber-500/60 text-muted-foreground' : 'border-input')}>
+                                    <option value="">{it.proposed == null ? '— escolher (quadro insuficiente) —' : COPY[kind].skip}</option>
+                                    {it.options.map((o, i) => <option key={i} value={i}>{REPAIR_OPTION_LABEL[o.kind]}: {o.text}</option>)}
+                                  </select>
+                                  {kind === 'surplus' && compMember(it) && (
+                                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs shrink-0" disabled={isFetching}
+                                      title="Deixar este operador fora da proposta — o próximo do turno, pela ordem do banco, entra no lugar"
+                                      onClick={() => leaveOut(it)}>
+                                      Próximo
+                                    </Button>
+                                  )}
+                                </div>
                                 {option && option.notes.length > 0 && (
                                   <div className="flex flex-wrap gap-1">
                                     {option.notes.map(n => <span key={n} className="rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{n}</span>)}
@@ -180,7 +239,7 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
               <table className="w-full text-sm tabular-nums">
                 <thead className="text-xs text-muted-foreground">
                   <tr className="[&>th]:py-1.5 [&>th]:px-2 [&>th]:font-medium border-b border-border">
-                    <th className="text-left">Dia</th><th className="text-right">Pendências</th><th className="text-right">Reparadas</th><th className="text-right">Restam</th><th className="text-right">Operadores afetados</th><th />
+                    <th className="text-left">Dia</th><th className="text-right">{COPY[kind].summary[0]}</th><th className="text-right">{COPY[kind].summary[1]}</th><th className="text-right">{COPY[kind].summary[2]}</th><th className="text-right">Operadores afetados</th><th />
                   </tr>
                 </thead>
                 <tbody>
@@ -192,10 +251,10 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
                         <td className="text-right">{total}</td>
                         <td className="text-right text-emerald-600 dark:text-emerald-400">{solvedOn(d)}</td>
                         <td className="text-right">{total - solvedOn(d)}</td>
-                        <td className="text-right">{kind === 'crew' ? affectedOn(d) : '—'}</td>
+                        <td className="text-right">{kind !== 'vehicles' ? affectedOn(d) : '—'}</td>
                         <td className="text-right">
                           {items.some(i => i.date === d && i.published) && solvedOn(d) > 0 && <PublishedBadge />}
-                          {clash.has(d) && <span className="ms-2 text-xs text-destructive">mesmo {kind === 'crew' ? 'operador' : 'carro'} em duas opções</span>}
+                          {clash.has(d) && <span className="ms-2 text-xs text-destructive">mesmo {kind !== 'vehicles' ? 'operador' : 'carro'} em duas opções</span>}
                         </td>
                       </tr>
                     )
@@ -214,13 +273,13 @@ export function RepairModal({ kind, from, to, onlyId, branchId, role, canApply, 
 
         <footer className="flex items-center gap-2 px-6 py-3 border-t border-border">
           {error ? <span className="flex-1 flex gap-1.5 text-xs text-destructive"><Icons.AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />{error}</span>
-            : <span className="text-xs text-muted-foreground me-auto">{picked.length} de {items.length} pendência(s) com solução escolhida</span>}
+            : <span className="text-xs text-muted-foreground me-auto">{COPY[kind].picked(picked.length, items.length)}</span>}
           <Button type="button" variant="cancel" size="sm" onClick={step === 'list' ? onClose : () => { setStep('list'); setError(null) }}>
             {step === 'list' ? 'Cancelar' : 'Voltar'}
           </Button>
           {step === 'list'
             ? <Button type="button" size="sm" disabled={!picked.length} onClick={() => void next()}>Resumo</Button>
-            : <Button type="button" variant="safeConfirm" size="sm" disabled={busy || !canApply || clash.size > 0} onClick={() => void next()}>{busy ? 'Aplicando…' : 'Confirmar reparo'}</Button>}
+            : <Button type="button" variant="safeConfirm" size="sm" disabled={busy || !canApply || clash.size > 0} onClick={() => void next()}>{busy ? 'Aplicando…' : COPY[kind].confirm}</Button>}
         </footer>
       </div>
     </div>

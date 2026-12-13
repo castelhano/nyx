@@ -124,7 +124,18 @@ export function ContextPanel({ board, idx, date, memberId, dutyId, canEdit, acti
             {day.operations.length > 0 && (() => {
               // the crew left over: without a duty, day off or absence on the day
               const left = [...freeCells(board, idx)].filter(k => k.endsWith(`|${day.date}`)).length
-              return <span title="Operadores sem tabela, folga ou ausência no dia"><Badge label={left ? `Sobra ${left}` : 'Sem sobra'} color={left ? 'success' : 'muted'} /></span>
+              const canCompensate = canEdit && left > 0 && day.date >= localToday() && day.operations.some(o => o.status !== 'CLOSED')
+              return (
+                <span className="flex items-center gap-1.5">
+                  {canCompensate && (
+                    <Button size="sm" variant="outline" className="h-6" title="Quem tem mais horas no banco recebe folga compensada; a sobra assume a tabela dele"
+                      onClick={() => actions.repair({ kind: 'surplus', from: day.date, to: day.date })}>
+                      Compensar sobra
+                    </Button>
+                  )}
+                  <span title="Operadores sem tabela, folga ou ausência no dia"><Badge label={left ? `Sobra ${left}` : 'Sem sobra'} color={left ? 'success' : 'muted'} /></span>
+                </span>
+              )
             })()}
           </div>
           <p className="text-xs text-muted-foreground">{day.assigned}/{day.duties} tabela(s) com operador · {day.issues} com pendência</p>

@@ -1,4 +1,4 @@
-import type { RepairItem, RepairOption, RepairStep } from '@nyx/schemas'
+import type { RepairItem, RepairStep } from '@nyx/schemas'
 import { SCORE_SCALE } from '../../timetabling/vehicle-plan/scoring/plan-scoring.calc'
 import { RosterModel, WARN, type MemberEval, type RgInput } from '../roster/roster-generator.calc'
 import { hungarian } from '../roster/hungarian'
@@ -42,7 +42,12 @@ const MAX_OPTIONS = 5
 const clock = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
 const hm = (m: number) => `${Math.floor(Math.abs(m) / 60)}h${String(Math.abs(m) % 60).padStart(2, '0')}`
 
-export function repairCrew(input: CrewRepairInput): RepairItem[] {
+// The day's state the crew moves work on — shared by "Cobrir tabelas" and "Compensar sobra"
+// (surplus-repair.calc.ts): rows per member, their evaluation, who holds each duty, and who was
+// already moved on a day (never moved twice)
+export type CrewState = ReturnType<typeof crewState>
+
+export function crewState(input: Pick<CrewRepairInput, 'rg' | 'holder' | 'holderId' | 'holderLabel' | 'dutyLabel' | 'compOff'>) {
   const { rg } = input
   const model = new RosterModel(rg)
   const M = rg.members.length
@@ -50,7 +55,6 @@ export function repairCrew(input: CrewRepairInput): RepairItem[] {
   const base: MemberEval[] = rg.members.map((_, mi) => model.evaluate(mi, rows[mi]))
   const holder = [...input.holder], holderId = [...input.holderId], holderLabel = [...input.holderLabel]
   const label = (mi: number) => `${rg.members[mi].code} ${rg.members[mi].name}`
-  // members already moved on a day (or released from a target) — never moved again that day
   const moved = new Set<string>()
   const key = (mi: number, t: number) => `${mi}:${t}`
 
@@ -77,17 +81,76 @@ export function repairCrew(input: CrewRepairInput): RepairItem[] {
     holderId[di] = rg.members[mi].id
     holderLabel[di] = label(mi)
   }
-  // the target loses its holder (he leaves the day's moves)
+  // the duty loses its holder (he leaves the day's moves)
   const release = (di: number) => {
     const h = holder[di], t = rg.duties[di].day
     if (h >= 0) { rows[h][t] = -1; base[h] = model.evaluate(h, rows[h]); moved.add(key(h, t)) }
   }
   const freeOn = (t: number) => rg.members.flatMap((m, mi) =>
     m.status[t] === 'free' && rows[mi][t] < 0 && !input.compOff[mi][t] && !moved.has(key(mi, t)) ? [mi] : [])
-  // holders on the day who may move: members, not moved yet, on a duty that isn't a target
+  // holders on the day who may move: members, not moved yet, on a duty outside `exclude`
+  const holdersOn = (t: number, exclude: Set<number>) => rg.duties.flatMap((d, di) =>
+    d.day === t && !exclude.has(di) && holder[di] >= 0 && !moved.has(key(holder[di], t)) ? [di] : [])
+  const crew = (di: number, to: number | null): RepairStep =>
+    ({ type: 'crew', dutyId: rg.duties[di].id, from: holderId[di], to: to == null ? null : rg.members[to].id })
+
+  return { rg, model, rows, base, holder, holderId, holderLabel, dutyLabel: input.dutyLabel, label, moved, key, costOf, warnNote, set, hold, release, freeOn, holdersOn, crew }
+}
+
+export interface SwapMove { kind: 'SWAP' | 'SWAP2'; cost: number; steps: RepairStep[]; text: string; affected: string[]; set: [number, number][] }
+
+// The cheapest way to put someone on T through the day's holders: one move (h leaves D for T, a
+// free one takes D), else — only when none does — two (f takes D1, its holder h1 takes D2, its
+// holder h2 takes T). null: no swap does
+export function findSwap(s: CrewState, T: number, others: number[], freeNow: number[], cost: (mi: number, di: number) => number | null): SwapMove | null {
+  const { rg, holder, holderId, label, crew, dutyLabel } = s
+  let best: Omit<SwapMove, 'kind'> | null = null
+  for (const D of others) {
+    const h = holder[D]
+    const ch = cost(h, T)
+    if (ch == null) continue
+    for (const f of freeNow) {
+      const cf = cost(f, D)
+      if (cf == null || (best && ch + cf >= best.cost)) continue
+      best = {
+        cost: ch + cf, steps: [crew(D, f), crew(T, h)],
+        text: `${label(h)} (${dutyLabel[D]} → ${dutyLabel[T]}) · ${label(f)} na ${dutyLabel[D]}`,
+        affected: [rg.members[h].id, rg.members[f].id, ...(holderId[T] ? [holderId[T]] : [])], set: [[h, T], [f, D]],
+      }
+    }
+  }
+  if (best) return { kind: 'SWAP', ...best }
+  if (!freeNow.length) return null
+  for (const D2 of others) {
+    const h2 = holder[D2]
+    const c2 = cost(h2, T)
+    if (c2 == null) continue
+    for (const D1 of others) {
+      if (D1 === D2) continue
+      const h1 = holder[D1]
+      const c1 = cost(h1, D2)
+      if (c1 == null || (best && c1 + c2 >= best.cost)) continue
+      for (const f of freeNow) {
+        const cf = cost(f, D1)
+        if (cf == null || (best && c1 + c2 + cf >= best.cost)) continue
+        best = {
+          cost: c1 + c2 + cf, steps: [crew(D1, f), crew(D2, h1), crew(T, h2)],
+          text: `${label(h2)} (${dutyLabel[D2]} → ${dutyLabel[T]}) · ${label(h1)} (${dutyLabel[D1]} → ${dutyLabel[D2]}) · ${label(f)} na ${dutyLabel[D1]}`,
+          affected: [h2, h1, f].map(mi => rg.members[mi].id).concat(holderId[T] ? [holderId[T]] : []),
+          set: [[h2, T], [h1, D2], [f, D1]],
+        }
+      }
+    }
+  }
+  return best && { kind: 'SWAP2', ...best }
+}
+
+export function repairCrew(input: CrewRepairInput): RepairItem[] {
+  const s = crewState(input)
+  const { rg, rows, holder, holderId, holderLabel, label, moved, key, costOf, warnNote, set, hold, release, freeOn, crew } = s
+  // holders who may move: not on a target
   const targetSet = new Set(input.targets.map(x => x.di))
-  const holdersOn = (t: number) => rg.duties.flatMap((d, di) =>
-    d.day === t && !targetSet.has(di) && holder[di] >= 0 && !moved.has(key(holder[di], t)) ? [di] : [])
+  const holdersOn = (t: number) => s.holdersOn(t, targetSet)
 
   const items: RepairItem[] = []
   const item = (x: CrewRepairTarget, current: string | null): RepairItem => {
@@ -97,9 +160,6 @@ export function repairCrew(input: CrewRepairInput): RepairItem[] {
       published: input.published[t], options: [], proposed: null, unsolved: null,
     }
   }
-  const crew = (di: number, to: number | null): RepairStep =>
-    ({ type: 'crew', dutyId: rg.duties[di].id, from: holderId[di], to: to == null ? null : rg.members[to].id })
-
   for (let t = 0; t < rg.days.length; t++) {
     const targets = input.targets.filter(x => rg.duties[x.di].day === t)
     if (!targets.length) continue
@@ -158,50 +218,9 @@ export function repairCrew(input: CrewRepairInput): RepairItem[] {
         return memo.get(k)!
       }
 
-      // one move: h leaves D for the target, a free one takes D
-      let best: { cost: number; steps: RepairStep[]; text: string; affected: string[]; set: [number, number][] } | null = null
-      for (const D of others) {
-        const h = holder[D]
-        const ch = cost(h, T)
-        if (ch == null) continue
-        for (const f of freeNow) {
-          const cf = cost(f, D)
-          if (cf == null || (best && ch + cf >= best.cost)) continue
-          best = {
-            cost: ch + cf, steps: [crew(D, f), crew(T, h)],
-            text: `${label(h)} (${input.dutyLabel[D]} → ${input.dutyLabel[T]}) · ${label(f)} na ${input.dutyLabel[D]}`,
-            affected: [rg.members[h].id, rg.members[f].id, ...(holderId[T] ? [holderId[T]] : [])], set: [[h, T], [f, D]],
-          }
-        }
-      }
-      let kind: RepairOption['kind'] = 'SWAP'
-      // two levels: f takes D1, its holder h1 takes D2, its holder h2 takes the target
-      if (!best && freeNow.length) {
-        kind = 'SWAP2'
-        for (const D2 of others) {
-          const h2 = holder[D2]
-          const c2 = cost(h2, T)
-          if (c2 == null) continue
-          for (const D1 of others) {
-            if (D1 === D2) continue
-            const h1 = holder[D1]
-            const c1 = cost(h1, D2)
-            if (c1 == null || (best && c1 + c2 >= best.cost)) continue
-            for (const f of freeNow) {
-              const cf = cost(f, D1)
-              if (cf == null || (best && c1 + c2 + cf >= best.cost)) continue
-              best = {
-                cost: c1 + c2 + cf, steps: [crew(D1, f), crew(D2, h1), crew(T, h2)],
-                text: `${label(h2)} (${input.dutyLabel[D2]} → ${input.dutyLabel[T]}) · ${label(h1)} (${input.dutyLabel[D1]} → ${input.dutyLabel[D2]}) · ${label(f)} na ${input.dutyLabel[D1]}`,
-                affected: [h2, h1, f].map(mi => rg.members[mi].id).concat(holderId[T] ? [holderId[T]] : []),
-                set: [[h2, T], [h1, D2], [f, D1]],
-              }
-            }
-          }
-        }
-      }
+      const best = findSwap(s, T, others, freeNow, cost)
       if (best) {
-        it.options.push({ kind, text: best.text, notes: [], steps: best.steps, affected: best.affected })
+        it.options.push({ kind: best.kind, text: best.text, notes: [], steps: best.steps, affected: best.affected })
         it.proposed = 0
         release(T)
         for (const [mi, di] of best.set) { set(mi, t, di); hold(di, mi) }

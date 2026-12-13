@@ -7,16 +7,19 @@ import { CREW_ROLES } from './duty.schema'
 // gets the options found — the first one proposed, or none when the user has to pick (quadro
 // insuficiente) — and confirming applies the chosen ones.
 
-export const DAY_REPAIR_KINDS = ['crew', 'vehicles'] as const
+// surplus: not a pendência — the day's crew left over gives folgas compensadas to who has the
+// most hours in the bank, their duties covered by the surplus (surplus-repair.calc.ts)
+export const DAY_REPAIR_KINDS = ['crew', 'vehicles', 'surplus'] as const
 export type DayRepairKind = typeof DAY_REPAIR_KINDS[number]
 
 export const DAY_REPAIR_LABEL: Record<DayRepairKind, string> = {
   crew:     'Cobrir tabelas',
   vehicles: 'Encaixar veículos',
+  surplus:  'Compensar sobra',
 }
 
 // how an option solves its target, in the order they're tried
-export const REPAIR_OPTION_KINDS = ['FREE', 'SWAP', 'SWAP2', 'COMP_OFF', 'STANDBY', 'SPARE', 'TYPE_SWAP'] as const
+export const REPAIR_OPTION_KINDS = ['FREE', 'SWAP', 'SWAP2', 'COMP_OFF', 'STANDBY', 'SPARE', 'TYPE_SWAP', 'COMP_GIVE'] as const
 export type RepairOptionKind = typeof REPAIR_OPTION_KINDS[number]
 
 export const REPAIR_OPTION_LABEL: Record<RepairOptionKind, string> = {
@@ -27,15 +30,18 @@ export const REPAIR_OPTION_LABEL: Record<RepairOptionKind, string> = {
   STANDBY:   'Reduzir plantão',
   SPARE:     'Carro livre',
   TYPE_SWAP: 'Giro de tipo',
+  COMP_GIVE: 'Folga compensada',
 }
 
 // One write, with what it expects to find (`from`) — the apply refuses the option when the day
 // changed since. crew: the duty's holder; vehicle: the block's car; compOff: a generated folga
-// compensada removed (the day becomes a working one).
+// compensada removed (the day becomes a working one); compOffAdd: a folga compensada given to
+// someone left without a duty by the steps before it.
 export const repairStepSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('crew'),    dutyId: z.uuid(),  from: z.uuid().nullable(), to: z.uuid().nullable() }),
   z.object({ type: z.literal('vehicle'), blockId: z.uuid(), from: z.uuid().nullable(), to: z.uuid().nullable() }),
   z.object({ type: z.literal('compOff'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), crewMemberId: z.uuid() }),
+  z.object({ type: z.literal('compOffAdd'), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), crewMemberId: z.uuid() }),
 ])
 export type RepairStep = z.infer<typeof repairStepSchema>
 
@@ -79,6 +85,9 @@ export const dayRepairQuerySchema = z.object({
   role:     z.enum(CREW_ROLES).default('DRIVER'),
   from:     z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   to:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  // surplus: crew members left out of this proposal ("Próximo") — the next in the bank's order
+  // takes their place
+  exclude:  z.array(z.uuid()).default([]),
 })
 export type DayRepairQuery = z.infer<typeof dayRepairQuerySchema>
 

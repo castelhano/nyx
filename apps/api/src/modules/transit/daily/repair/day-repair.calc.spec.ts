@@ -4,6 +4,7 @@ import type { RgDuty, RgInput, RgMember } from '../roster/roster-generator.calc'
 import type { CarFacts, CarVehicle } from '../roster/roster-vehicles'
 import { repairCrew, type CrewRepairInput, type CrewRepairTarget } from './crew-repair.calc'
 import { repairVehicles, type VehicleRepairBlock } from './vehicle-repair.calc'
+import { compensateSurplus, type SurplusRepairInput } from './surplus-repair.calc'
 
 const settings = rosterSettingsSchema.parse({})
 const DAY = '2026-10-05'
@@ -140,5 +141,95 @@ describe('encaixar veículos', () => {
     })
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ id: 'b2', options: [{ steps: [{ blockId: 'b2', from: 'd', to: 's' }] }] })
+  })
+})
+
+describe('compensar sobra', () => {
+  const bank = (expiring: number, lot = 0) => ({ expiring, lot, negative: 0, journey: 420 })
+  // every member and duty on shift S unless said; `banks` per member
+  const surplusInput = (duties: RgDuty[], members: RgMember[], banks: (ReturnType<typeof bank> | null)[], over: Partial<SurplusRepairInput> = {}): SurplusRepairInput => {
+    const base = crewInput(duties, members, [])
+    return {
+      rg: base.rg, holder: base.holder, holderId: base.holderId, holderLabel: base.holderLabel, dutyLabel: base.dutyLabel, compOff: base.compOff,
+      memberShift: members.map(() => 'S'), dutyShift: duties.map(() => 'S'), shiftCode: new Map([['S', 'MAN']]),
+      bank: banks, published: false, holiday: null, ...over,
+    }
+  }
+  const stepsOf = (item: { options: { steps: unknown[] }[] }) => item.options[0].steps
+
+  it('the most hours in the bank get it, the surplus takes the duty', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L1')],
+      [member('h1', { current: [0] }), member('h2', { current: [1] }), member('f')],
+      [bank(0, 600), bank(900), null],
+    ))
+    expect(items).toHaveLength(1)
+    // h2: the previous month's balance comes first
+    expect(items[0]).toMatchObject({ id: 'surplus:h2', proposed: 0 })
+    expect(stepsOf(items[0])).toEqual([
+      { type: 'crew', dutyId: 'D2', from: 'h2', to: 'f' },
+      { type: 'compOffAdd', date: DAY, crewMemberId: 'h2' },
+    ])
+  })
+
+  it('a duty the surplus can not cover keeps its holder — the next one in the bank order gets it', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L2')],
+      // nobody but h1 does L1: not even by a swap
+      [member('h1', { current: [0] }), member('h2', { current: [1], lineAccess: { L1: 'BLOCKED' } }), member('f', { lineAccess: { L1: 'BLOCKED' } })],
+      [bank(900), bank(400), null],
+    ))
+    expect(items).toHaveLength(1)
+    expect(items[0].id).toBe('surplus:h2')
+    expect(stepsOf(items[0])[0]).toEqual({ type: 'crew', dutyId: 'D2', from: 'h2', to: 'f' })
+  })
+
+  it('covers by a swap when the surplus can only do another duty', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L2')],
+      [member('h1', { current: [0] }), member('h2', { current: [1] }), member('f', { lineAccess: { L1: 'BLOCKED' } })],
+      [bank(900), null, null],
+    ))
+    expect(items[0].options[0].steps).toEqual([
+      { type: 'crew', dutyId: 'D2', from: 'h2', to: 'f' },
+      { type: 'crew', dutyId: 'D1', from: 'h1', to: 'h2' },
+      { type: 'compOffAdd', date: DAY, crewMemberId: 'h1' },
+    ])
+  })
+
+  it('as many as the shift has left over', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L1'), duty('D3', 'L1')],
+      [member('h1', { current: [0] }), member('h2', { current: [1] }), member('h3', { current: [2] }), member('f')],
+      [bank(900), bank(800), bank(700), null],
+    ))
+    expect(items.map(i => i.id)).toEqual(['surplus:h1'])
+  })
+
+  it('a balance short of a journey still counts — it ends below zero', () => {
+    const items = compensateSurplus(surplusInput([duty('D1', 'L1')], [member('h1', { current: [0] }), member('f')], [bank(300), null]))
+    expect(items[0]).toMatchObject({ id: 'surplus:h1', reason: expect.stringContaining('5h00 → −2h00') })
+  })
+
+  it('"Próximo": someone left out gives his place to the next in the bank order', () => {
+    const items = compensateSurplus(surplusInput(
+      [duty('D1', 'L1'), duty('D2', 'L1')],
+      [member('h1', { current: [0] }), member('h2', { current: [1] }), member('f')],
+      [bank(900), bank(600), null],
+      { exclude: new Set(['h1']) },
+    ))
+    expect(items.map(i => i.id)).toEqual(['surplus:h2'])
+  })
+
+  it('nobody with a positive balance: the shift is reported, nothing given', () => {
+    const items = compensateSurplus(surplusInput([duty('D1', 'L1')], [member('h1', { current: [0] }), member('f')], [bank(0), null]))
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ label: 'Turno MAN', options: [], unsolved: expect.stringContaining('saldo') })
+  })
+
+  it('no folga compensada on a holiday', () => {
+    const items = compensateSurplus(surplusInput([duty('D1', 'L1')], [member('h1', { current: [0] }), member('f')], [bank(900), null], { holiday: 'Natal' }))
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ options: [], unsolved: expect.stringContaining('feriado') })
   })
 })
