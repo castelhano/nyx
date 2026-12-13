@@ -223,7 +223,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // Accepts an optional transaction client so applyDiff can run this as the closing
   // step of its own atomic batch instead of opening a second transaction.
   async recalculate(planId: string, db: any = this.prisma): Promise<void> {
-    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, stand, samePlace] = await Promise.all([
+    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, samePlace] = await Promise.all([
       db.vehiclePlan.findUnique({
         where:  { id: planId },
         select: { validTo: true, dayType: { select: { code: true } }, scope: { select: { operators: { select: { branchId: true, share: true } } } } },
@@ -238,9 +238,9 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       defaultIntervalMaxMinutes(db, this.generalConfig),
       planBundleSizes(db, planId),
       planLineOperators(db, planId),
-      vehicleStandRule(db, this.generalConfig),
       samePlaceRule(db, this.generalConfig),
     ])
+    const stand = await vehicleStandRule(db, planningCfg)
 
     if (!plan) return
     // a plan that already ended keeps the summary it ran with — recalculating would re-read

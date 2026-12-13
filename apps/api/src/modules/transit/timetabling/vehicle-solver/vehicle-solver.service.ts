@@ -521,7 +521,6 @@ function withDirection(settings: PlanningSettings, direction: VehicleSolverParam
   } else {
     next.anchored.totalKm.active = true
     next.anchored.totalKm.weight *= 2
-    next.range.deadrunRatio.modifier *= 2
   }
   return next
 }

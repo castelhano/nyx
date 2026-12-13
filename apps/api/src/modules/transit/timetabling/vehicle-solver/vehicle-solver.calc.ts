@@ -22,11 +22,11 @@ import { coverChains } from './vehicle-solver.cover'
 //  - with restrictToBranchLines ("Consistir linha da empresa"), the operator runs every line of
 //    the block's trips (LineOperator — a line with none: any operator);
 //  - depot capacity, total and per vehicle type (counting the locked blocks);
-//  - a stop of standThreshold or more (the default interval type's min — shorter is just the
-//    terminal turnaround) only stays where the vehicle may stand (RouteLocality
-//    .allowsVehicleStand of the arriving trip's destination or the next trip's origin);
-//    anywhere else it goes back to the depot and out again, and with no time for that round
-//    trip the two trips can't follow each other;
+//  - a stop longer than maxNoStandWaitMinutes (planning setting; never below the link's own
+//    layover) only stays where the vehicle may stand (RouteLocality.allowsVehicleStand of the
+//    arriving trip's destination or the next trip's origin); anywhere else it goes back to the
+//    depot and out again, and with no time for that round trip the two trips can't follow each
+//    other. A stop of standThreshold or more (the default interval type's min) is an interval;
 //  - a vehicle arriving where its route doesn't allow a line change (RouteLocality
 //    .allowsLineChange off — passengers stay aboard for the way back) only goes on as another
 //    line through the depot, unless the seed already has that link (a planner made it by hand).
@@ -136,8 +136,8 @@ export interface VehicleSolverInput {
   shares:    OperatorShares
   // default interval type's range — null: no intervals are placed
   interval:  { min: number; max: number } | null
-  // a stop this long or longer is an interval — only where the vehicle may stand, else it goes
-  // back to the depot; shorter is the terminal turnaround
+  // a stop this long or longer is an interval (where the vehicle may stand — see waitLimit for
+  // where it may wait at all)
   standThreshold:  number
   // the issues check (validateBlock) — the default interval type's max
   maxStandMinutes: number | null
@@ -290,8 +290,14 @@ export class VehicleModel {
     if (this.viaDepotOnly(prev, cur)) return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
     const stand = this.standMinutes(prev, cur)
     if (stand == null) return false
-    if (stand < this.input.standThreshold || prev.standAtDest || cur.standAtOrigin) return true
+    if (stand <= this.waitLimit(prev) || prev.standAtDest || cur.standAtOrigin) return true
     return depots.some(d => this.depotRoundTrip(prev, cur, d.id) != null)
+  }
+
+  // the longest wait after `prev` where the vehicle may not stand: the planning setting, never
+  // below the layover the link needs anyway (minLayoverMinutes, the line's own turnaround)
+  private waitLimit(prev: SolverTrip): number {
+    return Math.max(this.input.settings.maxNoStandWaitMinutes, this.minLayover, this.input.layoverAfter?.[prev.id] ?? 0)
   }
 
   // the depots a block running these trips may use: those of the operators that run all its lines
@@ -391,7 +397,8 @@ export class VehicleModel {
       const viaDepot = this.viaDepotOnly(prev, cur)
       // null only when the link holds through the depot alone (viaDepotOnly)
       const stand = this.standMinutes(prev, cur)
-      const long  = stand != null && stand >= this.input.standThreshold
+      // longer than a vehicle may wait where it can't stand: it stands where it may, else recolhe
+      const long  = stand != null && stand > this.waitLimit(prev)
       // a trip ending / starting at the depot: the vehicle waits parked there — it leaves through
       // an ACCESS (not a displacement) and comes back through a RETURN, no interval
       const fromDepot = prev.dest === depotId, toDepot = cur.origin === depotId

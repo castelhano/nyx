@@ -215,7 +215,7 @@ export class VehiclePlanGoalService {
       }),
       this.prisma.transitLocality.findMany({ select: { id: true, name: true, isDepot: true } }),
       this.prisma.travelTimeMatrix.findMany({ select: { originId: true, destinationId: true, baseMinutes: true, speedRatio: true } }),
-      vehicleStandRule(this.prisma, this.generalConfig),
+      this.plans.resolveSettings(planId).then(({ settings }) => vehicleStandRule(this.prisma, settings)),
       this.generalConfig.get(),
     ])
     const intervalType = general.defaultIntervalTypeId
@@ -331,7 +331,7 @@ export class VehiclePlanGoalService {
       const built = buildGoalLineAdds({
         blocks, routes: routeByDir, blockDepots, blockBranches: branches,
         localityName: id => localityName.get(id) ?? '?',
-        travel, standMinutes: stand.minMinutes, standAllowed: stand.allowed,
+        travel, maxWaitMinutes: stand.maxMinutes, standAllowed: stand.allowed,
         intervalType, depotIds,
       })
 

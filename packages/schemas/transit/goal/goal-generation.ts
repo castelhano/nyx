@@ -279,8 +279,8 @@ export interface GoalLineAddsInput {
   localityName:  (id: string) => string
   // TravelTimeMatrix minutes (round(base × speedRatio)) — undefined when the pair isn't mapped
   travel:        (from: string, to: string) => number | undefined
-  // a stop this long or longer stays only where the vehicle may stand (vehicleStandRule)
-  standMinutes:  number
+  // a stop longer than this stays only where the vehicle may stand (vehicleStandRule)
+  maxWaitMinutes: number
   standAllowed:  (routeId: string, localityId: string) => boolean
   // the general default interval type — an interval over a stop within its min..max
   intervalType:  { id: string; minMinutes: number | null; maxMinutes: number | null } | null
@@ -377,7 +377,7 @@ export function buildGoalLineAdds(input: GoalLineAddsInput): GoalLineAdds {
       if (!fromRoute || !toRoute) continue
       const fromLoc = fromRoute.destinationLocalityId, toLoc = toRoute.originLocalityId
 
-      const canStand = gapEnd - gapStart < input.standMinutes
+      const canStand = gapEnd - gapStart <= input.maxWaitMinutes
         || input.standAllowed(fromRoute.routeId, fromLoc)
         || input.standAllowed(toRoute.routeId, toLoc)
       if (canStand) { interval(gapStart, gapEnd); continue }

@@ -17,7 +17,7 @@ export const VEHICLE_BLOCK_ISSUE_CODES = [
   'LOCATION_JUMP',         // a movement starts somewhere other than where the previous one ended
   'LONG_STAND',            // stands still longer than the default interval type's max, no interval
   'DEADRUN_TOO_SHORT',     // a deadrun faster than the travel matrix allows
-  'STAND_NOT_ALLOWED',     // stands at least the interval threshold where the vehicle may not stand
+  'STAND_NOT_ALLOWED',     // waits longer than maxNoStandWaitMinutes where the vehicle may not stand
   'OVERLAP',               // two events at the same time
   'BUNDLE_BROKEN',         // a trip group split across blocks, or another trip between its trips
   'LINE_NOT_OPERATED',     // a trip of a line the block's empresa doesn't operate (LineOperator)
@@ -84,10 +84,11 @@ export interface BlockValidationInput {
   // minutes between two localities in the travel matrix, rounded as the plan editor builds its
   // deadruns — absent skips DEADRUN_TOO_SHORT
   travelMinutes?: (originId: string, destinationId: string) => number | undefined
-  // a stop of minMinutes or more (the default interval type's min) stays only where the vehicle
-  // may stand: the arriving trip's destination point or the next trip's origin point
-  // (RouteLocality.allowsVehicleStand) — the vehicle solver's rule; absent skips STAND_NOT_ALLOWED
-  stand?: { minMinutes: number; allowed: (routeId: string, localityId: string) => boolean }
+  // a stop longer than maxMinutes (planning maxNoStandWaitMinutes, never below minLayoverMinutes)
+  // stays only where the vehicle may stand: the arriving trip's destination point or the next
+  // trip's origin point (RouteLocality.allowsVehicleStand) — the vehicle solver's rule; absent
+  // skips STAND_NOT_ALLOWED
+  stand?: { maxMinutes: number; allowed: (routeId: string, localityId: string) => boolean }
   // two localities that count as one place (general sameLocalityMaxKm) — going on from one to the
   // other without a deadrun isn't a LOCATION_JUMP; absent: only the same locality
   samePlace?: (from: string, to: string) => boolean
@@ -142,7 +143,7 @@ export function validateBlock(input: BlockValidationInput): VehicleBlockIssue[] 
       && !input.intervals.some(iv => iv.departureMinutes < cur.departureMinutes && iv.arrivalMinutes > prev.arrivalMinutes)) {
       issues.push({ code: 'LONG_STAND', minutes: prev.arrivalMinutes, value: stand })
     }
-    if (input.stand && stand >= input.stand.minMinutes) {
+    if (input.stand && stand > input.stand.maxMinutes) {
       const allowed = (prev.kind === 'TRIP' && !!prev.routeId && input.stand.allowed(prev.routeId, prev.destinationLocalityId))
         || (cur.kind === 'TRIP' && !!cur.routeId && input.stand.allowed(cur.routeId, cur.originLocalityId))
       if (!allowed) issues.push({ code: 'STAND_NOT_ALLOWED', minutes: prev.arrivalMinutes, value: stand })

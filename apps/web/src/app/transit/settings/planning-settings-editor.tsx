@@ -11,7 +11,6 @@ import { SectionHeader, DiffDot, NumberInput, AnchoredTable, RangeTable, DURATIO
 
 const RANGE_META: Record<keyof PlanningSettings['range'], { label: string; unit: string; hint: string }> = {
   lineTransfer:         { label: 'Troca de Linha',          unit: 'por 100 viagens', hint: 'Trocas de linha no plano inteiro a cada 100 viagens (um carro que passa de uma linha para outra conta uma troca). Toda troca custa o mesmo, em qualquer carro.' },
-  deadrunRatio:         { label: 'Ratio Km em Vazio',       unit: '%',      hint: 'Proporção de km em vazio sobre o total do bloco.' },
   preferredVehicleType: { label: 'Tipo Preferencial',       unit: '% viagens', hint: 'Viagens de linhas com tipo de veículo preferencial rodando em outro tipo.' },
   preferredDepot:       { label: 'Depósito Preferencial',   unit: '% viagens', hint: 'Viagens de rotas com depósito definido no cadastro rodando em carro de outro depósito. O solver tenta o depósito da rota primeiro e só usa outro quando não cabe ou quando o resto da nota compensa.' },
   operatorShareFleet:   { label: 'Participação — Frota',    unit: 'p.p.',   hint: 'Maior desvio entre a participação de cada empresa na frota e a definida no escopo (entre as empresas com participação), arredondada para carros inteiros — a melhor divisão possível da frota conta como desvio zero.' },
@@ -116,6 +115,25 @@ export function PlanningSettingsEditor({ value, reference, onChange, disabled }:
                 onChange={(v) => onChange({ ...value, minLayoverMinutes: Math.round(v) })}
                 min={0}
                 max={60}
+                disabled={disabled}
+              />
+              <span className="text-sm text-muted-foreground w-6">min</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-6 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <DiffDot show={!!reference && value.maxNoStandWaitMinutes !== reference.maxNoStandWaitMinutes} onRestore={restore(r => ({ maxNoStandWaitMinutes: r.maxNoStandWaitMinutes }))} />
+              <div>
+                <p className="text-sm font-medium">Espera Máxima fora de Ponto de Parada</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Maior tempo que o carro espera entre duas viagens num ponto que não permite parada — acima disso ele recolhe à garagem (nunca abaixo do intervalo mínimo entre viagens)</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <NumberInput
+                value={value.maxNoStandWaitMinutes}
+                onChange={(v) => onChange({ ...value, maxNoStandWaitMinutes: Math.round(v) })}
+                min={0}
+                max={120}
                 disabled={disabled}
               />
               <span className="text-sm text-muted-foreground w-6">min</span>

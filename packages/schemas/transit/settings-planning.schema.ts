@@ -4,7 +4,7 @@ import { VEHICLE_TYPES } from './vehicle-type'
 
 // Banded reward — value maps to [0,1] via floor/idealMin/idealMax/ceiling, weighted
 // by `modifier` in the score's weighted average. Used both for criteria with a fixed
-// universal acceptable range (lineTransfer, deadrunRatio...) and for criteria
+// universal acceptable range (lineTransfer...) and for criteria
 // expressed as a self-contained ratio/coefficient of variation (preferredVehicleType,
 // the line's distributionVariance) — see docs/proposal/vehicle_plan_score_formula_v1.md §4.3.
 export const rangeCriterionSchema = z.object({
@@ -35,7 +35,6 @@ const rangeDefault = {
   // construction reaches (≈ 6 on a weekday): past it the criterion bottoms out and transfers
   // become free
   lineTransfer:         { active: true, modifier: 50, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 4   },
-  deadrunRatio:         { active: true, modifier: 15, floor: 0,   idealMin: 0,   idealMax: 10,  ceiling: 25  },
   // % of the trips of lines with a preferred vehicle type (TransitLine.vehicleTypes) running
   // in another type — the required type is a hard rule of the solver, not a criterion
   preferredVehicleType: { active: true, modifier: 30, floor: 0,   idealMin: 0,   idealMax: 0,   ceiling: 35  },
@@ -86,6 +85,12 @@ export const planningSettingsSchema = withMeta(z.object({
   // least time a vehicle stays at the terminal between two trips at the same place — a hard
   // rule of the vehicle solver, and the import's normalization target
   minLayoverMinutes:        z.number().int().min(0).max(60).default(5),
+  // longest a vehicle may wait between two trips where no route lets it stand
+  // (RouteLocality.allowsVehicleStand) — longer, it goes back to the depot in between, and with no
+  // time for that round trip the trips can't follow each other. Never below minLayoverMinutes (nor,
+  // for the solver, below the line's own turnaround). A hard rule of the vehicle solver, the line
+  // and goal generators, and the plan's STAND_NOT_ALLOWED check
+  maxNoStandWaitMinutes:    z.number().int().min(0).max(120).default(10),
   // "Consistir linha da empresa" — a hard rule of the vehicle solver: a block only goes to an
   // empresa that operates every line of its trips (LineOperator; a line with none: any)
   restrictToBranchLines:    z.boolean().default(false),
@@ -100,7 +105,6 @@ export const planningSettingsSchema = withMeta(z.object({
 
   range: z.object({
     lineTransfer:         rangeCriterionSchema,
-    deadrunRatio:         rangeCriterionSchema,
     // own defaults: settings stored before these criteria existed still parse
     preferredVehicleType: rangeCriterionSchema.default(rangeDefault.preferredVehicleType),
     preferredDepot:       rangeCriterionSchema.default(rangeDefault.preferredDepot),

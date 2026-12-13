@@ -5,7 +5,10 @@
 > Aumentar horario de inicio ideal turnos (2P em especial) para evitar mostrar alertas de fora do ideal
 > 203 Ajustar viagem de 06h50 B Futuro da linha 301
 > Adiciona viagens da 409 integração, tratar exportação (gtfs em especial) para ignorar partidas de empresas nao selecionadas (acredito que já está correto, apenas validar)
-
+> Revisar cadastro de pontos de parada (prod) — "Permite parada (carro)" na origem da ida e no destino da volta (mesmo terminal); no banco de testes faltava em 23 linhas (ajustado lá em 2026-12-13): 032 033 034 203 204 205 206B 213 225 251 301 302 309 319 340 390 409 721 800 C01 C02 F01 R03
+  - F01: marcados os pontos de origem/destino de todas as variantes (17 de ida, 7 de volta) — conferir se faz sentido
+  - A22B: permite parada só na outra ponta (B0512-001) — cadastro invertido ou para mesmo lá? Não ajustado
+  - Importa para a regra "Espera Máxima fora de Ponto de Parada" (10 min): ponto sem a marcação obriga o carro a recolher
 
 
 ## Alto

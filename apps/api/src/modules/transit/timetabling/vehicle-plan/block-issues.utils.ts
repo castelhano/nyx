@@ -1,4 +1,4 @@
-import { validateBlock, type BlockValidationInput, type VehicleBlockIssue } from '@nyx/schemas'
+import { validateBlock, type BlockValidationInput, type PlanningSettings, type VehicleBlockIssue } from '@nyx/schemas'
 import type { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 
 // VehicleBlock.issues (packages/schemas/transit/block-validation.ts) — computed by
@@ -13,16 +13,17 @@ export async function defaultIntervalMaxMinutes(db: any, generalConfig: TransitG
   return type?.maxMinutes ?? null
 }
 
-// STAND_NOT_ALLOWED: a stop of the default IntervalType's min or more (120 without one — the vehicle
-// solver's default) only where a route lets the vehicle stand (RouteLocality.allowsVehicleStand)
-export async function vehicleStandRule(db: any, generalConfig: TransitGeneralConfigService): Promise<NonNullable<BlockValidationInput['stand']>> {
-  const { defaultIntervalTypeId } = await generalConfig.get()
-  const [type, points] = await Promise.all([
-    defaultIntervalTypeId ? db.intervalType.findUnique({ where: { id: defaultIntervalTypeId }, select: { minMinutes: true } }) : null,
-    db.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true } }),
-  ])
+// STAND_NOT_ALLOWED: a wait longer than the planning maxNoStandWaitMinutes (never below
+// minLayoverMinutes) only where a route lets the vehicle stand (RouteLocality.allowsVehicleStand)
+export async function vehicleStandRule(
+  db: any, settings: Pick<PlanningSettings, 'maxNoStandWaitMinutes' | 'minLayoverMinutes'>,
+): Promise<NonNullable<BlockValidationInput['stand']>> {
+  const points = await db.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true } })
   const allowed = new Set((points as { routeId: string; localityId: string }[]).map(p => `${p.routeId}:${p.localityId}`))
-  return { minMinutes: type?.minMinutes ?? 120, allowed: (routeId, localityId) => allowed.has(`${routeId}:${localityId}`) }
+  return {
+    maxMinutes: Math.max(settings.maxNoStandWaitMinutes, settings.minLayoverMinutes),
+    allowed:    (routeId, localityId) => allowed.has(`${routeId}:${localityId}`),
+  }
 }
 
 // DEADRUN_TOO_SHORT: the matrix's minutes rounded as block-mutation.utils builds the deadruns

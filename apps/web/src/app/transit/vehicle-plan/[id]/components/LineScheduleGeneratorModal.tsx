@@ -116,10 +116,6 @@ interface LineRoute {
 
 interface DepotAllocation { id: string; depotId: string; count: number }
 
-// a stop this long is an interval (only where the vehicle may stand) when the interval type
-// has no min — same as the vehicle solver
-const DEFAULT_STAND_THRESHOLD = 120
-
 interface NearestDepotResult { depotId: string; toDepotMinutes: number; fromDepotMinutes: number }
 
 // Fase 3.4 — resolves which depot to use for a return leg at a stop where the vehicle may
@@ -292,6 +288,9 @@ export function LineScheduleGeneratorModal({
   })
   const capacityByType = settingsQuery.data?.settings.vehicleCapacity
     ?? (settingsQuery.isError ? planningSettingsSchema.parse({}).vehicleCapacity : undefined)
+  // the longest wait where the vehicle may not stand — same rule as the vehicle solver
+  const planning = settingsQuery.data?.settings ?? planningSettingsSchema.parse({})
+  const maxNoStandWait = Math.max(planning.maxNoStandWaitMinutes, planning.minLayoverMinutes)
 
   const routesQueries = useQueries({
     queries: lineIds.map(lineId => ({
@@ -1357,9 +1356,9 @@ export function LineScheduleGeneratorModal({
             if (i === 0) anchorTempId = tempId
           }
 
-          // Fase 3.4 — gaps within the block: a turnaround (shorter than the interval type's
-          // min) stays; a longer stop stays only where the vehicle may stand (the arrival
-          // point or the next departure's), else it goes back to the depot.
+          // Fase 3.4 — gaps within the block: a wait up to maxNoStandWaitMinutes stays; a longer
+          // stop stays only where the vehicle may stand (the arrival point or the next
+          // departure's), else it goes back to the depot.
           if (anchorTempId) {
             for (let r = 0; r < block.rounds.length - 1; r++) {
               const prevRound = block.rounds[r]
@@ -1371,8 +1370,7 @@ export function LineScheduleGeneratorModal({
               const lastLeg   = prevRound.legs[prevRound.legs.length - 1]
               const { destinationLocalityId: fromLocalityId, route: fromRoute } = legEndpoints(lastLeg)
               const { originLocalityId: toLocalityId, route: toRoute } = legEndpoints(nextRound.legs[0])
-              const standThreshold = selectedIntervalType?.minMinutes ?? DEFAULT_STAND_THRESHOLD
-              const canStand = gapEnd - gapStart < standThreshold
+              const canStand = gapEnd - gapStart <= maxNoStandWait
                 || standPoints.has(`${fromRoute.routeId}:${fromLocalityId}`)
                 || standPoints.has(`${toRoute.routeId}:${toLocalityId}`)
 

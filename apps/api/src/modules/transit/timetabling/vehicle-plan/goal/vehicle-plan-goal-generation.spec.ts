@@ -61,7 +61,7 @@ describe('goal generation — depots and diff', () => {
       blockDepots: blocks.map(() => 'G'), blockBranches: blocks.map(() => 'br1'),
       localityName: id => id,
       travel: (from, to) => (from === 'G' || to === 'G' ? 7 : undefined),
-      standMinutes: 120, standAllowed: () => false, intervalType: null, depotIds: ['G'],
+      maxWaitMinutes: 119, standAllowed: () => false, intervalType: null, depotIds: ['G'],
     })
     const trips = built.adds.filter(a => a._kind === 'trip')
     expect(trips.length).toBe(built.trips)

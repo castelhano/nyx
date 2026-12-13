@@ -257,10 +257,6 @@ export function operatorShares(operators: { branchId: string; share: number | nu
   return Object.fromEntries(operators.filter(o => (o.share ?? 0) > 0).map(o => [o.branchId, o.share!]))
 }
 
-// the criteria scored per block, entering the score with their mean over the blocks
-const BLOCK_CRITERIA = ['deadrunRatio'] as const
-type BlockCriterion = typeof BLOCK_CRITERIA[number]
-
 // rangeV without the floor at 0: inside the bands the same, past floor/ceiling it keeps falling
 // with the band's slope (a band of zero width counts 1 per unit) down to -1 — a search still
 // sees getting closer to the ceiling as better, but a criterion out of reach (e.g. a range that
@@ -288,16 +284,14 @@ export interface PlanCriterion { key: string; weight: number; value: number; raw
 // transfers per trip, the operator shares from per-branch fleet/km), so removing a block undoes
 // its addition up to float drift — the solver resyncs from scratch now and then.
 //
-// Score: every active criterion enters once with its weight — a per-block one (modifier) with
-// the mean of its value over the blocks it applies to, a plan one with its value. Values are
-// 0–1, so the score is 0–9999 and a criterion costs at most its share (weight ÷ Σ weights) —
+// Score: every active criterion enters once with its weight, over the whole plan — no criterion
+// is a mean of per-block values (a per-block deadrun ratio rewarded spreading the deadruns over the
+// vehicles at the same total km; the total is totalKm's). Values are 0–1, so the score is 0–9999 and a criterion costs at most its share (weight ÷ Σ weights) —
 // the same rule as the crew score.
 export class PlanScoreState {
   private readonly peak: number
   private readonly shareTarget: Map<string, number>
 
-  // per-block criteria: Σ value, Σ raw value, blocks counted
-  private readonly perBlock = Object.fromEntries(BLOCK_CRITERIA.map(k => [k, { sum: 0, raw: 0, n: 0 }])) as Record<BlockCriterion, { sum: number; raw: number; n: number }>
   private fleet             = 0
   private sumDuration       = 0
   private deadrunKm         = 0
@@ -331,17 +325,6 @@ export class PlanScoreState {
   remove(agg: BlockAggregate): void { this.apply(agg, -1) }
 
   private apply(agg: BlockAggregate, sign: 1 | -1): void {
-    const range   = this.config.range
-    const totalKm = agg.deadrunKm + agg.productiveKm
-    const drRatio = totalKm > 0 ? (agg.deadrunKm / totalKm) * 100 : 0
-    const block = (key: BlockCriterion, value: number) => {
-      const c = this.perBlock[key]
-      c.sum += sign * rangeV(value, range[key])
-      c.raw += sign * rangeRaw(value, range[key])
-      c.n   += sign
-    }
-    block('deadrunRatio', drRatio)
-
     this.fleet             += sign
     this.sumDuration       += sign * agg.totalMinutes
     this.deadrunKm         += sign * agg.deadrunKm
@@ -400,10 +383,6 @@ export class PlanScoreState {
     // many the block it is in already has
     if (range.lineTransfer.active && this.tripCount > 0)
       plan('lineTransfer', (this.lineTransfers / this.tripCount) * 100)
-    for (const key of BLOCK_CRITERIA) {
-      const c = this.perBlock[key]
-      if (range[key].active && c.n > 0) out.push({ key, weight: range[key].modifier, value: c.sum / c.n, raw: c.raw / c.n })
-    }
     if (range.preferredVehicleType.active && this.preferredTrips > 0)
       plan('preferredVehicleType', (this.preferredMisses / this.preferredTrips) * 100)
     if (range.preferredDepot.active && this.homeDepotTrips > 0)

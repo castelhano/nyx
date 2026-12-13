@@ -67,8 +67,8 @@ VehiclePlan.settings ?? Settings(transit.planning, Scope) ?? global
 | Depot operators and capacity | `TransitLocality.depot` — `{ operators: branchId[], capacity: [{ vehicleType \| null, max }] }` | which operators may use a depot; physical limits (total and per type), counting locked blocks |
 | Line vehicle types | `TransitLine.vehicleTypes` — `{ allowed: VehicleType[], preferred }` | `allowed` is a hard rule (empty = any); `preferred` scores |
 | Trip required type | `TransitTrip.requiredVehicleType` | hard rule, overrides the line |
-| Stand points | `RouteLocality.allowsVehicleStand` ("Permite parada (carro)" on the route's point, default off) | where a vehicle may stand in an interval |
-| Default interval type | general `defaultIntervalTypeId` | its `minMinutes` (else 120) splits a turnaround from an interval; intervals are placed from it on |
+| Stand points | `RouteLocality.allowsVehicleStand` ("Permite parada (carro)" on the route's point, default off) | where a vehicle may wait longer than `maxNoStandWaitMinutes`, and stand in an interval |
+| Default interval type | general `defaultIntervalTypeId` | its `minMinutes` (else 120): a wait this long or longer is an interval (placed where the vehicle may stand) |
 | Matrix | `TravelTimeMatrix` (minutes = round(base × speedRatio), as the plan editor) | deadruns, reachability |
 | Same place | general `sameLocalityMaxKm` (default 0.3; 0 turns it off) | two localities this close by the matrix are one place — e.g. two platforms of a terminal |
 | Line family | `TransitLine.parentLineId` | the construction's `family` stage (a line, its children, siblings) |
@@ -94,11 +94,11 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Depot × operator | the block's operator is in the depot's `operators` (or the list is empty) |
 | Capacity | blocks per depot, total and per type ≤ `max` |
 | Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting) |
-| Stand | a stop of the interval threshold or more stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
+| Stand | a wait longer than `maxNoStandWaitMinutes` (planning setting, default 10; never below the link's own layover — `minLayoverMinutes` or the line's turnaround) stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
 
-The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag two of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a stop of the default interval type's min or more where no route lets the vehicle stand. The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
+The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag two of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a wait longer than `maxNoStandWaitMinutes` (never below `minLayoverMinutes`) where no route lets the vehicle stand. The line schedule generator and the goal generation follow the same limit. The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
 
 ### Materialization
 
@@ -106,7 +106,7 @@ Same conventions as the import's normalization (1 min between a trip and its dea
 
 ```
 ACCESS        depot → first.origin      arrives first.dep − 1
-between trips stop ≥ threshold and neither point allows standing:
+between trips wait > maxNoStandWaitMinutes and neither point allows standing:
                 RETURN prev.dest → depot (prev.arr + 1), ACCESS depot → cur.origin (arrives cur.dep − 1)
               otherwise, when not the same place, a DISPLACEMENT — right away (stands at cur.origin), or
                 at the end when only the arrival allows standing (stands at prev.dest) — and an
@@ -134,7 +134,7 @@ Groups are created and removed on the Gantt (see `gantt-interaction.md`); `apply
 
 `PlanScoreState` (`plan-scoring.calc.ts`) — an incremental sum over block aggregates (`add` / `remove`), shared by `recalculate()` and the solver:
 
-- **every active criterion enters once with its weight**: the per-block one (`deadrunRatio`) with its `modifier` and the **mean** of its value over the blocks; a plan one with its value — same rule as the crew score;
+- **every active criterion enters once with its weight**, over the whole plan — none is a mean of per-block values (a per-block deadrun ratio, `deadrunRatio`, was dropped: at the same total km it rewarded spreading the deadruns over the vehicles; the total is `totalKm`'s);
 - plan criteria: `lineTransfer` (line transfers per 100 trips over the whole plan — every transfer costs the same, however many its block already has), `preferredVehicleType` (% of preferred-type trips running in another type), `preferredDepot` (% of the trips of routes with a home depot — `TransitRoute.homeDepotId` — running in a block of another depot; construction also places a block in its routes' depot first, then the least deadrun km), `operatorShareFleet` / `operatorShareKm` (largest gap, in p.p., between an operator's part and its share normalized over the operators with a share — only with 2+ such operators; the fleet one against the closest split in whole vehicles, so a rounding gap never pays for an extra vehicle; the km one over productive km, so deadrun km can't buy a closer split), anchored `totalKm` and `fleetUsage`;
 - `score = round(weighted average × 9999)`;
 - the solver optimizes the **raw** average: past floor/ceiling a criterion keeps falling with its band's slope, down to −1 — getting closer to the ceiling still counts, but a criterion no solution can meet doesn't outweigh the rest. The other side of it: a plan past −1 on a criterion no longer sees it. With `lineTransfer`, a ceiling of 2 per 100 trips left a weekday construction (≈ 6) at −1 and the search ended with ~670 transfers — the ceiling must stay above what a construction reaches.
@@ -148,7 +148,7 @@ The search walks a tie its way: a move that ties the score is taken only when it
 
 The block's duration is no criterion: balancing it is a matter of the vehicles' rotation in the daily operation, not of the plan; its longest span is a hard rule (`maxBlockDurationMinutes`).
 
-The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`, `deadrunRatio.modifier × 2`); proposals are always reported with the plan's own settings. Since the fleet comes first anyway, `fleet` changes no decision.
+The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`); proposals are always reported with the plan's own settings. Since the fleet comes first anyway, `fleet` changes no decision.
 
 ---
 
