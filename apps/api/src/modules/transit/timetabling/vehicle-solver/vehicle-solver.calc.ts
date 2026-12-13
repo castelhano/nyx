@@ -308,7 +308,9 @@ export class VehicleModel {
     }
     const e = this.edge(prev.dest, cur.origin)
     if (!e) return null
-    const stop = cur.dep - prev.arr - DEADRUN_GAP - e.minutes
+    // the displacement leaves a minute after the arrival and gets there a minute before the
+    // departure — a gap at each end
+    const stop = cur.dep - prev.arr - 2 * DEADRUN_GAP - e.minutes
     if (stop >= 0) return stop
     // the seed's displacement, faster than the matrix: no stop left (it needs a minute at each end)
     return cur.dep - prev.arr >= 2 * DEADRUN_GAP && this.seedLinks.has(`${prev.id}>${cur.id}`) ? 0 : null
