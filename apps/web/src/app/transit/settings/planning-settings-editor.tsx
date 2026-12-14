@@ -154,12 +154,19 @@ export function PlanningSettingsEditor({ value, reference, onChange, disabled }:
               <DiffDot show={!!reference && value.maxBlockDurationMinutes !== reference.maxBlockDurationMinutes} onRestore={restore(r => ({ maxBlockDurationMinutes: r.maxBlockDurationMinutes }))} />
               <div>
                 <p className="text-sm font-medium">Duração Máxima do Carro</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Maior tempo entre a primeira partida e a última chegada de um carro (também limita os grupos de viagens)</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Maior tempo entre a primeira partida e a última chegada de um carro (também limita os grupos de viagens). Desligado: sem limite — a jornada da tripulação tem os próprios limites; use para garantir janela de garagem (abastecimento, limpeza) ou autonomia</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <DurationInput value={value.maxBlockDurationMinutes} onChange={(v) => onChange({ ...value, maxBlockDurationMinutes: v })} min={60} max={1440} disabled={disabled} />
-              <span className="text-sm text-muted-foreground w-8">{DURATION_UNIT}</span>
+              <Switch
+                checked={value.maxBlockDurationMinutes != null}
+                onToggle={() => onChange({ ...value, maxBlockDurationMinutes: value.maxBlockDurationMinutes != null ? null : reference?.maxBlockDurationMinutes ?? 1080 })}
+                disabled={disabled}
+              />
+              {value.maxBlockDurationMinutes != null && <>
+                <DurationInput value={value.maxBlockDurationMinutes} onChange={(v) => onChange({ ...value, maxBlockDurationMinutes: v })} min={60} max={1440} disabled={disabled} />
+                <span className="text-sm text-muted-foreground w-8">{DURATION_UNIT}</span>
+              </>}
             </div>
           </div>
         </div>

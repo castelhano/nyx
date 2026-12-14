@@ -95,8 +95,10 @@ export const planningSettingsSchema = withMeta(z.object({
   // empresa that operates every line of its trips (LineOperator; a line with none: any)
   restrictToBranchLines:    z.boolean().default(false),
   // a vehicle block's longest span, first departure to last arrival — a hard rule of the vehicle
-  // solver and of trip groups (minutes)
-  maxBlockDurationMinutes:  z.number().int().min(60).max(1440).default(1080),
+  // solver and of trip groups (minutes); null (the default): no limit. Off by default: the
+  // crew's limits are the crew settings' — this is the vehicle's own (a depot window for
+  // fueling / cleaning, an electric bus's range)
+  maxBlockDurationMinutes:  z.number().int().min(60).max(1440).nullable().default(null),
   stopNoImprovementMinutes: z.number().int().min(1).max(1440).default(10),
   stopMaxTotalMinutes:      z.number().int().min(1).max(4320).default(240),
 

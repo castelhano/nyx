@@ -94,7 +94,7 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Vehicle type | one type accepted by every trip (required type, else the line's allowed) |
 | Depot × operator | the block's operator is in the depot's `operators` (or the list is empty) |
 | Capacity | blocks per depot, total and per type ≤ `max` |
-| Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting) — the construction cuts its chains there, and every improvement move is checked on its new blocks (`VehicleImprover.stage`) |
+| Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting, optional — off by default: the crew's limits are the crew settings'; on, for a depot window or a vehicle's range) — the construction cuts its chains there, and every improvement move is checked on its new blocks (`VehicleImprover.stage`) |
 | Stand | a wait longer than `maxNoStandWaitMinutes` (planning setting, default 10; never below the link's own layover — `minLayoverMinutes` or the line's turnaround) stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
@@ -129,7 +129,7 @@ A trip group ("grupo de viagens", `bundleId` — a shared uuid, no table) is a s
 - **Vehicle type** — the intersection of its trips' accepted types; none is an error.
 - **Locked blocks** — a group partly inside a locked block is an error (lock or unlock the whole group).
 
-Groups are created and removed on the Gantt (see `gantt-interaction.md`); `applyDiff` checks a new group once (`trip-bundle.utils.ts`): at least one trip and two members on the same vehicle with nothing else between them, within `maxBlockDurationMinutes` and the crew `maxContinuousDrivingMinutes`, with a common vehicle type. Later edits that break it only flag `BUNDLE_BROKEN` on the block. Removing any trip of a group dissolves the whole group; removing a deadrun or interval only takes it out. Moving a group's trips always takes its deadruns and intervals along; "Reduzir trocas de carro" never cuts a group nor drops one of its members at the junction. Duplicating a plan gives each group a new id.
+Groups are created and removed on the Gantt (see `gantt-interaction.md`); `applyDiff` checks a new group once (`trip-bundle.utils.ts`): at least one trip and two members on the same vehicle with nothing else between them, within `maxBlockDurationMinutes` (when set) and the crew `maxContinuousDrivingMinutes`, with a common vehicle type. Later edits that break it only flag `BUNDLE_BROKEN` on the block. Removing any trip of a group dissolves the whole group; removing a deadrun or interval only takes it out. Moving a group's trips always takes its deadruns and intervals along; "Reduzir trocas de carro" never cuts a group nor drops one of its members at the junction. Duplicating a plan gives each group a new id.
 
 ---
 
@@ -149,7 +149,7 @@ Groups are created and removed on the Gantt (see `gantt-interaction.md`); `apply
 
 The search walks a tie its way: a move that ties the score is taken only when it doesn't worsen the tiebreak (`VehicleImprover`). Measured on plan 0565dec1 (120 s, 3 seeds): line 105 compact in every seed and the raw score better in every one. Not shown on the screen.
 
-The block's duration is no criterion: balancing it is a matter of the vehicles' rotation in the daily operation, not of the plan; its longest span is a hard rule (`maxBlockDurationMinutes`).
+The block's duration is no criterion: balancing it is a matter of the vehicles' rotation in the daily operation, not of the plan; its longest span is a hard rule when `maxBlockDurationMinutes` is set (off by default).
 
 The **direction** param reweights the copy the search optimizes (`fleet`: `anchored.fleetUsage.weight × 2`; `km`: `anchored.totalKm.weight × 2`); proposals are always reported with the plan's own settings. Since the fleet comes first anyway, `fleet` changes no decision.
 

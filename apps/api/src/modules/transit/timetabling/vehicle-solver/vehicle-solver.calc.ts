@@ -235,7 +235,7 @@ export class VehicleModel {
     this.depotById = new Map(input.depots.map(d => [d.id, d]))
     for (const [key, e] of Object.entries(input.matrix)) this.matrixKm[key] = e.km
     this.minLayover = input.settings.minLayoverMinutes
-    this.maxSpan    = input.settings.maxBlockDurationMinutes
+    this.maxSpan    = input.settings.maxBlockDurationMinutes ?? Infinity
     this.branches   = input.operators.length ? input.operators : [null]
     for (const b of this.branches) {
       this.depotsByBranch.set(b, input.depots.filter(d => !b || !d.operators.length || d.operators.includes(b)))

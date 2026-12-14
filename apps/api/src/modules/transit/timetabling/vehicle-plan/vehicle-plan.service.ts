@@ -1307,7 +1307,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       if (newBundleIds.size > 0) {
         const [{ settings }, crew] = await Promise.all([this.resolveSettings(planId, tx), this.crewConfig.get(plan.scopeId)])
         await validateNewBundles(tx, planId, [...newBundleIds], {
-          maxSpan:              settings.maxBlockDurationMinutes,
+          maxSpan:              settings.maxBlockDurationMinutes ?? Infinity,
           maxContinuousDriving: crew.maxContinuousDrivingMinutes,
         })
       }
