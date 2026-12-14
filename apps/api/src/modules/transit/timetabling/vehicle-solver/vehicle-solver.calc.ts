@@ -15,7 +15,8 @@ import { coverChains } from './vehicle-solver.cover'
 //
 // Hard rules (a block that breaks one is never built):
 //  - each trip can follow the previous one: same place with at least the minimum layover
-//    (minLayoverMinutes), or a DISPLACEMENT through the matrix in time;
+//    (minLayoverMinutes, or the line's own turnaround where its cycle registers a shorter one),
+//    or a DISPLACEMENT through the matrix in time;
 //  - the depot reaches the first trip and is reached from the last one (matrix);
 //  - one vehicle type accepted by every trip (requiredVehicleType, else the line's allowed);
 //  - the depot serves the block's operator (TransitLocality.depot.operators);
@@ -150,6 +151,11 @@ export interface VehicleSolverInput {
   // per trip: the line's own turnaround after it (its cycle window's interval) — a stop at the
   // same place is at least this, besides minLayoverMinutes
   layoverAfter?:   Record<string, number>
+  // per trip (a group: its last trip): the turnaround the line's cycle registers after it (its
+  // cycle window's interval, that direction's) — the stop may be this short where it's below
+  // minLayoverMinutes (e.g. 1 min downtown, where the timetable turns the vehicle right around);
+  // none: minLayoverMinutes
+  turnaround?:     Record<string, number>
 }
 
 export interface Rows {
@@ -305,7 +311,7 @@ export class VehicleModel {
   // the longest wait after `prev` where the vehicle may not stand: the planning setting, never
   // below the layover the link needs anyway (minLayoverMinutes, the line's own turnaround)
   private waitLimit(prev: SolverTrip): number {
-    return Math.max(this.input.settings.maxNoStandWaitMinutes, this.minLayover, this.input.layoverAfter?.[prev.id] ?? 0)
+    return Math.max(this.input.settings.maxNoStandWaitMinutes, this.layoverOf(prev))
   }
 
   // the depots a block running these trips may use: those of the operators that run all its lines
@@ -326,10 +332,17 @@ export class VehicleModel {
     return expand(prev)[expand(prev).length - 1].lineId !== expand(cur)[0].lineId
   }
 
-  // the stop between two trips: same place, at least the minimum layover; elsewhere, what's
+  // the least stop after `prev`: minLayoverMinutes, or the line's own turnaround there when its
+  // cycle registers a shorter one — and, Redistribuir, at least the turnaround it keeps
+  private layoverOf(prev: SolverTrip): number {
+    const base = Math.min(this.minLayover, this.input.turnaround?.[prev.id] ?? this.minLayover)
+    return Math.max(base, this.input.layoverAfter?.[prev.id] ?? 0)
+  }
+
+  // the stop between two trips: same place, at least the layover; elsewhere, what's
   // left after the displacement — null when they can't follow each other
   private standMinutes(prev: SolverTrip, cur: SolverTrip): number | null {
-    const layover = Math.max(this.minLayover, this.input.layoverAfter?.[prev.id] ?? 0)
+    const layover = this.layoverOf(prev)
     if (prev.dest === cur.origin) {
       const stop = cur.dep - prev.arr
       return stop >= layover || (stop >= 0 && this.keptLinks.has(`${prev.id}>${cur.id}`)) ? stop : null
@@ -443,7 +456,7 @@ export class VehicleModel {
       }
       const interval = this.input.interval
       if (interval && standTo - standFrom >= interval.min) intervals.push({ departureMinutes: standFrom, arrivalMinutes: standTo })
-      const wait = Math.max(0, standTo - standFrom - this.minLayover)
+      const wait = Math.max(0, standTo - standFrom - this.layoverOf(prev))
       idle += wait
       concentration += wait * wait
     }

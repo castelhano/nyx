@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common'
-import { depotConfigSchema, lineVehicleTypesSchema, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
+import { depotConfigSchema, lineVehicleTypesSchema, resolveCycleWindow, type LineMetrics, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import type { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 import { buildAggregateFromPersisted } from '../vehicle-plan/scoring/block-aggregate'
@@ -30,7 +30,7 @@ export async function loadVehicleSolverInput(
 ): Promise<{ input: VehicleSolverInput; baseline: VehicleSolverSummary }> {
   const plan = await prisma.vehiclePlan.findUnique({
     where:  { id: planId },
-    select: { scope: { select: { operators: { select: { branchId: true, share: true } } } } },
+    select: { scope: { select: { operators: { select: { branchId: true, share: true } } } }, dayType: { select: { code: true } } },
   })
   if (!plan) throw new NotFoundException('VehiclePlan not found')
 
@@ -127,6 +127,17 @@ export async function loadVehicleSolverInput(
     }
   })
   const trips = bundleUnits(free, tripRows, withTrips, lockedTripIds, matrix)
+  // the turnaround the line's cycle registers after each trip (a group: its last one) — only a
+  // window of the trip's own direction (resolveCycleWindow would fall back to the outbound's)
+  const turnaround: Record<string, number> = {}
+  for (const t of trips) {
+    const last = t.bundle?.trips[t.bundle.trips.length - 1] ?? t
+    const metrics = last.line.metrics as LineMetrics | null
+    const byDir = metrics?.windows?.[plan.dayType.code] ?? metrics?.windows?.['U']
+    if (!byDir?.[last.direction]) continue
+    const w = resolveCycleWindow(metrics, plan.dayType.code, last.direction, last.dep)
+    if (w) turnaround[t.id] = w.intervalMinutes
+  }
 
   const shares = operatorShares(plan.scope.operators)
   const planTrips = tripRows.map(t => ({ departureMinutes: t.departureMinutes, arrivalMinutes: t.arrivalMinutes }))
@@ -142,6 +153,7 @@ export async function loadVehicleSolverInput(
     standThreshold:  intervalType?.minMinutes ?? DEFAULT_STAND_THRESHOLD,
     maxStandMinutes: intervalType?.maxMinutes ?? null,
     lineOperators:   operatorRows ? groupLineOperators(operatorRows) : null,
+    turnaround,
     ...(only?.trips.some(t => t.maxShrink) ? { shrink: Object.fromEntries(only.trips.map(t => [t.tempId, t.maxShrink ?? 0])) } : {}),
     ...(only?.trips.some(t => t.minLayover) ? { layoverAfter: Object.fromEntries(only.trips.map(t => [t.tempId, t.minLayover ?? 0])) } : {}),
   }
