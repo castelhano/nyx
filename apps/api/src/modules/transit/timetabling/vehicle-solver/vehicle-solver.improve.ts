@@ -226,6 +226,9 @@ export class VehicleImprover {
   // success the capacity stays taken (unstage gives it back); null when one can't be placed.
   // Each wanted block: its trips, operator and — when the move keeps it in place — depot.
   private stage(removed: WorkBlock[], wanted: { trips: SolverTrip[]; branchId: string | null; depotId?: string }[]): Move | null {
+    // the block span is a hard rule — checked here, where every move's blocks come through
+    // (relocate / swap / a tail taking all of b never checked it themselves)
+    if (wanted.some(w => w.trips.length && w.trips[w.trips.length - 1].arr - w.trips[0].dep > this.model.maxSpan)) return null
     for (const b of removed) this.cap.remove(b.depotId, b.vehicleType)
     const added: WorkBlock[] = []
     for (const w of wanted) {

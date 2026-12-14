@@ -94,7 +94,7 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Vehicle type | one type accepted by every trip (required type, else the line's allowed) |
 | Depot × operator | the block's operator is in the depot's `operators` (or the list is empty) |
 | Capacity | blocks per depot, total and per type ≤ `max` |
-| Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting) |
+| Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting) — the construction cuts its chains there, and every improvement move is checked on its new blocks (`VehicleImprover.stage`) |
 | Stand | a wait longer than `maxNoStandWaitMinutes` (planning setting, default 10; never below the link's own layover — `minLayoverMinutes` or the line's turnaround) stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
