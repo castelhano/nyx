@@ -18,6 +18,9 @@ import { createVehiclesActionSpec, canAddAccess, canAddReturn, nextTripOf } from
 import type { Selection, RowHintEntry } from '../engine/gantt.types'
 import { getTravelTime } from '../travel-time'
 
+// minutes between a trip and the deadrun next to it — the import's, the solver's and the editor's
+const DEADRUN_GAP = 1
+
 function buildFakeAccessReturn(a: PendingAddTrip): GanttBlockDeadrun[] {
   const result: GanttBlockDeadrun[] = []
   if (a.access) {
@@ -1279,7 +1282,13 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       ].sort((a, b) => a.dep - b.dep)
 
       let prevArrival     = -Infinity
-      let pendingInterval = 0  // interval to apply before the next trip (0 after a deadrun)
+      let pendingInterval = 0  // interval to apply before the next trip (the gap after a deadrun)
+      // the original arrival of the movement before — tells a deadrun anchored to the next trip
+      let origPrevArrival = -Infinity
+      // deadruns that go with the next trip (an ACCESS, a displacement placed right before it):
+      // laid back from its departure once it's known; `deferFrom` = where the vehicle was free
+      let deferred: typeof block.blockDeadruns = []
+      let deferFrom = -Infinity
 
       for (let i = 0; i < items.length; i++) {
         const item     = items[i]
@@ -1288,11 +1297,25 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
         if (item.kind === 'trip') {
           const { trip } = item.bt
 
-          const minDep      = prevArrival === -Infinity ? -Infinity : prevArrival + pendingInterval
+          let minDep = prevArrival === -Infinity ? -Infinity : prevArrival + pendingInterval
+          const deferredMinutes = deferred.reduce((n, dr) => n + dr.arrivalMinutes - dr.departureMinutes, 0)
+          if (deferred.length && deferFrom !== -Infinity) minDep = Math.max(minDep, deferFrom + DEADRUN_GAP + deferredMinutes + DEADRUN_GAP)
           const effectiveDep = Math.max(
             overrides.get(trip.id)?.departureMinutes ?? trip.departureMinutes,
             minDep,
           )
+          // the deferred deadruns end a minute before it, one after the other
+          let end = effectiveDep - DEADRUN_GAP
+          for (const dr of [...deferred].reverse()) {
+            const duration = dr.arrivalMinutes - dr.departureMinutes
+            const dpatch: DeadrunPatch = {}
+            if (end - duration !== dr.departureMinutes) dpatch.departureMinutes = end - duration
+            if (end !== dr.arrivalMinutes)              dpatch.arrivalMinutes   = end
+            const merged = withDeadrunTiming(drOverrides.get(dr.id), dpatch)
+            if (merged) drOverrides.set(dr.id, merged)
+            end -= duration
+          }
+          deferred = []
           const cycleWindow  = resolveCycleWindow(trip.route.line.metrics, ganttData?.plan.dayType?.code ?? 'U', trip.route.direction, effectiveDep)
           const cycleMinutes = cycleWindow?.minutes ?? null
           if (cycleWindow) tripsWithWindow++
@@ -1305,17 +1328,30 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           if (newArrival   !== trip.arrivalMinutes)   patch.arrivalMinutes   = newArrival
           if (Object.keys(patch).length > 0) overrides.set(trip.id, { ...overrides.get(trip.id), ...patch })
 
-          prevArrival = newArrival
+          prevArrival     = newArrival
+          origPrevArrival = trip.arrivalMinutes
           // If next item is another trip (no deadrun between them), enforce the route headway.
           // If next item is a deadrun, set interval=0 — the deadrun itself is the gap.
           pendingInterval = (nextItem?.kind === 'trip' && cycleWindow) ? cycleWindow.intervalMinutes : 0
 
         } else if (item.kind === 'deadrun') {
-          // Deadrun: always anchor to prevArrival (follows preceding trip in both directions),
-          // preserving the original travel duration. Skip only when there is no preceding item.
           const { dr } = item
           const duration = dr.arrivalMinutes - dr.departureMinutes
-          const newDep   = prevArrival !== -Infinity ? prevArrival : dr.departureMinutes
+          // An ACCESS goes with the trip it leads to, and so does a displacement that was placed
+          // right before the next trip (waiting where the arrival allows it, not where it goes):
+          // both are laid back from that trip's departure once it's known
+          const nextTrip    = nextItem?.kind === 'trip' ? nextItem.bt.trip : null
+          const toNext      = !!nextTrip && dr.arrivalMinutes + DEADRUN_GAP >= nextTrip.departureMinutes
+          const waitedFirst = dr.departureMinutes > origPrevArrival + DEADRUN_GAP
+          if (nextTrip && (dr.type === 'ACCESS' || (dr.type === 'DISPLACEMENT' && toNext && waitedFirst))) {
+            if (!deferred.length) deferFrom = prevArrival
+            deferred.push(dr)
+            origPrevArrival = dr.arrivalMinutes
+            continue
+          }
+          // anything else follows the movement before — a minute after it (the same gap the
+          // import, the solver and the editor keep between a trip and its deadrun)
+          const newDep   = prevArrival !== -Infinity ? prevArrival + DEADRUN_GAP : dr.departureMinutes
           const newArr   = newDep + duration
 
           const dpatch: DeadrunPatch = {}
@@ -1325,7 +1361,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           if (merged) drOverrides.set(dr.id, merged)
 
           prevArrival     = newArr
-          pendingInterval = 0  // next trip starts right after deadrun, no extra interval
+          origPrevArrival = dr.arrivalMinutes
+          pendingInterval = DEADRUN_GAP  // the next trip leaves a minute after the deadrun
         } else {
           // Break: same treatment as deadrun — lives attached to whatever trip
           // precedes it, so it follows prevArrival and keeps its own duration.
@@ -1341,6 +1378,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           if (merged) bkOverrides.set(bi.id, merged)
 
           prevArrival     = newArr
+          origPrevArrival = bi.arrivalMinutes
           pendingInterval = 0
         }
       }
