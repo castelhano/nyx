@@ -160,7 +160,9 @@ export interface VehiclePlanGanttData {
 
 // ── color palette ─────────────────────────────────────────────────────────────
 
-const DEADHEAD_COLOR = '#d1d5db'
+// drawn translucent (see the renderer) — each theme needs its own to stand out from the row
+const DEADHEAD_COLOR      = '#64748b'  // slate-500
+const DEADHEAD_COLOR_DARK = '#d1d5db'  // gray-300
 const BREAK_COLOR    = '#64748b'
 
 // Line colors come from the shared muted palette (lib/palette.ts), indexed by the line's
@@ -280,6 +282,7 @@ export const vehiclesView: GanttView<VehiclePlanGanttData> = {
         kind:        'deadhead',
         label:       '',
         color:       DEADHEAD_COLOR,
+        colorDark:   DEADHEAD_COLOR_DARK,
         data:        d,
       })
     }

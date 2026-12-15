@@ -9,6 +9,7 @@ interface Props {
   rows:              LayoutRow[]
   scrollY:           number
   height:            number
+  focusedRowId?:     string | null
   onInfoClick?:      (row: LayoutRow) => void
   // Pin toggle (docs/proposal/plan_vehicle_plan_block_filter_v1.md §2) — only
   // rendered while the block filter bar is open, otherwise it has no function
@@ -24,7 +25,7 @@ function fmtMinutes(m: number): string {
   return r > 0 ? `${h}h${String(r).padStart(2, '0')}` : `${h}h`
 }
 
-export function RowList({ rows, scrollY, height, onInfoClick, showPinToggle, pinnedBlockIds, onTogglePin }: Props) {
+export function RowList({ rows, scrollY, height, focusedRowId, onInfoClick, showPinToggle, pinnedBlockIds, onTogglePin }: Props) {
   return (
     <div
       className="overflow-hidden select-none shrink-0"
@@ -41,7 +42,10 @@ export function RowList({ rows, scrollY, height, onInfoClick, showPinToggle, pin
           return (
             <div
               key={row.id}
-              className="absolute left-0 right-0 flex items-center px-2 border-b border-border/40"
+              className={[
+                'absolute left-0 right-0 flex items-center px-2 border-b border-border/40',
+                row.id === focusedRowId ? 'bg-primary/10 dark:bg-primary/15 shadow-[inset_3px_0_0_var(--color-primary)]' : '',
+              ].join(' ')}
               style={{ top: row.y, height: row.height }}
             >
               <div className="flex-1 min-w-0">

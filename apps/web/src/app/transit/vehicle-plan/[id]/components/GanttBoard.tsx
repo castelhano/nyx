@@ -412,6 +412,17 @@ export const GanttBoard = memo(forwardRef<GanttBoardHandle, Props>(function Gant
     return { x: 0, y: row.y - vp.scrollY, width: vp.width, height: row.height }
   }, [moveTargetBlockId, layoutRows, vp.scrollY, vp.width])
 
+  // the block being worked on, marked on the label panel — the focused segment's, else the selection's
+  const focusedRowId = useMemo(() => {
+    const focused = focusedSegId && data.blocks.find(b =>
+      b.blockTrips.some(bt => bt.id === focusedSegId)
+      || b.blockDeadruns.some(dr => `${dr.id}:dr` === focusedSegId)
+      || b.blockIntervals.some(bi => `${bi.id}:bk` === focusedSegId))
+    if (focused) return focused.id
+    if (!selection) return null
+    return selection.type === 'trip' ? selection.segment.rowId : selection.rowId
+  }, [data, focusedSegId, selection])
+
   // ── render ──────────────────────────────────────────────────────────────────
 
   return (
@@ -436,6 +447,7 @@ export const GanttBoard = memo(forwardRef<GanttBoardHandle, Props>(function Gant
             rows={layoutRows}
             scrollY={vp.scrollY}
             height={canvasH}
+            focusedRowId={focusedRowId}
             onInfoClick={handleRowInfo}
             showPinToggle={filterBarOpen}
             pinnedBlockIds={pinnedBlockIds}
