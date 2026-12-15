@@ -834,6 +834,18 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     return null
   }, [mergedPlottedData, focusedSegId])
 
+  // Same, for a focused displacement: the new trip goes on its other side. Access and return
+  // deadruns have no such side — they prefill nothing.
+  const addTripDeadrunReference = useMemo(() => {
+    if (!mergedPlottedData || !focusedSegId?.endsWith(':dr')) return null
+    const deadrunId = focusedSegId.slice(0, -3)
+    for (const block of mergedPlottedData.blocks) {
+      const deadrun = block.blockDeadruns.find(dr => dr.id === deadrunId)
+      if (deadrun) return deadrun.type === 'DISPLACEMENT' ? { block, deadrun } : null
+    }
+    return null
+  }, [mergedPlottedData, focusedSegId])
+
   // Full block order + source block index, used to navigate move targets
   // relative to the source block's own position (skipping the source itself).
   const moveTargetBlocks = useMemo(() => {
@@ -2692,11 +2704,21 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     const tempDeadrunIds = new Set(
       pendingAdds.filter((a): a is PendingAddDeadrun => a._kind === 'deadrun').map(a => a._tempId),
     )
-    const tempIds = deadrunIds.filter(id => tempDeadrunIds.has(id))
-    const realIds = deadrunIds.filter(id => !tempDeadrunIds.has(id))
+    // an unsaved trip's own access/return lives inside its entry (see buildFakeAccessReturn)
+    const tempAccessReturnIds = new Set(
+      pendingAdds.filter((a): a is PendingAddTrip => a._kind === 'trip').flatMap(a => [`${a._tempId}:access`, `${a._tempId}:return`]),
+    )
+    const tempIds = new Set(deadrunIds.filter(id => tempDeadrunIds.has(id) || tempAccessReturnIds.has(id)))
+    const realIds = deadrunIds.filter(id => !tempIds.has(id))
 
-    if (tempIds.length > 0) {
-      setPendingAdds(prev => prev.filter(a => !(a._kind === 'deadrun' && tempIds.includes(a._tempId))))
+    if (tempIds.size > 0) {
+      setPendingAdds(prev => prev
+        .filter(a => !(a._kind === 'deadrun' && tempIds.has(a._tempId)))
+        .map(a => a._kind !== 'trip' ? a : {
+          ...a,
+          access: tempIds.has(`${a._tempId}:access`) ? undefined : a.access,
+          return: tempIds.has(`${a._tempId}:return`) ? undefined : a.return,
+        }))
     }
     if (realIds.length > 0) {
       setPendingDeadrunDeletes(prev => new Set([...prev, ...realIds]))
@@ -2816,7 +2838,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     handleConvertToDeadrun, convertToTripSeed, setConvertToTripSeed, handleConvertToTripPendingAdd,
     moveTargetBlockId, setMoveTargetBlockId,
     pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,
-    setPendingAdds, setPendingDeletes, setPendingDeadrunDeletes, setPendingChanges, setPendingDeadrunChanges,
+    setPendingAdds, setPendingDeletes, setPendingChanges,
     pendingNewBlockIds, handleCreateEmptyBlock, handleChangeDepot,
     pendingLineSchedulePin, setPendingLineSchedulePin,
     editBarOpen, setEditBarOpen,
@@ -2825,11 +2847,11 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     selectedLineIds, setSelectedLineIds,
     plottedData, mergedPlottedData,
     allTrips, navBlocks, tripSeqRangeIds, headwayRangeInfo, freqData, freqIndex, deltaGroups,
-    addTripReference, moveTargetBlocks, moveTargetHints,
+    addTripReference, addTripDeadrunReference, moveTargetBlocks, moveTargetHints,
     blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearFilterPins, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
     pendingCount, isSaving,
     stepMoveTarget,
-    handleSelectionChange, handlePendingAdd, queueTripDeletes, clearAllPending, handleToggleEditBar,
+    handleSelectionChange, handlePendingAdd, queueTripDeletes, queueDeadrunDeletes, clearAllPending, handleToggleEditBar,
     handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory,
     osoSavePrompt, handleResolveOsoSavePrompt, handleApplyOsoAttributes,
     handleConfirmAddInterval, discardBreaks,

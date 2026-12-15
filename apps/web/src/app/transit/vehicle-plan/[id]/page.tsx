@@ -130,7 +130,7 @@ export default function VehiclePlanPage() {
     handleConvertToDeadrun, convertToTripSeed, setConvertToTripSeed, handleConvertToTripPendingAdd,
     moveTargetBlockId, setMoveTargetBlockId,
     pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,
-    setPendingAdds, setPendingDeletes, setPendingDeadrunDeletes, setPendingChanges, setPendingDeadrunChanges,
+    setPendingAdds, setPendingDeletes, setPendingChanges,
     handleCreateEmptyBlock, handleChangeDepot,
     setPendingLineSchedulePin,
     editBarOpen, setEditBarOpen,
@@ -139,11 +139,11 @@ export default function VehiclePlanPage() {
     selectedLineIds, setSelectedLineIds,
     mergedPlottedData,
     navBlocks, tripSeqRangeIds, headwayRangeInfo, freqData, freqIndex, deltaGroups,
-    addTripReference, moveTargetBlocks, moveTargetHints,
+    addTripReference, addTripDeadrunReference, moveTargetBlocks, moveTargetHints,
     blockFilter, setBlockFilter, pinnedBlockIds, togglePinnedBlock, clearFilterPins, visibleBlockIds, visibleNavBlocks, visibleAllTrips, filterMatchCount,
     pendingCount, isSaving,
     stepMoveTarget,
-    handleSelectionChange, handlePendingAdd, queueTripDeletes, clearAllPending, handleToggleEditBar,
+    handleSelectionChange, handlePendingAdd, queueTripDeletes, queueDeadrunDeletes, clearAllPending, handleToggleEditBar,
     handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory,
     osoSavePrompt, handleResolveOsoSavePrompt, handleApplyOsoAttributes,
     handleConfirmAddInterval, discardBreaks,
@@ -205,14 +205,14 @@ export default function VehiclePlanPage() {
     selection, setSelection, focusedSegId, setFocusedSegId, tripSeqAnchor, setTripSeqAnchor,
     moveTargetBlockId, setMoveTargetBlockId, editBarOpen, selectedLineIds, setSelectedLineIds, linesPanelOpen, navBlocks, visibleNavBlocks, visibleAllTrips,
     mergedPlottedData, moveTargetBlocks, pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,
-    setPendingAdds, setPendingDeletes, setPendingChanges, setPendingDeadrunDeletes, setPendingDeadrunChanges,
+    setPendingAdds, setPendingDeletes, setPendingChanges,
     pendingCount, freqPanelOpen, setFreqPanelOpen, setFreqDeltaView, deltaGroups,
     setAddTripOpen, setLineFreqOpen, setLinesPanelOpen,
     setSummaryLineIds, setRedistributeModal,
     blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearFilterPins, setGotoMode,
     clearAllPending, handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory, handleToggleEditBar,
     handleSelectionChange, vehiclesActionSpec, stepMoveTarget, handleConfirmMove, handleDistributeHeadway,
-    handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, handleCreateEmptyBlock,
+    handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, queueDeadrunDeletes, handleCreateEmptyBlock,
   })
 
   // ── goto block (ctrl+g) — centers the block and focuses its first trip,
@@ -942,6 +942,7 @@ export default function VehiclePlanPage() {
           plottedLines={mergedPlottedData.plan.lines.filter(l => selectedLineIds.has(l.lineId))}
           plottedBlocks={mergedPlottedData.blocks}
           reference={addTripReference}
+          deadrunReference={addTripDeadrunReference}
           onClose={() => setAddTripOpen(false)}
           onPendingAdd={handlePendingAdd}
         />

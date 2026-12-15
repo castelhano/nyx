@@ -7,7 +7,7 @@ import { useShortcut } from '@/lib/keywatch'
 import type { ShortcutSection } from '@/lib/keywatch'
 import { useConfirm } from '@/lib/confirm-context'
 import { isEditableTarget } from '@/lib/use-undo-history'
-import { findAnchoredBreakIds, type TripPatch, type DeadrunPatch, type BlockFilter } from './useGanttEditor'
+import { findAnchoredBreakIds, type TripPatch, type BlockFilter } from './useGanttEditor'
 import type { GanttBoardHandle } from '../components/GanttBoard'
 import type { GotoMode } from '../components/GotoBlockInput'
 import type { PendingAddEntry } from '../components/AddTripModal'
@@ -74,8 +74,6 @@ interface UseVehiclePlanShortcutsParams {
   setPendingAdds:        Dispatch<SetStateAction<PendingAddEntry[]>>
   setPendingDeletes:     Dispatch<SetStateAction<Set<string>>>
   setPendingChanges:     Dispatch<SetStateAction<Map<string, TripPatch>>>
-  setPendingDeadrunDeletes: Dispatch<SetStateAction<Set<string>>>
-  setPendingDeadrunChanges: Dispatch<SetStateAction<Map<string, DeadrunPatch>>>
   pendingCount:         number
 
   freqPanelOpen:        boolean
@@ -108,6 +106,7 @@ interface UseVehiclePlanShortcutsParams {
   handleRenumberBlocks:        () => void
   handleTripTimingOp:          (op: 'grow' | 'shrink' | 'push' | 'pull' | 'growOnly' | 'shrinkOnly' | 'pushOnly' | 'pullOnly' | 'growStart' | 'shrinkStart' | 'extendToNext') => void
   discardBreaks:               (ids: string[]) => void
+  queueDeadrunDeletes:         (ids: string[]) => void
   handleCreateEmptyBlock:      () => void
 }
 
@@ -116,14 +115,14 @@ export function useVehiclePlanShortcuts({
   selection, setSelection, focusedSegId, setFocusedSegId, tripSeqAnchor, setTripSeqAnchor,
   moveTargetBlockId, setMoveTargetBlockId, editBarOpen, selectedLineIds, setSelectedLineIds, linesPanelOpen, navBlocks, visibleNavBlocks, visibleAllTrips,
   mergedPlottedData, moveTargetBlocks, pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,
-  setPendingAdds, setPendingDeletes, setPendingChanges, setPendingDeadrunDeletes, setPendingDeadrunChanges,
+  setPendingAdds, setPendingDeletes, setPendingChanges,
   pendingCount, freqPanelOpen, setFreqPanelOpen, setFreqDeltaView, deltaGroups,
   setAddTripOpen, setLineFreqOpen, setLinesPanelOpen,
   setSummaryLineIds, setRedistributeModal,
   blockFilterOpen, setBlockFilterOpen, setBlockFilter, clearFilterPins, setGotoMode,
   clearAllPending, handleSavePendingWithConfirm, handleDiscardPendingWithConfirm, stepPendingHistory, handleToggleEditBar,
   handleSelectionChange, vehiclesActionSpec, stepMoveTarget, handleConfirmMove, handleDistributeHeadway,
-  handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, handleCreateEmptyBlock,
+  handleFinalizePlan, handleRenumberBlocks, handleTripTimingOp, discardBreaks, queueDeadrunDeletes, handleCreateEmptyBlock,
 }: UseVehiclePlanShortcutsParams) {
   const router  = useRouter()
   const confirm = useConfirm()
@@ -908,15 +907,7 @@ export function useVehiclePlanShortcuts({
       })
     }
 
-    if (deadrunIds.length > 0) {
-      setPendingDeadrunDeletes(prev => new Set([...prev, ...deadrunIds]))
-      setPendingDeadrunChanges(prev => {
-        const next = new Map(prev)
-        for (const did of deadrunIds) next.delete(did)
-        return next
-      })
-    }
-
+    queueDeadrunDeletes(deadrunIds)
     discardBreaks(breakIds)
 
     setFocusedSegId(nextFocusId)

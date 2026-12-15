@@ -1,16 +1,17 @@
 'use client'
 
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button }   from '@/components/ui/button'
 import { Icons }    from '@/lib/icons'
 import { apiFetch } from '@/lib/auth'
 import { useToast } from '@/lib/toast-context'
 import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { ShortcutSection } from '@/lib/keywatch'
-import type { GanttBlock, GanttBlockTrip } from '../views/vehicles.view'
+import type { GanttBlock, GanttBlockDeadrun, GanttBlockTrip } from '../views/vehicles.view'
 import { resolveCycleWindow, resolveCycleMinutes, type LineMetrics } from '@nyx/schemas'
 import { getTravelTime } from '../travel-time'
+import { hasOverlap, prefillDeadrun, prefillTripAroundDeadrun } from '../add-trip-prefill'
 
 // ── module-level cache — persists across modal opens within the session ────────
 const lineMetricsCache = new Map<string, LineMetrics | null>()
@@ -123,6 +124,13 @@ export interface AddTripReference {
   referenceTrip: GanttBlockTrip
 }
 
+// Prefill context when the focus is on a displacement: the new trip goes on its other side,
+// opposite the trip it already links (see prefillTripAroundDeadrun).
+export interface AddTripDeadrunReference {
+  block:   GanttBlock
+  deadrun: GanttBlockDeadrun
+}
+
 // Seed for the "Produtiva" deadrun->trip conversion (docs/proposal/
 // plan_trip_deadrun_conversion_v1.md) — direction is a suggestion resolved from
 // block context by the caller, applied once routes for lineId load; the user
@@ -141,6 +149,7 @@ interface Props {
   plottedLines:  PlanLine[]
   plottedBlocks: GanttBlock[]
   reference:     AddTripReference | null
+  deadrunReference?: AddTripDeadrunReference | null
   seed?:         AddTripSeed | null
   onClose:       () => void
   onPendingAdd:  (entry: PendingAddEntry) => void
@@ -171,19 +180,6 @@ function fmtMinutes(m: number): string {
 // full GanttBlock (e.g. blockNumber, depot) existing yet.
 type OverlapSource = Pick<GanttBlock, 'blockTrips' | 'blockDeadruns' | 'blockIntervals'>
 
-function hasOverlap(block: OverlapSource, dep: number, arr: number): boolean {
-  for (const bt of block.blockTrips) {
-    if (dep < bt.trip.arrivalMinutes && arr > bt.trip.departureMinutes) return true
-  }
-  for (const d of block.blockDeadruns) {
-    if (dep < d.arrivalMinutes && arr > d.departureMinutes) return true
-  }
-  for (const bi of block.blockIntervals) {
-    if (dep < bi.arrivalMinutes && arr > bi.departureMinutes) return true
-  }
-  return false
-}
-
 const selectCls = [
   'w-full appearance-none text-sm rounded-sm border border-input bg-input-bg',
   'px-3 py-1.5 pe-7 focus:outline-none focus:ring-1 focus:ring-ring',
@@ -191,9 +187,20 @@ const selectCls = [
 
 const inputCls = 'w-full text-sm rounded-sm border border-input bg-input-bg px-2 py-1.5 text-center focus:outline-none focus:ring-1 focus:ring-ring'
 
+const lineRoutesQuery = (lineId: string) => ({
+  queryKey: ['transit', 'transit-route', 'by-line', lineId],
+  queryFn:  async (): Promise<Route[]> => {
+    const r = await apiFetch(`/transit/transit-route?f_lineId=${lineId}&pageSize=999`)
+    if (!r.ok) return []
+    const j = await r.json()
+    return j.data ?? []
+  },
+  staleTime: 60_000,
+})
+
 // ── component ─────────────────────────────────────────────────────────────────
 
-export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, reference, seed, onClose, onPendingAdd }: Props) {
+export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, reference, deadrunReference, seed, onClose, onPendingAdd }: Props) {
   const { toast } = useToast()
   useShortcutContext('add_trip_md')
 
@@ -221,8 +228,13 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
   const [isResolving,  setIsResolving]  = useState(false)
   const resolveRef  = useRef(0)
   const formRef     = useRef<HTMLFormElement>(null)
-  const mmInputRef   = useRef<HTMLInputElement>(null)
-  const durationRef = useRef<HTMLInputElement>(null)
+  // the user typed a time or picked line, route or block — from then on no prefill touches them
+  const touchedRef  = useRef(false)
+  // a prefilled deadrun's fixed side (the one touching the trip): the departure follows the
+  // travel time until the user types one
+  const placementRef = useRef<{ block: GanttBlock; start?: number; end?: number } | null>(null)
+  const appliedDeadrunReferenceRef = useRef(false)
+  const queryClient = useQueryClient()
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -254,16 +266,8 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
   }, [tripType, intervalTypes, intervalTypeId])
 
   const { data: routes = [] } = useQuery<Route[]>({
-    queryKey: ['transit', 'transit-route', 'by-line', lineId],
-    queryFn:  async () => {
-      if (!lineId) return []
-      const r = await apiFetch(`/transit/transit-route?f_lineId=${lineId}&pageSize=999`)
-      if (!r.ok) return []
-      const j = await r.json()
-      return j.data ?? []
-    },
-    enabled:   !!lineId && tripType === 'productive',
-    staleTime: 60_000,
+    ...lineRoutesQuery(lineId),
+    enabled: !!lineId && tripType === 'productive',
   })
 
   const { data: localities = [] } = useQuery<Locality[]>({
@@ -393,10 +397,69 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
     setRouteId(candidateRoute.id)
   }, [routes, seed, tripType, lineId])
 
+  // Prefill from a focused displacement (see prefillTripAroundDeadrun) — once, on open.
+  useEffect(() => {
+    if (appliedDeadrunReferenceRef.current || !deadrunReference) return
+    appliedDeadrunReferenceRef.current = true
+
+    const { block, deadrun } = deadrunReference
+    void (async () => {
+      const prefill = await prefillTripAroundDeadrun({
+        block, deadrun, dayTypeCode,
+        eligible:      id => plottedLines.some(l => l.lineId === id),
+        routesOf:      id => queryClient.fetchQuery(lineRoutesQuery(id)),
+        travelMinutes: getTravelTime,
+      })
+      if (!prefill || touchedRef.current) return
+      // the route comes with the line here — keep the line-change reset from clearing it
+      prevLineIdRef.current = prefill.lineId
+      setLineId(prefill.lineId)
+      setRouteId(prefill.routeId ?? '')
+      setBlockId(block.id)
+      if (prefill.departureMinutes != null) applyDeparture(prefill.departureMinutes)
+    })()
+  }, [deadrunReference, dayTypeCode, plottedLines, queryClient])
+
+  function applyDeparture(dep: number | null) {
+    setDepHH(dep == null ? '' : String(Math.floor(dep / 60)))
+    setDepMM(dep == null ? '' : String(dep % 60))
+  }
+
+  function handleTripTypeChange(next: 'productive' | 'deadrun' | 'interval') {
+    setTripType(next)
+
+    // Deadrun next to the focused trip: the places it links and the side that touches the trip
+    if (next === 'deadrun' && reference && referenceEligible && !originId && !destinationId) {
+      const prefill = prefillDeadrun(reference.block, reference.referenceTrip)
+      setOriginId(prefill.originId)
+      setDestinationId(prefill.destinationId)
+      if (!touchedRef.current) {
+        placementRef.current = { block: reference.block, start: prefill.start, end: prefill.end }
+        applyDeparture(prefill.start ?? null)
+        setBlockId(reference.block.id)
+      }
+    }
+
+    // Back to a trip with the deadrun's time still untouched: prefill the trip again
+    if (next === 'productive' && placementRef.current) {
+      placementRef.current = null
+      appliedReferenceRef.current = false
+      setRouteId('')
+      setOriginId('')
+      setDestinationId('')
+    }
+  }
+
+  function markTouched() {
+    touchedRef.current   = true
+    placementRef.current = null
+  }
+
   async function resolveCycle() {
     if (tripType === 'interval') return
     const hh = parseInt(depHH, 10)
-    if (isNaN(hh) || hh < 0) return
+    const placed = tripType === 'deadrun' ? placementRef.current : null
+    if (!placed && (isNaN(hh) || hh < 0)) return
 
     const token = ++resolveRef.current
     setIsResolving(true)
@@ -420,7 +483,13 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
         if (!originId || !destinationId) return
         const travelMin = await getTravelTime(originId, destinationId)
         if (token !== resolveRef.current) return
-        if (travelMin != null) setCycleMinutes(String(travelMin))
+        if (travelMin == null) return
+        setCycleMinutes(String(travelMin))
+        if (placed && placementRef.current === placed) {
+          const dep  = placed.end != null ? placed.end - travelMin : placed.start!
+          const fits = dep >= 0 && !hasOverlap(placed.block, dep, dep + travelMin)
+          applyDeparture(fits ? dep : null)
+        }
       }
     } finally {
       if (token === resolveRef.current) setIsResolving(false)
@@ -430,14 +499,13 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
   // Also resolve when route or locality changes (if hour is already filled)
   useEffect(() => {
     const hh = parseInt(depHH, 10)
-    if (!depHH || isNaN(hh)) return
+    if ((!depHH || isNaN(hh)) && !(tripType === 'deadrun' && placementRef.current)) return
 
     if (tripType === 'productive' && !routeId) return
     if (tripType === 'deadrun' && (!originId || !destinationId)) return
 
     // resolveCycle awaits real network calls before its setState calls —
     // the rule flags the call site, not an inline computation.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     resolveCycle()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeId, originId, destinationId, tripType])
@@ -693,7 +761,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
               name="tripType"
               value="productive"
               checked={tripType === 'productive'}
-              onChange={() => setTripType('productive')}
+              onChange={() => handleTripTypeChange('productive')}
               className="accent-primary"
             />
             <span className="text-sm">Produtiva</span>
@@ -704,7 +772,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
               name="tripType"
               value="deadrun"
               checked={tripType === 'deadrun'}
-              onChange={() => setTripType('deadrun')}
+              onChange={() => handleTripTypeChange('deadrun')}
               className="accent-primary"
             />
             <span className="text-sm">Dead run <span className="text-xs text-muted-foreground">(Deslocamento)</span></span>
@@ -715,7 +783,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
               name="tripType"
               value="interval"
               checked={tripType === 'interval'}
-              onChange={() => setTripType('interval')}
+              onChange={() => handleTripTypeChange('interval')}
               className="accent-primary"
             />
             <span className="text-sm">Intervalo</span>
@@ -728,7 +796,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">Linha</label>
               <div className="relative">
-                <select value={lineId} onChange={e => setLineId(e.target.value)} autoFocus className={selectCls}>
+                <select value={lineId} onChange={e => { markTouched(); setLineId(e.target.value) }} autoFocus className={selectCls}>
                   {plottedLines.map(({ lineId: lid, line }) => (
                     <option key={lid} value={lid}>{line.code} — {line.name}</option>
                   ))}
@@ -743,7 +811,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
                 <p className="text-xs text-muted-foreground italic py-1.5">Nenhum sentido</p>
               ) : (
                 <div className="relative">
-                  <select value={routeId} onChange={e => setRouteId(e.target.value)} className={selectCls}>
+                  <select value={routeId} onChange={e => { markTouched(); setRouteId(e.target.value) }} className={selectCls}>
                     <option value="">Selecione…</option>
                     {[...routes].sort((a, b) => (DIR_ORDER[a.direction] ?? 99) - (DIR_ORDER[b.direction] ?? 99)).map(r => (
                       <option key={r.id} value={r.id}>{DIR_LABELS[r.direction] ?? r.direction} — {r.name}</option>
@@ -817,36 +885,23 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
                 min={0} max={47}
                 placeholder="HH"
                 value={depHH}
-                onChange={e => {
-                  const raw = e.target.value
-                  setDepHH(raw)
-                  // Jump to MM as soon as the digit alone can't extend to a valid
-                  // hour anymore (3-9), or once two digits have been typed.
-                  if (raw.length >= 2 || (raw.length === 1 && parseInt(raw, 10) >= 3)) {
-                    mmInputRef.current?.focus()
-                    mmInputRef.current?.select()
-                  }
-                }}
+                onChange={e => { markTouched(); setDepHH(e.target.value) }}
+                onFocus={e => e.target.select()}
                 onBlur={resolveCycle}
                 className="w-14 text-sm rounded-sm border border-input bg-input-bg px-2 py-1.5 text-center focus:outline-none focus:ring-1 focus:ring-ring"
               />
               <span className="text-muted-foreground font-semibold select-none">:</span>
               <input
-                ref={mmInputRef}
                 type="number"
                 min={0} max={59}
                 placeholder="MM"
                 value={depMM}
                 onChange={e => {
+                  markTouched()
                   const raw = e.target.value
-                  const hadTwoDigits = raw.length >= 2
-                  const clamped = raw === '' ? '' : String(Math.max(0, Math.min(59, parseInt(raw, 10) || 0)))
-                  setDepMM(clamped)
-                  if (hadTwoDigits) {
-                    durationRef.current?.focus()
-                    durationRef.current?.select()
-                  }
+                  setDepMM(raw === '' ? '' : String(Math.max(0, Math.min(59, parseInt(raw, 10) || 0))))
                 }}
+                onFocus={e => e.target.select()}
                 onBlur={resolveCycle}
                 className="w-14 text-sm rounded-sm border border-input bg-input-bg px-2 py-1.5 text-center focus:outline-none focus:ring-1 focus:ring-ring"
               />
@@ -859,12 +914,12 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
               {isResolving ? 'Calculando…' : 'Ciclo'}
             </label>
             <input
-              ref={durationRef}
               type="number"
               min={1}
               placeholder="min"
               value={cycleMinutes}
               onChange={e => setCycleMinutes(e.target.value)}
+              onFocus={e => e.target.select()}
               className={inputCls}
             />
           </div>
@@ -891,6 +946,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
                 const raw = e.target.value
                 setTripsCount(raw === '' ? '' : String(Math.max(1, Math.min(10, parseInt(raw, 10) || 1))))
               }}
+              onFocus={e => e.target.select()}
               className="block w-14 text-sm rounded-sm border border-input bg-input-bg px-2 py-1.5 text-center focus:outline-none focus:ring-1 focus:ring-ring"
             />
           </div>
@@ -900,7 +956,7 @@ export function AddTripModal({ plottedLines, dayTypeCode, plottedBlocks, referen
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-muted-foreground">Bloco</label>
             <div className="relative">
-              <select value={blockId} onChange={e => setBlockId(e.target.value)} className={selectCls}>
+              <select value={blockId} onChange={e => { markTouched(); setBlockId(e.target.value) }} className={selectCls}>
                 <option value="new">Novo bloco</option>
                 {eligibleBlocks.map(b => (
                   <option key={b.id} value={b.id}>Bloco {b.blockNumber}</option>
