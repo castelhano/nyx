@@ -1048,7 +1048,7 @@ export function LineScheduleGeneratorModal({
     const effectiveOpStartByLineId = new Map<string, number>()
     for (const lineId of lineIds) {
       const st = lineStates[lineId]!
-      const { rounds, warnings } = generateRounds(effectiveWindowsByLineId.get(lineId)!, st.opStart, st.opEnd, st.firstTripDirection, st.lastTripDirection, anchorsByLineId.get(lineId))
+      const { rounds, warnings } = generateRounds(effectiveWindowsByLineId.get(lineId)!, st.opStart, st.opEnd, st.firstTripDirection, st.lastTripDirection, anchorsByLineId.get(lineId), st.maneuverMargin)
       if (rounds.length === 0) {
         toast.error(`${linesById.get(lineId)?.code ?? lineId}: nenhuma viagem gerada — revise as janelas e o horário de operação`)
         return
@@ -1057,6 +1057,8 @@ export function LineScheduleGeneratorModal({
       perLineWarnings.set(lineId, warnings)
       effectiveOpStartByLineId.set(lineId, st.opStart)
     }
+
+    const maneuverMarginByLineId = new Map(lineIds.map(id => [id, lineStates[id]!.maneuverMargin]))
 
     // Delta-group crossing offsets (4.2) — resolved once, shared by the flexible-start
     // search (4.4) below and the interleave pass (4.3) that follows it.
@@ -1120,7 +1122,7 @@ export function LineScheduleGeneratorModal({
         for (let off = -FLEXIBLE_START_RANGE_MINUTES; off <= FLEXIBLE_START_RANGE_MINUTES; off += FLEXIBLE_START_STEP_MINUTES) {
           const candStart = st.opStart + off
           if (candStart < 0 || candStart >= st.opEnd) continue
-          const cand = generateRounds(effectiveWindowsByLineId.get(lineId)!, candStart, st.opEnd, st.firstTripDirection, st.lastTripDirection, anchorsByLineId.get(lineId))
+          const cand = generateRounds(effectiveWindowsByLineId.get(lineId)!, candStart, st.opEnd, st.firstTripDirection, st.lastTripDirection, anchorsByLineId.get(lineId), st.maneuverMargin)
           if (cand.rounds.length === 0) continue
 
           const violatesOrder = orderGuards.some(g => {
@@ -1141,6 +1143,7 @@ export function LineScheduleGeneratorModal({
               maxShiftFraction,
               mode:                   priorityMode,
               principalLineId:        priorityMode === 'delta' ? (principalLineId ?? undefined) : undefined,
+              maneuverMarginByLineId,
             })
             score += measureInterleaveShift(subset, interleaved)
           }
@@ -1168,6 +1171,7 @@ export function LineScheduleGeneratorModal({
           maxShiftFraction,
           mode:                   priorityMode,
           principalLineId:        priorityMode === 'delta' ? (principalLineId ?? undefined) : undefined,
+          maneuverMarginByLineId,
         })
         for (const [lineId, rounds] of interleaved) perLineRounds.set(lineId, rounds)
       }

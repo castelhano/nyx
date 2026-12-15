@@ -756,6 +756,7 @@ export function generateRounds(
   firstTripDirection: Direction,
   lastTripDirection:  Direction,
   anchors:            GenAnchor[] = [],
+  maneuverMarginMinutes: number = DEFAULT_MANEUVER_MARGIN_MINUTES,
 ): { rounds: GeneratedRound[]; warnings: string[] } {
   const warnings: string[] = []
   if (rows.length === 0 || opEndMinutes <= opStartMinutes) return { rounds: [], warnings }
@@ -842,7 +843,10 @@ export function generateRounds(
   // *different* window's frequency is never blended — only rounds within
   // the same still-open window get retimed together, evenly spaced between
   // the window's first natural departure and the new target for the last
-  // one).
+  // one). Pulling the last trip earlier squeezes those headways: when the
+  // squeeze would need more vehicles than the natural rounds did, rounds are
+  // dropped from the window and the rest spread again, instead of letting the
+  // block assignment open another vehicle.
   if (rounds.length > 0) {
     const lastRound = rounds[rounds.length - 1]
     const lastLegIndex = lastRound.legs.findIndex(l => l.direction === lastTripDirection)
@@ -872,23 +876,46 @@ export function generateRounds(
         const floorGuard      = suffixStart > 0 ? rounds[suffixStart - 1].legs[0].departureMinutes : -Infinity
 
         if (targetAnchorDep >= floorGuard && (k === 1 || targetAnchorDep >= firstAnchorDep)) {
-          for (let i = 0; i < k; i++) {
-            const newAnchorDep = k === 1 ? targetAnchorDep : firstAnchorDep + (i / (k - 1)) * (targetAnchorDep - firstAnchorDep)
+          const spread = (count: number): GeneratedRound[] => Array.from({ length: count }, (_, i) => {
+            const newAnchorDep = count === 1 ? targetAnchorDep : firstAnchorDep + (i / (count - 1)) * (targetAnchorDep - firstAnchorDep)
             const band = windowAtMinutes(rows, newAnchorDep) ?? lastAnchorBand
-            if (!band) continue
+            return band ? buildRound(rows, band, newAnchorDep, firstTripDirection, pairedDirection) : rounds[suffixStart + i]
+          })
 
+          const before = rounds.slice(0, suffixStart)
+          let retimed  = spread(k)
+          if (delta < 0) {
+            const vehicles = (rs: GeneratedRound[]) => assignRoundsToBlocks(rs, maneuverMarginMinutes).length
+            const allowed  = vehicles(rounds)
+            // two rounds at least: the window's first departure and the last trip of the day
+            for (let count = k; count >= 2; count--) {
+              const candidate = spread(count)
+              if (vehicles([...before, ...candidate]) <= allowed) { retimed = candidate; break }
+            }
+          }
+          rounds.splice(suffixStart, k, ...retimed)
+
+          for (const r of retimed) {
+            const band = windowAtMinutes(rows, r.legs[0].departureMinutes) ?? lastAnchorBand
+            if (!band) continue
             const anchorKnown = firstTripDirection === 'INBOUND' ? band.inboundKnown : band.outboundKnown
             if (!anchorKnown && !warnedBands.has(band.id)) {
               warnedBands.add(band.id)
               warnings.push(`Ciclo não confirmado na faixa ${hourToLabel(band.from)}–${hourToLabel(band.to)} — revise antes de gerar`)
             }
+          }
 
-            rounds[suffixStart + i] = buildRound(rows, band, newAnchorDep, firstTripDirection, pairedDirection)
+          const dropped = k - retimed.length
+          if (dropped > 0) {
+            warnings.push(
+              `${dropped} ${dropped > 1 ? 'voltas retiradas' : 'volta retirada'} no fim do dia para a última viagem sair às `
+              + `${minutesToLabel(Math.round(opEndMinutes))} sem exigir mais um carro`,
+            )
           }
           warnings.push(
             `Última viagem (${DIR_LABEL_INTERNAL[lastTripDirection]}) ${delta > 0 ? 'atrasada' : 'adiantada'} em `
             + `${Math.round(Math.abs(delta))}min para bater com o fim do horário configurado (${minutesToLabel(Math.round(opEndMinutes))})`
-            + (k > 1 ? ` — frequência redistribuída entre as últimas ${k} viagens dessa faixa` : ''),
+            + (retimed.length > 1 ? ` — frequência redistribuída entre as últimas ${retimed.length} viagens dessa faixa` : ''),
           )
         } else {
           warnings.push(

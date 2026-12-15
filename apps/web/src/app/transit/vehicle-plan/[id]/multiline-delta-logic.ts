@@ -1,6 +1,7 @@
 // Pure helpers for multi-line delta-aware generation (Fase 4 — see
 // docs/proposal/plan_generate_multiline_delta_v1.md).
 
+import { assignRoundsToBlocks, DEFAULT_MANEUVER_MARGIN_MINUTES } from '@nyx/schemas'
 import type { Direction, GeneratedRound } from '@nyx/schemas'
 
 // One RouteLocality row, in the shape needed here (ordered stop/waypoint
@@ -205,6 +206,30 @@ export interface InterleaveParams {
   // Required when mode === 'delta': that line's rounds never move — every
   // needed adjustment against it is absorbed entirely by the other line.
   principalLineId?:        string
+  // per line, the maneuver margin its block assignment runs with (assignRoundsToBlocks) —
+  // used to learn which round follows which on the same vehicle before any shift
+  maneuverMarginByLineId?: Map<string, number>
+}
+
+// A vehicle link between two rounds of the same line, as the line's own block assignment
+// (unshifted rounds) chains them: `next` runs on the vehicle that just ran `prev`, `idle`
+// minutes after it is ready again. A shift must keep shift(next) - shift(prev) >= -idle, or
+// the vehicle is not back in time and the block assignment after the interleave opens one more.
+interface VehicleLink { prev: number; next: number; idle: number }
+
+function vehicleLinks(rounds: GeneratedRound[], maneuverMarginMinutes: number): VehicleLink[] {
+  const indexById = new Map(rounds.map((r, i) => [r.id, i]))
+  const links: VehicleLink[] = []
+  for (const block of assignRoundsToBlocks(rounds, maneuverMarginMinutes)) {
+    for (let k = 1; k < block.rounds.length; k++) {
+      const prev = block.rounds[k - 1], next = block.rounds[k]
+      const prevIdx = indexById.get(prev.id), nextIdx = indexById.get(next.id)
+      if (prevIdx == null || nextIdx == null) continue
+      // placed rounds: a round the margin delayed already starts at its vehicle's ready time
+      links.push({ prev: prevIdx, next: nextIdx, idle: Math.max(0, next.legs[0].departureMinutes - prev.readyAgainMinutes) })
+    }
+  }
+  return links
 }
 
 interface CrossingEntry { lineId: string; roundIndex: number; crossingMinutes: number; naturalHeadway: number }
@@ -231,7 +256,7 @@ interface CrossingEntry { lineId: string; roundIndex: number; crossingMinutes: n
  *  how bad this can get, but doesn't eliminate it; see the risk noted in the
  *  plan doc for very uneven group frequencies. */
 export function interleaveDeltaGroup(params: InterleaveParams): Map<string, GeneratedRound[]> {
-  const { perLineRounds, crossingOffsetMinutes, direction, minTrunkHeadwayMinutes, maxShiftFraction, mode, principalLineId } = params
+  const { perLineRounds, crossingOffsetMinutes, direction, minTrunkHeadwayMinutes, maxShiftFraction, mode, principalLineId, maneuverMarginByLineId } = params
 
   const perLineCrossings = new Map<string, (number | null)[]>()
   for (const [lineId, rounds] of perLineRounds) {
@@ -263,6 +288,26 @@ export function interleaveDeltaGroup(params: InterleaveParams): Map<string, Gene
   const key = (e: { lineId: string; roundIndex: number }) => `${e.lineId}:${e.roundIndex}`
   const currentTime = (e: CrossingEntry) => e.crossingMinutes + (shift.get(key(e)) ?? 0)
 
+  // The interleave only sees the trunk; these bounds keep every move within what the line's
+  // own vehicles can run (see VehicleLink), so it never costs a vehicle the line didn't need.
+  const linksIn  = new Map<string, VehicleLink>()
+  const linksOut = new Map<string, VehicleLink>()
+  for (const [lineId, rounds] of perLineRounds) {
+    for (const link of vehicleLinks(rounds, maneuverMarginByLineId?.get(lineId) ?? DEFAULT_MANEUVER_MARGIN_MINUTES)) {
+      linksIn.set(`${lineId}:${link.next}`, link)
+      linksOut.set(`${lineId}:${link.prev}`, link)
+    }
+  }
+  const shiftOf = (lineId: string, roundIndex: number) => shift.get(`${lineId}:${roundIndex}`) ?? 0
+  const lowestShift = (e: CrossingEntry) => {
+    const link = linksIn.get(key(e))
+    return link ? shiftOf(e.lineId, link.prev) - link.idle : -Infinity
+  }
+  const highestShift = (e: CrossingEntry) => {
+    const link = linksOut.get(key(e))
+    return link ? shiftOf(e.lineId, link.next) + link.idle : Infinity
+  }
+
   // delta mode: the Principal stays put and every other line gives up its own frequency
   // for the trunk's — the crossings falling between two consecutive Principal crossings
   // are spread evenly across that gap (one alone lands on its middle). Still capped by
@@ -280,7 +325,8 @@ export function interleaveDeltaGroup(params: InterleaveParams): Map<string, Gene
         const want  = from + step * (j + 1) - e.crossingMinutes
         const cap   = e.naturalHeadway === Infinity ? Math.abs(want) : e.naturalHeadway * maxShiftFraction
         const slack = perLineRounds.get(e.lineId)![e.roundIndex].slack
-        const moved = Math.max(-Math.min(cap, slack?.early ?? Infinity), Math.min(Math.min(cap, slack?.late ?? Infinity), want))
+        const free  = Math.max(-Math.min(cap, slack?.early ?? Infinity), Math.min(Math.min(cap, slack?.late ?? Infinity), want))
+        const moved = Math.max(Math.min(0, lowestShift(e)), Math.min(Math.max(0, highestShift(e)), free))
         if (moved !== 0) shift.set(key(e), moved)
       })
     }
@@ -303,8 +349,8 @@ export function interleaveDeltaGroup(params: InterleaveParams): Map<string, Gene
     const roundB = perLineRounds.get(b.lineId)![b.roundIndex]
     const pinA   = roundA.slack ? Math.max(0, roundA.slack.early + (shift.get(key(a)) ?? 0)) : Infinity
     const pinB   = roundB.slack ? Math.max(0, roundB.slack.late  - (shift.get(key(b)) ?? 0)) : Infinity
-    const slackA = Math.min(pinA, Math.max(0, capA - Math.abs(shift.get(key(a)) ?? 0)))
-    const slackB = Math.min(pinB, Math.max(0, capB - Math.abs(shift.get(key(b)) ?? 0)))
+    const slackA = Math.min(pinA, Math.max(0, capA - Math.abs(shift.get(key(a)) ?? 0)), Math.max(0, (shift.get(key(a)) ?? 0) - lowestShift(a)))
+    const slackB = Math.min(pinB, Math.max(0, capB - Math.abs(shift.get(key(b)) ?? 0)), Math.max(0, highestShift(b) - (shift.get(key(b)) ?? 0)))
 
     let backA = 0 // a moves earlier
     let fwdB  = 0 // b moves later
