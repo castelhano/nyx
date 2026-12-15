@@ -9,6 +9,7 @@ import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { TripMarking, TripMarkingFontStyle, TripMarkingBgColor } from '@nyx/schemas'
 import type { VehiclePlanGanttData } from '../views/vehicles.view'
 import type { StopPattern } from '../hooks/useGanttEditor'
+import { MarkingSuffixInput } from '../../../marking-suffix-input'
 
 const STOP_PATTERN_OPTIONS: { value: StopPattern; label: string }[] = [
   { value: 'LOCAL',   label: 'Paradora' },
@@ -51,7 +52,17 @@ interface Row {
   originalBgColor?:   TripMarkingBgColor
   fontStyle?:   TripMarkingFontStyle
   bgColor?:     TripMarkingBgColor
+  suffix?:         string
+  originalSuffix?: string
 }
+
+// marcação com origem conhecida cujo texto, estilo ou sufixo mudou — a replicar
+const isEdited = (r: Row) => r.originalText != null && (
+  r.originalText !== r.legendText ||
+  r.fontStyle    !== r.originalFontStyle ||
+  r.bgColor      !== r.originalBgColor ||
+  r.suffix       !== r.originalSuffix
+)
 
 interface Props {
   tripIds:          string[]
@@ -124,6 +135,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
             key: newRowKey(), legendText: m.legendText, originalText: m.legendText,
             fontStyle: m.fontStyle, bgColor: m.bgColor,
             originalFontStyle: m.fontStyle, originalBgColor: m.bgColor,
+            suffix: m.suffix, originalSuffix: m.suffix,
           })
         }
       }
@@ -180,6 +192,8 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
       bgColor:           seed?.bgColor,
       originalFontStyle: seed?.fontStyle,
       originalBgColor:   seed?.bgColor,
+      suffix:            seed?.suffix,
+      originalSuffix:    seed?.suffix,
     }])
   }
 
@@ -205,18 +219,14 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
       .map(r => ({ ...r, legendText: r.legendText.trim() }))
       .filter(r => r.legendText.length > 0)
 
-    // 1. edições (texto e/ou estilo) de marcações com origem conhecida — varre TODAS
+    // 1. edições (texto, estilo e/ou sufixo) de marcações com origem conhecida — varre TODAS
     // as viagens carregadas no painel, exceto a seleção atual (que recebe a escrita
     // autoritativa abaixo) — regra 7/Fase 3: nunca no plano inteiro, só nas linhas
     // atualmente carregadas. Cobre tanto renomear o texto quanto só trocar o estilo
     // de uma marcação carregada via quick-pick (fontStyle/bgColor não são
     // sincronizados pelo schema entre viagens — regra 2 — mas dentro desta edição
     // pontual, nas linhas selecionadas, a intenção é replicar).
-    const edited = cleanRows.filter(r => r.originalText && (
-      r.originalText !== r.legendText ||
-      r.fontStyle    !== r.originalFontStyle ||
-      r.bgColor      !== r.originalBgColor
-    ))
+    const edited = cleanRows.filter(isEdited)
     if (edited.length > 0) {
       const sweepTripIds: string[] = []
       const sweepPatches: (TripMarking[] | null)[] = []
@@ -228,7 +238,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
           const hit = edited.find(r => r.originalText === m.legendText)
           if (!hit) return m
           changed = true
-          return { legendText: hit.legendText, fontStyle: hit.fontStyle, bgColor: hit.bgColor }
+          return { legendText: hit.legendText, fontStyle: hit.fontStyle, bgColor: hit.bgColor, suffix: hit.suffix }
         })
         if (changed) { sweepTripIds.push(bt.trip.id); sweepPatches.push(next) }
       }
@@ -242,6 +252,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
       legendText: r.legendText,
       fontStyle:  r.fontStyle,
       bgColor:    r.bgColor,
+      suffix:     r.suffix,
     }))
     const finalValue = finalMarkings.length > 0 ? finalMarkings : null
     onUpdateMarkings(tripIds, tripIds.map(() => finalValue))
@@ -348,11 +359,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
           )}
 
           {rows.map(row => {
-            const wasEdited = row.originalText != null && (
-              row.originalText !== row.legendText ||
-              row.fontStyle    !== row.originalFontStyle ||
-              row.bgColor      !== row.originalBgColor
-            )
+            const wasEdited = isEdited(row)
             const affected = wasEdited ? countAffectedByRename(row.originalText!) : 0
             return (
               <div key={row.key} className="border border-border rounded-md p-3 space-y-2">
@@ -379,7 +386,7 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
                   </p>
                 )}
 
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <select
                     value={row.fontStyle ?? ''}
                     onChange={e => updateRow(row.key, { fontStyle: (e.target.value || undefined) as TripMarkingFontStyle | undefined })}
@@ -391,7 +398,10 @@ export function TripDetailsModal({ tripIds, mergedPlottedData, onUpdateMarkings,
                     ))}
                   </select>
 
+                  <MarkingSuffixInput value={row.suffix} onChange={suffix => updateRow(row.key, { suffix })} />
+
                   <ColorPicker
+                    className="w-full"
                     value={row.bgColor ? BG_COLOR_OPTIONS.find(o => o.value === row.bgColor)!.hex : null}
                     onChange={hex => updateRow(row.key, { bgColor: hex ? BG_COLOR_OPTIONS.find(o => o.hex === hex)!.value : undefined })}
                     palette={BG_COLOR_OPTIONS.map(o => o.hex)}

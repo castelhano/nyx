@@ -351,6 +351,7 @@ interface MarkingGroupTrip {
   direction:        string
   fontStyle?:       TripMarkingFontStyle
   bgColor?:         TripMarkingBgColor
+  suffix?:          string
 }
 
 interface MarkingGroup {
@@ -444,6 +445,7 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
             direction:        bt.trip.route.direction,
             fontStyle:        m.fontStyle,
             bgColor:          m.bgColor,
+            suffix:           m.suffix,
           })
           styleKeys.get(m.legendText)!.add(`${m.fontStyle ?? ''}|${m.bgColor ?? ''}`)
         }
@@ -778,7 +780,7 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
                             </span>
                           </div>
                           <p className="text-muted-foreground">
-                            Bloco {t.blockNumber} · {DIR_LABEL[t.direction] ?? t.direction}
+                            Bloco {t.blockNumber} · {DIR_LABEL[t.direction] ?? t.direction}{t.suffix && <span className="font-mono"> · {t.suffix}</span>}
                           </p>
                         </div>
                       ))}

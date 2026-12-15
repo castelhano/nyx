@@ -12,7 +12,6 @@
 
 
 ## Alto
-[ ] Validar como adicionar sufixo (code) a uma marking (pros e contras)
 [ ] Relatorio linha (horarios corridos)
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
 [ ] Edição da escala diária

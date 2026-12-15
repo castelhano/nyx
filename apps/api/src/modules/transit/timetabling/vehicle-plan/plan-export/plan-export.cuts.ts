@@ -19,6 +19,8 @@ export interface TrechoTrip {
   dep:       number
   arr:       number
   origin:    CodeRef
+  // the suffixes of the trip's markings, in order, without repeats
+  suffixes:  string[]
 }
 
 export interface Span {

@@ -69,6 +69,11 @@ function buildTable(segment: Segment, name: string, issues: ExportIssue[], depot
   for (const it of segment.items) {
     if (it.kind === 'trip') {
       const otherLine = it.trip.lineId !== ctx.rootLineId
+      // SUFIXO takes one code — the first marking's
+      const { suffixes } = it.trip
+      if (suffixes.length > 1) {
+        issues.push({ code: 'SUFFIX_AMBIGUOUS', message: `Viagem das ${hhmm(it.trip.dep)} com mais de um sufixo (${suffixes.join(', ')}) — usado ${suffixes[0]}` })
+      }
       rows.push(withFallback<ExportRow>({
         kind:   'TRIP',
         fields: {
@@ -79,6 +84,7 @@ function buildTable(segment: Segment, name: string, issues: ExportIssue[], depot
           COD_ATIVIDADE:   ACTIVITY.trip,
           COD_LOCALIDADE:  it.origin.code,
           COD_LINHA:       otherLine ? it.trip.line.code : '',
+          SUFIXO:          suffixes[0] ?? '',
         },
       }, [
         ['COD_LOCALIDADE', it.origin.fallback],

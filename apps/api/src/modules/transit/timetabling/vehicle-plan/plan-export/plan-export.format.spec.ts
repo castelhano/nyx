@@ -3,12 +3,12 @@ import { EXPORT_LAYOUTS, formatExport, validateExport, layoutPositions, type Exp
 
 const def = EXPORT_LAYOUTS.GLOBUS
 
-// lines produced by the legacy flow/oso_export script on importacaoV6.xlsx
+// lines produced by the legacy flow/oso_export script on importacaoV6.xlsx, plus a blank SUFIXO
 const SAMPLE = [
   '410U07  01A  105:0013:490000510504:38I1005:0005:2101000020    ',
   '410U07  01C  215:3523:3200002005     I1015:3516:1701000020    ',
   '410U07  02A  105:2011:310000510504:50I1005:2005:4501000057A22B',
-]
+].map(l => l + ' '.repeat(8))
 
 function preview(): ExportPreview {
   const row = (SENTIDO: string, COD_VIAGENS: string, HORARIO_SAIDA: string, HORARIO_CHEGADA: string, COD_ATIVIDADE: string, COD_LOCALIDADE: string, COD_LINHA = '') =>
@@ -45,9 +45,9 @@ describe('formatExport (Globus)', () => {
     expect(formatExport(def, preview())).toBe(SAMPLE.join('\r\n'))
   })
 
-  it('lays out 62 chars per line', () => {
+  it('lays out 70 chars per line', () => {
     const last = def.layout.at(-1)!
-    expect(layoutPositions(def.layout).at(-1)! + last.size - 1).toBe(62)
+    expect(layoutPositions(def.layout).at(-1)! + last.size - 1).toBe(70)
   })
 })
 

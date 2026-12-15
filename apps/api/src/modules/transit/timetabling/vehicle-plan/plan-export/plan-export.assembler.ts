@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common'
-import { resolveExternalCode, type ExportIssue, type ExternalSystem } from '@nyx/schemas'
+import { resolveExternalCode, type ExportIssue, type ExternalSystem, type TripMarking } from '@nyx/schemas'
 import { PrismaService } from '../../../../../prisma/prisma.service'
 import { hhmm, type CodeRef, type Relief, type Trecho, type TrechoEnd, type TrechoGap, type TrechoTrip } from './plan-export.cuts'
 
@@ -62,7 +62,7 @@ async function loadScope(prisma: PrismaService, vehiclePlanId: string, lineIds: 
         select: {
           trip: {
             select: {
-              id: true, departureMinutes: true, arrivalMinutes: true,
+              id: true, departureMinutes: true, arrivalMinutes: true, markings: true,
               route: { select: { lineId: true, direction: true, originLocality: { select: localitySelect } } },
             },
           },
@@ -267,6 +267,7 @@ function buildTrecho(
     dep:       t.departureMinutes,
     arr:       t.arrivalMinutes,
     origin:    codeOf(t.route.originLocality),
+    suffixes:  [...new Set(((t.markings ?? []) as TripMarking[]).flatMap(m => m.suffix ?? []))],
   })
 
   const gaps: TrechoGap[] = range.slice(0, -1).map((_, j) => {

@@ -1,7 +1,8 @@
 import type { ExportLayoutDef } from '../plan-export.types'
+import { TRIP_MARKING_SUFFIX_MAX, TRIP_MARKING_SUFFIX_PATTERN } from '../../trip-marking.schema'
 
-// Globus "importação de programação" — fixed-width TXT, 62 chars per line, CRLF. Same layout
-// as the legacy flow/oso_export script's settings.layout.
+// Globus "importação de programação" — fixed-width TXT, 70 chars per line, CRLF. The first
+// 62 are the legacy flow/oso_export script's settings.layout; SUFIXO was added at the end.
 export const GLOBUS_LAYOUT_DEF: ExportLayoutDef = {
   layout: [
     { field: 'COD_PROGRAMAÇÃO', label: 'Programação', size: 8, pad: ' ', align: 'L', level: 'program', required: true },
@@ -19,6 +20,7 @@ export const GLOBUS_LAYOUT_DEF: ExportLayoutDef = {
     { field: 'COD_ATIVIDADE',   label: 'Atividade',   size: 2, pad: '0', align: 'R', level: 'row',     required: true, editable: true },
     { field: 'COD_LOCALIDADE',  label: 'Local',       size: 6, pad: '0', align: 'R', level: 'row',     editable: true },
     { field: 'COD_LINHA',       label: 'Linha',       size: 4, pad: ' ', align: 'R', level: 'row',     editable: true },
+    { field: 'SUFIXO',          label: 'Sufixo',      size: TRIP_MARKING_SUFFIX_MAX, pad: ' ', align: 'L', level: 'row', editable: true, pattern: TRIP_MARKING_SUFFIX_PATTERN },
   ],
   availableFields: [
     'COD_PROGRAMAÇÃO', 'SERVICO_TAB', 'TURNO', 'INICIO_SERVICO', 'FIM_SERVICO', 'COD_LOCAL_MOT',

@@ -21,6 +21,7 @@ import { TagInput } from '@/components/ui/tag-input'
 import { ColorPicker } from '@/components/ui/color-picker'
 import { AutoBreadcrumb } from '@/core/AutoBreadcrumb'
 import { KeyHint } from '@/core/FieldRenderer'
+import { MarkingSuffixInput } from '../../marking-suffix-input'
 import { usePageGuard } from '@/core/usePageGuard'
 import { useRecordQuery } from '@/core/useRecordQuery'
 import { useTopbarActions, type TopbarStatus } from '@/components/layout/topbar-actions-context'
@@ -588,7 +589,7 @@ export default function LineScheduleDetailPage() {
   }
 
   // A marking is identified by its legendText (the OSO export merges legends by it, and the
-  // Gantt's TripDetailsModal sweeps by it too) — so a style change or a rename applies to
+  // Gantt's TripDetailsModal sweeps by it too) — so a style or suffix change or a rename applies to
   // every departure of the draft carrying `fromText`, whatever its route. Removing one
   // stays local to the focused departure.
   function replicateMarking(fromText: string, next: TripMarking) {
@@ -1270,7 +1271,7 @@ export default function LineScheduleDetailPage() {
                               <Icons.X className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <div className="flex items-start gap-2 mt-2 mb-1">
+                          <div className="flex flex-wrap items-center gap-2 mt-2 mb-1">
                             <Select
                               size="sm"
                               className="text-[11px] w-30"
@@ -1283,7 +1284,9 @@ export default function LineScheduleDetailPage() {
                               <option value="">Estilo</option>
                               {FONT_STYLE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                             </Select>
+                            <MarkingSuffixInput className="flex-1 min-w-0 self-stretch text-[11px]" value={m.suffix} onChange={suffix => patchPendingNew({ markings: (pendingNew.markings ?? []).map((mm, i) => i === idx ? { ...mm, suffix } : mm) })} />
                             <ColorPicker
+                              className="w-full"
                               value={m.bgColor ? BG_COLOR_OPTIONS.find(o => o.value === m.bgColor)!.hex : null}
                               onChange={hex => {
                                 const bgColor = hex ? BG_COLOR_OPTIONS.find(o => o.hex === hex)!.value : undefined
@@ -1465,7 +1468,7 @@ export default function LineScheduleDetailPage() {
                               <Icons.X className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          <div className="flex items-start gap-2 mt-2 mb-1">
+                          <div className="flex flex-wrap items-center gap-2 mt-2 mb-1">
                             <Select
                               size="sm"
                               className="text-[11px] w-30"
@@ -1478,7 +1481,9 @@ export default function LineScheduleDetailPage() {
                               <option value="">Estilo</option>
                               {FONT_STYLE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                             </Select>
+                            <MarkingSuffixInput className="flex-1 min-w-0 self-stretch text-[11px]" value={m.suffix} onChange={suffix => replicateMarking(m.legendText, { ...m, suffix })} />
                             <ColorPicker
+                              className="w-full"
                               value={m.bgColor ? BG_COLOR_OPTIONS.find(o => o.value === m.bgColor)!.hex : null}
                               onChange={hex => {
                                 const bgColor = hex ? BG_COLOR_OPTIONS.find(o => o.hex === hex)!.value : undefined
@@ -1490,7 +1495,7 @@ export default function LineScheduleDetailPage() {
                             />
                           </div>
                           {others > 0 && (
-                            <p className="text-[10px] text-muted-foreground" title="Estilo e texto são replicados em todas as partidas com esta marcação">
+                            <p className="text-[10px] text-muted-foreground" title="Estilo, sufixo e texto são replicados em todas as partidas com esta marcação">
                               também em {others} partida{others === 1 ? '' : 's'}
                             </p>
                           )}
