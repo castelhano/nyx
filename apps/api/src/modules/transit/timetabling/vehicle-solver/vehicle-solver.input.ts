@@ -67,7 +67,7 @@ export async function loadVehicleSolverInput(
     }),
     prisma.travelTimeMatrix.findMany({ select: { originId: true, destinationId: true, baseMinutes: true, speedRatio: true, distanceKm: true } }),
     prisma.transitLocality.findMany({ where: { isDepot: true }, select: { id: true, depot: true } }),
-    prisma.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true } }),
+    prisma.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true, allowsMealBreak: true } }),
     prisma.routeLocality.findMany({ where: { allowsLineChange: false, localityId: { not: null } }, select: { routeId: true, localityId: true } }),
     general.defaultIntervalTypeId
       ? prisma.intervalType.findUnique({ where: { id: general.defaultIntervalTypeId }, select: { minMinutes: true, maxMinutes: true } })
@@ -111,6 +111,10 @@ export async function loadVehicleSolverInput(
   }))
 
   const standPoints = new Set(standRows.map(r => `${r.routeId}:${r.localityId}`))
+  // where the crew may leave the vehicle: such a point of the route, or a depot (vehicleStandRule)
+  const leavePoints = new Set(standRows.filter(r => r.allowsMealBreak).map(r => `${r.routeId}:${r.localityId}`))
+  const depotIds    = new Set(depots.map(d => d.id))
+  const mayLeave    = (routeId: string, localityId: string) => depotIds.has(localityId) || leavePoints.has(`${routeId}:${localityId}`)
   const noLineChange = new Set(noLineChangeRows.map(r => `${r.routeId}:${r.localityId}`))
   const free: SolverTrip[] = tripRows.filter(t => !lockedTripIds.has(t.id)).map(t => {
     const vt = lineVehicleTypesSchema.safeParse(t.route.line.vehicleTypes ?? {})
@@ -123,6 +127,8 @@ export async function loadVehicleSolverInput(
       preferred: lineTypes.preferred,
       standAtOrigin: standPoints.has(`${t.routeId}:${t.route.originLocalityId}`),
       standAtDest:   standPoints.has(`${t.routeId}:${t.route.destinationLocalityId}`),
+      leaveAtOrigin: mayLeave(t.routeId, t.route.originLocalityId),
+      leaveAtDest:   mayLeave(t.routeId, t.route.destinationLocalityId),
       lineChangeAtDest: !noLineChange.has(`${t.routeId}:${t.route.destinationLocalityId}`),
     }
   })
@@ -249,6 +255,7 @@ function bundleUnits(
       allowed,
       preferred: trips.find(t => t.preferred)?.preferred ?? null,
       standAtDest: last.standAtDest,
+      leaveAtDest: last.leaveAtDest,
       lineChangeAtDest: last.lineChangeAtDest,
       bundle: {
         trips: trips.map(t => ({ id: t.id, lineId: t.lineId, lineCode: t.lineCode, origin: t.origin, dest: t.dest, dep: t.dep, arr: t.arr, direction: t.direction, line: t.line, homeDepot: t.homeDepot })),

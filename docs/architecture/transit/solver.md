@@ -67,8 +67,9 @@ VehiclePlan.settings ?? Settings(transit.planning, Scope) ?? global
 | Depot operators and capacity | `TransitLocality.depot` — `{ operators: branchId[], capacity: [{ vehicleType \| null, max }] }` | which operators may use a depot; physical limits (total and per type), counting locked blocks |
 | Line vehicle types | `TransitLine.vehicleTypes` — `{ allowed: VehicleType[], preferred }` | `allowed` is a hard rule (empty = any); `preferred` scores |
 | Trip required type | `TransitTrip.requiredVehicleType` | hard rule, overrides the line |
-| Stand points | `RouteLocality.allowsVehicleStand` ("Permite parada (carro)" on the route's point, default off) | where a vehicle may wait longer than `maxNoStandWaitMinutes`, and stand in an interval |
-| Default interval type | general `defaultIntervalTypeId` | its `minMinutes` (else 120): a wait this long or longer is an interval (placed where the vehicle may stand) |
+| Stand points | `RouteLocality.allowsVehicleStand` ("Permite parada (carro)" on the route's point, default off) | where a vehicle may wait longer than `maxNoStandWaitMinutes`, its crew with it |
+| Leave points | `RouteLocality.allowsMealBreak` ("Refeição / deixar carro") on a stand point, and every depot | where the crew may leave the vehicle — the only places an interval goes |
+| Default interval type | general `defaultIntervalTypeId` | its `minMinutes` (else 120): a wait this long or longer is an interval where the vehicle may be left, else it goes back to the depot |
 | Matrix | `TravelTimeMatrix` (minutes = round(base × speedRatio), as the plan editor) | deadruns, reachability |
 | Same place | general `sameLocalityMaxKm` (default 0.3; 0 turns it off) | two localities this close by the matrix are one place — e.g. two platforms of a terminal |
 | Line cycle | `TransitLine.metrics.windows` (day type, else U; the trip's direction) | the turnaround after a trip, when shorter than `minLayoverMinutes` |
@@ -96,10 +97,11 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Capacity | blocks per depot, total and per type ≤ `max` |
 | Span | a block never spans beyond `maxBlockDurationMinutes` (planning setting, optional — off by default: the crew's limits are the crew settings'; on, for a depot window or a vehicle's range) — the construction cuts its chains there, and every improvement move is checked on its new blocks (`VehicleImprover.stage`) |
 | Stand | a wait longer than `maxNoStandWaitMinutes` (planning setting, default 10; never below the link's own layover — `minLayoverMinutes` or the line's turnaround) stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
+| Leave | a wait of the default interval type's min or more stays as an interval only where the crew may leave the vehicle (leave points, at either end); on any other stand point it goes back to the depot and out again — with no time for that round trip it stays, its crew with it, without an interval |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
 
-The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag two of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a wait longer than `maxNoStandWaitMinutes` (never below `minLayoverMinutes`) where no route lets the vehicle stand. The line schedule generator and the goal generation follow the same limit. The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
+The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag three of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a wait longer than `maxNoStandWaitMinutes` (never below `minLayoverMinutes`) where no route lets the vehicle stand — and **STAND_UNATTENDED** — a wait (an interval over it or not) that should have gone to the depot by the Leave rule and had time to. The line schedule generator, the goal generation and "Finalizar Plano" (q+w+g) decide by the same function (`standDecision`). The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
 
 ### Materialization
 
@@ -108,11 +110,12 @@ Same conventions as the import's normalization (1 min between a trip and its dea
 ```
 ACCESS        depot → first.origin      arrives first.dep − 1
 between trips wait > maxNoStandWaitMinutes and neither point allows standing:
+              or it reaches the default interval's min, neither point allows leaving it and it fits:
                 RETURN prev.dest → depot (prev.arr + 1), ACCESS depot → cur.origin (arrives cur.dep − 1)
               otherwise, when not the same place, a DISPLACEMENT — right away (waits at cur.origin), or
                 at the end, right before cur, when only the arrival allows standing (waits at
                 prev.dest — however short the wait) — and an interval over the stop when it reaches
-                the threshold. Through a displacement the wait counts the minute between it and the
+                the threshold, where the vehicle may be left. Through a displacement the wait counts the minute between it and the
                 trip waiting on it, as the plan's check measures it (STAND_NOT_ALLOWED)
 RETURN        last.dest → depot          leaves last.arr + 1
 ```

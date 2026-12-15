@@ -69,16 +69,17 @@ export const routeLocalitySchema = withMeta(
     }),
 
     // the crew may take the meal break here on this route — a meal BREAK elsewhere is
-    // flagged (DutyIssue MEAL_LOCATION) and the crew solver only places meals here
+    // flagged (DutyIssue MEAL_LOCATION) and the crew solver only places meals here.
+    // On a stand point it also says the crew may leave the vehicle there (StandRule, block-validation.ts)
     allowsMealBreak: z.boolean().default(false).meta({
-      label:          'Permite Refeição',
+      label:          'Refeição / Deixar Carro',
       widget:         'switch',
       listVisibility: 'hidden',
       filter:         true,
     }),
 
-    // a vehicle may stand here (interval) after arriving on this route — elsewhere a stop
-    // longer than a turnaround goes back to the depot (vehicle solver, schedule generator)
+    // a vehicle may wait here, its crew with it, after arriving on this route — elsewhere a stop
+    // longer than maxNoStandWaitMinutes goes back to the depot. An interval also needs allowsMealBreak
     allowsVehicleStand: z.boolean().default(false).meta({
       label:          'Permite Parada (carro)',
       widget:         'switch',

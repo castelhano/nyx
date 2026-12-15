@@ -299,7 +299,7 @@ function StopFlagsRow({ flags, onChange, disabled }: { flags: StopFlags; onChang
   return (
     <div className="flex items-center gap-6">
       <SwitchRow label="T turno" checked={flags.allowsCrewChange} onToggle={() => onChange({ ...flags, allowsCrewChange: !flags.allowsCrewChange })} disabled={disabled} />
-      <SwitchRow label="Refeição"    checked={flags.allowsMealBreak}  onToggle={() => onChange({ ...flags, allowsMealBreak: !flags.allowsMealBreak })}   disabled={disabled} />
+      <SwitchRow label="Refeição / deixar carro" checked={flags.allowsMealBreak}  onToggle={() => onChange({ ...flags, allowsMealBreak: !flags.allowsMealBreak })}   disabled={disabled} />
       <SwitchRow label="Intervalo" checked={flags.allowsVehicleStand} onToggle={() => onChange({ ...flags, allowsVehicleStand: !flags.allowsVehicleStand })} disabled={disabled} />
     </div>
   )

@@ -6,6 +6,7 @@ import type { Direction, GenAnchor, GenWindow, GeneratedBlock, GeneratedRound } 
 import { totalCycleMinutes } from '../line-generator/line-generator'
 import type { PendingAddEntryDto, VehiclePlanDiff } from '../vehicle-plan-diff.schema'
 import type { GoalBand } from './goal-analysis'
+import { standDecision, type StandRule } from '../block-validation'
 import { splitBandFleet, integerHeadwayCycle, bandMinutes, GOAL_NO_BRANCH } from './goal-analysis'
 
 /** The window with its round trip moved to `cycle` minutes — the difference goes to the stops at
@@ -279,9 +280,8 @@ export interface GoalLineAddsInput {
   localityName:  (id: string) => string
   // TravelTimeMatrix minutes (round(base × speedRatio)) — undefined when the pair isn't mapped
   travel:        (from: string, to: string) => number | undefined
-  // a stop longer than this stays only where the vehicle may stand (vehicleStandRule)
-  maxWaitMinutes: number
-  standAllowed:  (routeId: string, localityId: string) => boolean
+  // where the vehicle may wait and where it may be left (vehicleStandRule)
+  stand:         StandRule
   // the general default interval type — an interval over a stop within its min..max
   intervalType:  { id: string; minMinutes: number | null; maxMinutes: number | null } | null
   depotIds:      string[]
@@ -296,8 +296,8 @@ export interface GoalLineAdds {
 
 /** The block's first trip carries the access from its depot and the last one the return. A stop
  *  between rounds — from the arrival to the next departure, as the block issues measure it
- *  (STAND_NOT_ALLOWED) — stays where the vehicle may stand (an interval over it when it fits the
- *  default type), else the vehicle recolhe and leaves again, as the solver materializes it: a
+ *  (standDecision) — stays where the vehicle may wait that long (an interval over it where it may
+ *  be left, when it fits the default type), else the vehicle recolhe and leaves again, as the solver materializes it: a
  *  RETURN on the trip before (1 min after its arrival) and an ACCESS on the trip after (arriving
  *  1 min before its departure) — at the block's own depot when the round trip fits the stop, else
  *  the route's home depot or the nearest one that fits. */
@@ -377,15 +377,15 @@ export function buildGoalLineAdds(input: GoalLineAddsInput): GoalLineAdds {
       if (!fromRoute || !toRoute) continue
       const fromLoc = fromRoute.destinationLocalityId, toLoc = toRoute.originLocalityId
 
-      const canStand = gapEnd - gapStart <= input.maxWaitMinutes
-        || input.standAllowed(fromRoute.routeId, fromLoc)
-        || input.standAllowed(toRoute.routeId, toLoc)
-      if (canStand) { interval(gapStart, gapEnd); continue }
+      const decision = standDecision(input.stand, gapEnd - gapStart, { routeId: fromRoute.routeId, localityId: fromLoc }, { routeId: toRoute.routeId, localityId: toLoc })
+      if (decision === 'INTERVAL') interval(gapStart, gapEnd)
+      if (decision !== 'RETURN') continue
 
       const depot = nearestDepot(depotId, fromRoute.homeDepotId, fromLoc, toLoc, gapEnd - gapStart)
       if (!depot || !prevEntry || !nextEntry) {
-        warnings.add('Parada em ponto sem permissão e sem garagem que caiba no intervalo — mantido aguardando no ponto')
-        interval(gapStart, gapEnd)
+        if (!input.stand.allowed(fromRoute.routeId, fromLoc) && !input.stand.allowed(toRoute.routeId, toLoc)) {
+          warnings.add('Parada em ponto sem permissão e sem garagem que caiba no intervalo — mantido aguardando no ponto')
+        }
         continue
       }
       prevEntry.return = { localityId: depot.depotId, travelMinutes: depot.go }

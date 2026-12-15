@@ -18,6 +18,7 @@ export const VEHICLE_BLOCK_ISSUE_CODES = [
   'LONG_STAND',            // stands still longer than the default interval type's max, no interval
   'DEADRUN_TOO_SHORT',     // a deadrun faster than the travel matrix allows
   'STAND_NOT_ALLOWED',     // waits longer than maxNoStandWaitMinutes where the vehicle may not stand
+  'STAND_UNATTENDED',      // a stand of the default interval's min or more where the vehicle can't be left, with time to go to the depot
   'OVERLAP',               // two events at the same time
   'BUNDLE_BROKEN',         // a trip group split across blocks, or another trip between its trips
   'LINE_NOT_OPERATED',     // a trip of a line the block's empresa doesn't operate (LineOperator)
@@ -36,6 +37,7 @@ export const VEHICLE_BLOCK_ISSUE_LABEL: Record<VehicleBlockIssueCode, string> = 
   LONG_STAND:            'Parado além do intervalo máximo, sem intervalo lançado',
   DEADRUN_TOO_SHORT:     'Ocioso mais rápido que a matriz de tempos',
   STAND_NOT_ALLOWED:     'Parado em ponto que não permite estacionar',
+  STAND_UNATTENDED:      'Parada longa em ponto onde o carro não pode ser deixado',
   OVERLAP:               'Eventos sobrepostos',
   BUNDLE_BROKEN:         'Grupo de viagens dividido ou intercalado',
   LINE_NOT_OPERATED:     'Viagem de linha não operada pela empresa do carro',
@@ -50,9 +52,9 @@ export const isVehicleBlockIssuePending = (issue: { code: VehicleBlockIssueCode 
 
 export const vehicleBlockIssueSchema = z.object({
   code:    z.enum(VEHICLE_BLOCK_ISSUE_CODES),
-  // when it happens: the event it points at, or the stand's start (LONG_STAND, STAND_NOT_ALLOWED)
+  // when it happens: the event it points at, or the stand's start (LONG_STAND, STAND_NOT_ALLOWED, STAND_UNATTENDED)
   minutes: z.number(),
-  // stand length (LONG_STAND, STAND_NOT_ALLOWED), minutes missing (DEADRUN_TOO_SHORT)
+  // stand length (LONG_STAND, STAND_NOT_ALLOWED, STAND_UNATTENDED), minutes missing (DEADRUN_TOO_SHORT)
   value:   z.number().optional(),
 })
 export type VehicleBlockIssue = z.infer<typeof vehicleBlockIssueSchema>
@@ -65,6 +67,30 @@ const duration = (m: number) => `${Math.floor(m / 60)}h${String(m % 60).padStart
 export function vehicleBlockIssueText(issue: VehicleBlockIssue): string {
   const value = issue.value == null ? '' : issue.code === 'DEADRUN_TOO_SHORT' ? ` (faltam ${issue.value} min)` : ` (${duration(issue.value)})`
   return `${clock(issue.minutes)} — ${VEHICLE_BLOCK_ISSUE_LABEL[issue.code]}${value}`
+}
+
+// Where a vehicle may wait between two trips, by the route points it arrives at / leaves from:
+//  - up to maxMinutes (planning maxNoStandWaitMinutes, never below minLayoverMinutes): anywhere;
+//  - longer: only where it may stand (RouteLocality.allowsVehicleStand), its crew with it;
+//  - longMinutes or more (the default IntervalType's min — null: no such limit): only where the
+//    crew may leave it (allowsMealBreak on a stand point, or a depot) — there it's an interval
+export interface StandRule {
+  maxMinutes:   number
+  longMinutes:  number | null
+  allowed:      (routeId: string, localityId: string) => boolean
+  leaveAllowed: (routeId: string, localityId: string) => boolean
+}
+export type StandPoint = { routeId: string; localityId: string } | null
+
+// WAIT: stays there, its crew with it (no interval); INTERVAL: may be left there; RETURN: goes
+// back to the depot. `from` / `to`: the arriving trip's destination, the next trip's origin
+export function standDecision(rule: StandRule, wait: number, from: StandPoint, to: StandPoint): 'WAIT' | 'INTERVAL' | 'RETURN' {
+  const any = (may: StandRule['allowed']) => [from, to].some(p => !!p && may(p.routeId, p.localityId))
+  if (any(rule.leaveAllowed)) return 'INTERVAL'
+  if (wait <= rule.maxMinutes) return 'WAIT'
+  if (!any(rule.allowed)) return 'RETURN'
+  if (rule.longMinutes == null) return 'INTERVAL'
+  return wait >= rule.longMinutes ? 'RETURN' : 'WAIT'
 }
 
 export interface BlockValidationInput {
@@ -84,17 +110,14 @@ export interface BlockValidationInput {
   // minutes between two localities in the travel matrix, rounded as the plan editor builds its
   // deadruns — absent skips DEADRUN_TOO_SHORT
   travelMinutes?: (originId: string, destinationId: string) => number | undefined
-  // a stop longer than maxMinutes (planning maxNoStandWaitMinutes, never below minLayoverMinutes)
-  // stays only where the vehicle may stand: the arriving trip's destination point or the next
-  // trip's origin point (RouteLocality.allowsVehicleStand) — the vehicle solver's rule; absent
-  // skips STAND_NOT_ALLOWED
-  stand?: { maxMinutes: number; allowed: (routeId: string, localityId: string) => boolean }
+  // the vehicle solver's rule too; absent skips STAND_NOT_ALLOWED and STAND_UNATTENDED
+  stand?: StandRule
   // two localities that count as one place (general sameLocalityMaxKm) — going on from one to the
   // other without a deadrun isn't a LOCATION_JUMP; absent: only the same locality
   samePlace?: (from: string, to: string) => boolean
 }
 
-type Move = { kind: string; departureMinutes: number; arrivalMinutes: number; originLocalityId: string; destinationLocalityId: string; routeId?: string }
+type Move = { kind: string; departureMinutes: number; arrivalMinutes: number; originLocalityId: string; destinationLocalityId: string; routeId?: string; bundleId?: string | null }
 
 export function validateBlock(input: BlockValidationInput): VehicleBlockIssue[] {
   const issues: VehicleBlockIssue[] = []
@@ -147,6 +170,16 @@ export function validateBlock(input: BlockValidationInput): VehicleBlockIssue[] 
       const allowed = (prev.kind === 'TRIP' && !!prev.routeId && input.stand.allowed(prev.routeId, prev.destinationLocalityId))
         || (cur.kind === 'TRIP' && !!cur.routeId && input.stand.allowed(cur.routeId, cur.originLocalityId))
       if (!allowed) issues.push({ code: 'STAND_NOT_ALLOWED', minutes: prev.arrivalMinutes, value: stand })
+      // with no time to go to the depot and back (1 min next to each trip) it stays, unflagged; a
+      // trip group's inside is the planner's
+      else if (prev.kind === 'TRIP' && cur.kind === 'TRIP' && prev.routeId && cur.routeId && !(prev.bundleId && prev.bundleId === cur.bundleId)) {
+        const toDepot = input.travelMinutes?.(prev.destinationLocalityId, input.depotId)
+        const back    = input.travelMinutes?.(input.depotId, cur.originLocalityId)
+        const decision = standDecision(input.stand, stand, { routeId: prev.routeId, localityId: prev.destinationLocalityId }, { routeId: cur.routeId, localityId: cur.originLocalityId })
+        if (decision === 'RETURN' && toDepot != null && back != null && toDepot + back + 2 <= stand) {
+          issues.push({ code: 'STAND_UNATTENDED', minutes: prev.arrivalMinutes, value: stand })
+        }
+      }
     }
   }
   if (input.lineOperators && input.branchId) {

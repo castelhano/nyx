@@ -240,7 +240,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       planLineOperators(db, planId),
       samePlaceRule(db, this.generalConfig),
     ])
-    const stand = await vehicleStandRule(db, planningCfg)
+    const stand = await vehicleStandRule(db, this.generalConfig, planningCfg)
 
     if (!plan) return
     // a plan that already ended keeps the summary it ran with — recalculating would re-read

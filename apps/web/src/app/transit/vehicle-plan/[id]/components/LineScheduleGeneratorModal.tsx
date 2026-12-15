@@ -24,7 +24,7 @@ import {
   seedLineWindows, lineVehicleCapacity, planningSettingsSchema,
   type LineGenMetrics, type LineVehicleTypes, type PlanningSettings, type VehicleTypeValue,
   type GenWindow, type Direction, type ToleranceLevel, type GeneratedBlock, type GeneratedLeg, type GenAnchor,
-  type LineMetrics,
+  standDecision, type LineMetrics, type StandRule,
 } from '@nyx/schemas'
 import { useLineServiceRequirements } from '../../../use-line-service-requirements'
 import {
@@ -79,9 +79,9 @@ interface RouteLocalityRecord {
   sequence:     number
   deltaMinutes: number | null
   deltaKm:      number | null
-  // the vehicle may stand here (interval) — elsewhere a stop of the interval type's min or more
-  // goes back to the depot
+  // where the vehicle may wait, and where its crew may leave it — see StandRule (block-validation.ts)
   allowsVehicleStand: boolean
+  allowsMealBreak:    boolean
 }
 
 interface LocalityRecord {
@@ -424,13 +424,32 @@ export function LineScheduleGeneratorModal({
       },
     })),
   })
-  const standPoints = useMemo(() => {
-    const set = new Set<string>()
+  const { data: generalSettings } = useQuery<{ defaultIntervalTypeId?: string | null }>({
+    queryKey: ['transit', 'settings', 'general'],
+    queryFn:  async () => {
+      const res = await apiFetch('/transit/settings/general')
+      if (!res.ok) return {}
+      return res.json()
+    },
+    staleTime: 300_000,
+  })
+  const standRule = useMemo<StandRule>(() => {
+    const allowed = new Set<string>(), leave = new Set<string>()
     standQueries.forEach((q, i) => {
-      for (const rl of q.data ?? []) if (rl.allowsVehicleStand && rl.localityId) set.add(`${standRouteIds[i]}:${rl.localityId}`)
+      for (const rl of q.data ?? []) {
+        if (!rl.allowsVehicleStand || !rl.localityId) continue
+        allowed.add(`${standRouteIds[i]}:${rl.localityId}`)
+        if (rl.allowsMealBreak) leave.add(`${standRouteIds[i]}:${rl.localityId}`)
+      }
     })
-    return set
-  }, [standQueries, standRouteIds])
+    const depotIds = new Set(depots.map(d => d.id))
+    return {
+      maxMinutes:   maxNoStandWait,
+      longMinutes:  intervalTypes.find(t => t.id === generalSettings?.defaultIntervalTypeId)?.minMinutes || null,
+      allowed:      (routeId, localityId) => allowed.has(`${routeId}:${localityId}`),
+      leaveAllowed: (routeId, localityId) => depotIds.has(localityId) || leave.has(`${routeId}:${localityId}`),
+    }
+  }, [standQueries, standRouteIds, depots, maxNoStandWait, intervalTypes, generalSettings])
 
   // per line, per direction — the ordered leg list used by 4.1/4.2
   const legsByLineDirection = useMemo(() => {
@@ -1360,9 +1379,8 @@ export function LineScheduleGeneratorModal({
             if (i === 0) anchorTempId = tempId
           }
 
-          // Fase 3.4 — gaps within the block: a wait up to maxNoStandWaitMinutes stays; a longer
-          // stop stays only where the vehicle may stand (the arrival point or the next
-          // departure's), else it goes back to the depot.
+          // Fase 3.4 — gaps within the block: the vehicle stays where it may wait that long (an
+          // interval where it may be left — standDecision), else it goes back to the depot.
           if (anchorTempId) {
             for (let r = 0; r < block.rounds.length - 1; r++) {
               const prevRound = block.rounds[r]
@@ -1374,23 +1392,19 @@ export function LineScheduleGeneratorModal({
               const lastLeg   = prevRound.legs[prevRound.legs.length - 1]
               const { destinationLocalityId: fromLocalityId, route: fromRoute } = legEndpoints(lastLeg)
               const { originLocalityId: toLocalityId, route: toRoute } = legEndpoints(nextRound.legs[0])
-              const canStand = gapEnd - gapStart <= maxNoStandWait
-                || standPoints.has(`${fromRoute.routeId}:${fromLocalityId}`)
-                || standPoints.has(`${toRoute.routeId}:${toLocalityId}`)
-
-              if (canStand) {
-                maybeInsertBreak(gapStart, gapEnd, anchorTempId)
-                continue
-              }
+              const decision = standDecision(standRule, gapEnd - gapStart,
+                { routeId: fromRoute.routeId, localityId: fromLocalityId }, { routeId: toRoute.routeId, localityId: toLocalityId })
+              if (decision === 'INTERVAL') maybeInsertBreak(gapStart, gapEnd, anchorTempId)
+              if (decision !== 'RETURN') continue
 
               const resolved = await resolveNearestDepot(fromRoute.homeDepotId, fromLocalityId, toLocalityId, gapEnd - gapStart, depots)
 
               if (!resolved) {
-                if (!noDepotWarned) {
+                const mayWait = standRule.allowed(fromRoute.routeId, fromLocalityId) || standRule.allowed(toRoute.routeId, toLocalityId)
+                if (!mayWait && !noDepotWarned) {
                   noDepotWarned = true
                   generalWarnings.add('Parada em ponto sem permissão de parada e sem depósito que caiba no intervalo — mantido aguardando no ponto')
                 }
-                maybeInsertBreak(gapStart, gapEnd, anchorTempId)
                 continue
               }
 

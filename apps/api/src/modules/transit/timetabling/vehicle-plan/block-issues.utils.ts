@@ -1,4 +1,4 @@
-import { validateBlock, type BlockValidationInput, type PlanningSettings, type VehicleBlockIssue } from '@nyx/schemas'
+import { validateBlock, type StandRule, type BlockValidationInput, type PlanningSettings, type VehicleBlockIssue } from '@nyx/schemas'
 import type { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 
 // VehicleBlock.issues (packages/schemas/transit/block-validation.ts) — computed by
@@ -13,16 +13,25 @@ export async function defaultIntervalMaxMinutes(db: any, generalConfig: TransitG
   return type?.maxMinutes ?? null
 }
 
-// STAND_NOT_ALLOWED: a wait longer than the planning maxNoStandWaitMinutes (never below
-// minLayoverMinutes) only where a route lets the vehicle stand (RouteLocality.allowsVehicleStand)
+// where a vehicle may wait and where its crew may leave it — see StandRule (block-validation.ts)
 export async function vehicleStandRule(
-  db: any, settings: Pick<PlanningSettings, 'maxNoStandWaitMinutes' | 'minLayoverMinutes'>,
-): Promise<NonNullable<BlockValidationInput['stand']>> {
-  const points = await db.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true } })
-  const allowed = new Set((points as { routeId: string; localityId: string }[]).map(p => `${p.routeId}:${p.localityId}`))
+  db: any, generalConfig: TransitGeneralConfigService, settings: Pick<PlanningSettings, 'maxNoStandWaitMinutes' | 'minLayoverMinutes'>,
+): Promise<StandRule> {
+  const { defaultIntervalTypeId } = await generalConfig.get()
+  const [points, depots, type] = await Promise.all([
+    db.routeLocality.findMany({ where: { allowsVehicleStand: true, localityId: { not: null } }, select: { routeId: true, localityId: true, allowsMealBreak: true } }),
+    db.transitLocality.findMany({ where: { isDepot: true }, select: { id: true } }),
+    defaultIntervalTypeId ? db.intervalType.findUnique({ where: { id: defaultIntervalTypeId }, select: { minMinutes: true } }) : null,
+  ])
+  const rows     = points as { routeId: string; localityId: string; allowsMealBreak: boolean }[]
+  const allowed  = new Set(rows.map(p => `${p.routeId}:${p.localityId}`))
+  const leave    = new Set(rows.filter(p => p.allowsMealBreak).map(p => `${p.routeId}:${p.localityId}`))
+  const depotIds = new Set((depots as { id: string }[]).map(d => d.id))
   return {
-    maxMinutes: Math.max(settings.maxNoStandWaitMinutes, settings.minLayoverMinutes),
-    allowed:    (routeId, localityId) => allowed.has(`${routeId}:${localityId}`),
+    maxMinutes:   Math.max(settings.maxNoStandWaitMinutes, settings.minLayoverMinutes),
+    longMinutes:  type?.minMinutes || null,
+    allowed:      (routeId, localityId) => allowed.has(`${routeId}:${localityId}`),
+    leaveAllowed: (routeId, localityId) => depotIds.has(localityId) || leave.has(`${routeId}:${localityId}`),
   }
 }
 

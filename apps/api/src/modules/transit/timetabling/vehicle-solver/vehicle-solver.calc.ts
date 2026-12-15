@@ -27,7 +27,9 @@ import { coverChains } from './vehicle-solver.cover'
 //    layover) only stays where the vehicle may stand (RouteLocality.allowsVehicleStand of the
 //    arriving trip's destination or the next trip's origin); anywhere else it goes back to the
 //    depot and out again, and with no time for that round trip the two trips can't follow each
-//    other. A stop of standThreshold or more (the default interval type's min) is an interval;
+//    other. Where it may stand it waits with its crew: from the interval's min on, the stop is an
+//    interval where the crew may leave it (leaveAtDest / leaveAtOrigin), else it goes back to the
+//    depot too — with no time for the round trip it just waits, without an interval;
 //  - a vehicle arriving where its route doesn't allow a line change (RouteLocality
 //    .allowsLineChange off — passengers stay aboard for the way back) only goes on as another
 //    line from that same place through the depot, unless the seed already has that link (a
@@ -76,6 +78,10 @@ export interface SolverTrip {
   // RouteLocality.allowsVehicleStand there
   standAtOrigin: boolean
   standAtDest:   boolean
+  // the crew may leave the vehicle there (allowsMealBreak on a stand point, or a depot) — where an
+  // interval may go
+  leaveAtOrigin: boolean
+  leaveAtDest:   boolean
   // the vehicle may go on as another line after this trip (a group: after its last trip) — the
   // route's RouteLocality.allowsLineChange at its destination
   lineChangeAtDest: boolean
@@ -431,9 +437,15 @@ export class VehicleModel {
         if (toDepot && !fromDepot) deadrun('RETURN', prev.dest, depotId, prev.arr + DEADRUN_GAP, prev.arr + DEADRUN_GAP + this.edge(prev.dest, depotId)!.minutes)
         continue
       }
-      if (viaDepot || (long && !prev.standAtDest && !cur.standAtOrigin)) {
-        const rt = this.depotRoundTrip(prev, cur, depotId)
-        if (!rt) return null
+      // as long as an interval: it may only stay where its crew may leave it — or, with no time to
+      // go to the depot and back, waits with it
+      const leaveFrom = this.input.interval?.min || Infinity
+      const asLong    = long && this.waitOf(prev, cur, stand) >= leaveFrom
+      const mayLeave  = prev.leaveAtDest || cur.leaveAtOrigin
+      const mustReturn = viaDepot || (long && !prev.standAtDest && !cur.standAtOrigin)
+      const rt = mustReturn || (asLong && !mayLeave) ? this.depotRoundTrip(prev, cur, depotId) : null
+      if (mustReturn && !rt) return null
+      if (rt) {
         deadrun('RETURN', prev.dest, depotId, prev.arr + DEADRUN_GAP, rt.retArr)
         deadrun('ACCESS', depotId, cur.origin, rt.accDep, cur.dep - DEADRUN_GAP)
         continue
@@ -445,7 +457,7 @@ export class VehicleModel {
       if (!this.samePlace(prev.dest, cur.origin)) {
         const e = this.edge(prev.dest, cur.origin)!
         const room = cur.dep - prev.arr - 2 * DEADRUN_GAP - e.minutes >= 0
-        if (!cur.standAtOrigin && (long || (prev.standAtDest && room))) {
+        if ((!cur.standAtOrigin && (long || (prev.standAtDest && room))) || (asLong && prev.leaveAtDest && !cur.leaveAtOrigin)) {
           standTo = cur.dep - DEADRUN_GAP - e.minutes
           deadrun('DISPLACEMENT', prev.dest, cur.origin, standTo, cur.dep - DEADRUN_GAP)
         } else {
@@ -455,7 +467,7 @@ export class VehicleModel {
         }
       }
       const interval = this.input.interval
-      if (interval && standTo - standFrom >= interval.min) intervals.push({ departureMinutes: standFrom, arrivalMinutes: standTo })
+      if (interval && (mayLeave || leaveFrom === Infinity) && standTo - standFrom >= interval.min) intervals.push({ departureMinutes: standFrom, arrivalMinutes: standTo })
       const wait = Math.max(0, standTo - standFrom - this.layoverOf(prev))
       idle += wait
       concentration += wait * wait

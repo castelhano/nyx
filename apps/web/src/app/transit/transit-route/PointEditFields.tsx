@@ -59,16 +59,16 @@ export function PointEditFields({ rl, isOrigin, isDestination }: Props) {
         />
         Troca de motorista
       </label>
-      <label className="flex items-center gap-2 text-xs cursor-pointer">
+      <label className="flex items-center gap-2 text-xs cursor-pointer" title="O condutor pode fazer a refeição aqui e, onde o carro pode parar, deixá-lo no ponto — sem isso, paradas a partir do mínimo do intervalo padrão recolhem à garagem">
         <input
           type="checkbox"
           className="h-3.5 w-3.5 rounded-sm border-input"
           checked={allowsMealBreak}
           onChange={(e) => setAllowsMealBreak(e.target.checked)}
         />
-        Permite refeição
+        Refeição / deixar carro
       </label>
-      <label className="flex items-center gap-2 text-xs cursor-pointer" title="O carro pode ficar parado em intervalo aqui ao chegar por este sentido — sem isso, paradas longas recolhem à garagem">
+      <label className="flex items-center gap-2 text-xs cursor-pointer" title="O carro pode esperar aqui com o condutor, ao chegar por este sentido — sem isso, esperas acima da máxima fora de ponto de parada recolhem à garagem">
         <input
           type="checkbox"
           className="h-3.5 w-3.5 rounded-sm border-input"

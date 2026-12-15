@@ -299,9 +299,10 @@ model RouteLocality {
   geometry         Json?
   allowsCrewChange Boolean          @default(false)
   // the crew may take the meal break here on this route (the same locality may allow it on
-  // one line and not on another) — see DutyIssue MEAL_LOCATION
+  // one line and not on another) — see DutyIssue MEAL_LOCATION. On a stand point it also says
+  // the crew may leave the vehicle there: an interval only goes where it may (StandRule)
   allowsMealBreak  Boolean          @default(false)
-  // a vehicle may stand here (interval) after arriving on this route — elsewhere a stop
+  // a vehicle may wait here, its crew with it, after arriving on this route — elsewhere a stop
   // longer than a turnaround (the default interval type's min) goes back to the depot.
   // Read by the vehicle solver and the schedule generator (docs/proposal/plan_vehicle_solver_v2.md)
   allowsVehicleStand Boolean        @default(false)

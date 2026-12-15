@@ -13,10 +13,11 @@ import type { PendingAddEntry, PendingAddTrip, PendingAddDeadrun, PendingAddInte
 import type { IntervalType } from '../components/AddIntervalModal'
 import type { VehiclePlanGanttData, TripConstraints, GanttBlock, GanttBlockDeadrun, GanttBlockInterval, VehicleType } from '../views/vehicles.view'
 import { findOsoPropagation, type OsoAttributePatch, type OsoPropagationLine } from '../oso-attribute-sync-logic'
-import { resolveCycleWindow, type TripMarking, type Trip } from '@nyx/schemas'
+import { resolveCycleWindow, standDecision, type StandRule, type TripMarking, type Trip } from '@nyx/schemas'
 import { createVehiclesActionSpec, canAddAccess, canAddReturn, nextTripOf } from '../views/vehicles.actions'
 import type { Selection, RowHintEntry } from '../engine/gantt.types'
 import { getTravelTime } from '../travel-time'
+import { loadStandRule } from '../stand-rule'
 
 // minutes between a trip and the deadrun next to it — the import's, the solver's and the editor's
 const DEADRUN_GAP = 1
@@ -1088,6 +1089,17 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       return
     }
 
+    const defaultIntervalType = generalSettings?.defaultIntervalTypeId
+      ? intervalTypes.find(it => it.id === generalSettings.defaultIntervalTypeId) ?? null
+      : null
+    let standRule: StandRule
+    try {
+      standRule = await loadStandRule(id, defaultIntervalType?.minMinutes || null)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao carregar as regras de parada do plano')
+      return
+    }
+
     // scope: the cars on the board as they stand with this session's pending edits (moves,
     // adds, deletes) — the server snapshot would anchor access/return on the trips a car had
     // before a move. Any trip of a selected line puts the whole car in, since
@@ -1144,8 +1156,72 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
         : await getTravelTime(tripLocality.id, c.depotId)
       return { ...c, tripLocality, travelMinutes }
     }))
-    const usable      = results.filter(r => r.travelMinutes != null)
+    const usable: (Candidate & { tripLocality: { id: string; name: string }; travelMinutes: number })[] =
+      results.flatMap(r => (r.travelMinutes != null ? [{ ...r, travelMinutes: r.travelMinutes }] : []))
     const totalFailed = results.length - usable.length + skippedNoDepot
+
+    // ── pass 2: the stops between movements, by where the vehicle may wait (standDecision) ──
+    // where it may be left: a BlockInterval, when the stop fits the default IntervalType's
+    // [min,max] (short ones are normal turnaround, long ones a likely modeling gap — left for
+    // review via AddIntervalModal). Where it can't stay that long: a RETURN and an ACCESS at its
+    // depot, or nothing when there's no time for the round trip. Parked at the depot (after a
+    // RETURN / before an ACCESS) there's no interval. Breaks staged earlier this session are
+    // already events here.
+    const intervalEntries: PendingAddInterval[] = []
+    for (const block of scopedBlocks) {
+      const depotId = block.id.startsWith('pending:') ? fallbackDepotId : block.depotId
+      type Stop = { departureMinutes: number; arrivalMinutes: number; type: string; bt?: Candidate['bt'] }
+      const events: Stop[] = [
+        ...block.blockTrips.map(bt => ({ type: 'TRIP', bt, departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes })),
+        ...block.blockDeadruns.map(dr => ({ type: dr.type, departureMinutes: dr.departureMinutes, arrivalMinutes: dr.arrivalMinutes })),
+        ...block.blockIntervals.map(bi => ({ type: 'INTERVAL', departureMinutes: bi.departureMinutes, arrivalMinutes: bi.arrivalMinutes })),
+      ].sort((a, b) => a.departureMinutes - b.departureMinutes)
+
+      for (let i = 0; i < events.length - 1; i++) {
+        const curr = events[i]
+        const next = events[i + 1]
+        // unlike ACCESS/RETURN/DISPLACEMENT, a BlockInterval may butt right up
+        // against its neighbors — no 1min edge buffer — so it spans the gap exactly
+        const departureMinutes = curr.arrivalMinutes
+        const arrivalMinutes   = next.departureMinutes
+        const duration = arrivalMinutes - departureMinutes
+        if (duration <= 0 || curr.type === 'RETURN' || next.type === 'ACCESS') continue
+
+        const from = curr.bt ? { routeId: curr.bt.trip.routeId, localityId: curr.bt.trip.route.destinationLocality.id } : null
+        const to   = next.bt ? { routeId: next.bt.trip.routeId, localityId: next.bt.trip.route.originLocality.id }      : null
+        const decision = standDecision(standRule, duration, from, to)
+
+        if (decision === 'RETURN') {
+          // next to a displacement or an interval, or inside a trip group, it's the planner's
+          const sameGroup = !!curr.bt?.trip.bundleId && curr.bt.trip.bundleId === next.bt?.trip.bundleId
+          if (!curr.bt || !next.bt || !depotId || sameGroup) continue
+          const tripEnd = curr.bt.trip.route.destinationLocality, tripStart = next.bt.trip.route.originLocality
+          const [toDepot, back] = await Promise.all([getTravelTime(tripEnd.id, depotId), getTravelTime(depotId, tripStart.id)])
+          if (toDepot == null || back == null || toDepot + back + 2 * DEADRUN_GAP > duration) continue
+          usable.push(
+            { block, bt: curr.bt, kind: 'RETURN', depotId, tripLocality: tripEnd,   travelMinutes: toDepot },
+            { block, bt: next.bt, kind: 'ACCESS', depotId, tripLocality: tripStart, travelMinutes: back },
+          )
+          continue
+        }
+
+        if (decision !== 'INTERVAL' || !defaultIntervalType) continue
+        if (duration < (defaultIntervalType.minMinutes ?? 0) || duration > (defaultIntervalType.maxMinutes ?? Infinity)) continue
+        intervalEntries.push({
+          _kind:            'break',
+          _tempId:          crypto.randomUUID(),
+          intervalTypeId:   defaultIntervalType.id,
+          intervalTypeCode: defaultIntervalType.code,
+          intervalTypeName: defaultIntervalType.name,
+          isPaid:           defaultIntervalType.isPaid,
+          minMinutes:       defaultIntervalType.minMinutes,
+          maxMinutes:       defaultIntervalType.maxMinutes,
+          departureMinutes,
+          arrivalMinutes,
+          blockId:          block.id,
+        })
+      }
+    }
 
     // a saved trip gets an anchored deadrun on the car it sits in now — the server defers it
     // past this diff's moves when the trip changes car; a pending trip takes access/return as
@@ -1154,8 +1230,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     const newDeadrunEntries: PendingAddDeadrun[] = usable.filter(r => !pendingTripById.has(r.bt.id)).map(r => {
       const isAccess = r.kind === 'ACCESS'
       const depot    = { id: r.depotId, name: r.block.depot.name }
-      const dep = isAccess ? r.bt.trip.departureMinutes - r.travelMinutes! - 1 : r.bt.trip.arrivalMinutes + 1
-      const arr = isAccess ? r.bt.trip.departureMinutes - 1                    : r.bt.trip.arrivalMinutes + r.travelMinutes! + 1
+      const dep = isAccess ? r.bt.trip.departureMinutes - r.travelMinutes - 1 : r.bt.trip.arrivalMinutes + 1
+      const arr = isAccess ? r.bt.trip.departureMinutes - 1                    : r.bt.trip.arrivalMinutes + r.travelMinutes + 1
       return {
         _kind: 'deadrun', _tempId: crypto.randomUUID(),
         type: r.kind, blockTripId: r.bt.id, blockId: r.block.id,
@@ -1164,51 +1240,6 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
         departureMinutes: dep, arrivalMinutes: arr,
       }
     })
-
-    // ── pass 2: internal gaps → BlockInterval. Same gate as the import service: only
-    // gaps inside the default IntervalType's [min,max] are converted; short ones are
-    // normal turnaround, long ones a likely modeling gap — both left for manual review
-    // via AddIntervalModal. Breaks staged earlier this session are already events here.
-    const defaultIntervalType = generalSettings?.defaultIntervalTypeId
-      ? intervalTypes.find(it => it.id === generalSettings.defaultIntervalTypeId) ?? null
-      : null
-
-    const intervalEntries: PendingAddInterval[] = []
-    if (defaultIntervalType) {
-      const min = defaultIntervalType.minMinutes ?? 0
-      const max = defaultIntervalType.maxMinutes ?? Infinity
-      for (const block of scopedBlocks) {
-        const events = [
-          ...block.blockTrips.map(bt => ({ departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes })),
-          ...block.blockDeadruns.map(dr => ({ departureMinutes: dr.departureMinutes, arrivalMinutes: dr.arrivalMinutes })),
-          ...block.blockIntervals.map(bi => ({ departureMinutes: bi.departureMinutes, arrivalMinutes: bi.arrivalMinutes })),
-        ].sort((a, b) => a.departureMinutes - b.departureMinutes)
-
-        for (let i = 0; i < events.length - 1; i++) {
-          const curr = events[i]
-          const next = events[i + 1]
-          // unlike ACCESS/RETURN/DISPLACEMENT, a BlockInterval may butt right up
-          // against its neighbors — no 1min edge buffer — so it spans the gap exactly
-          const departureMinutes = curr.arrivalMinutes
-          const arrivalMinutes   = next.departureMinutes
-          const duration = arrivalMinutes - departureMinutes
-          if (duration < min || duration > max) continue
-          intervalEntries.push({
-            _kind:            'break',
-            _tempId:          crypto.randomUUID(),
-            intervalTypeId:   defaultIntervalType.id,
-            intervalTypeCode: defaultIntervalType.code,
-            intervalTypeName: defaultIntervalType.name,
-            isPaid:           defaultIntervalType.isPaid,
-            minMinutes:       defaultIntervalType.minMinutes,
-            maxMinutes:       defaultIntervalType.maxMinutes,
-            departureMinutes,
-            arrivalMinutes,
-            blockId:          block.id,
-          })
-        }
-      }
-    }
 
     // modeling errors as of the last save (VehicleBlock.issues) — the ones this run stages a
     // fix for (MISSING_ACCESS...) clear on Salvar, the rest are for review
@@ -1231,7 +1262,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       // return on the very same PendingAddTrip, with different travel times
       // (depot→origin vs destination→depot), so neither can short-circuit the other.
       const toPatch = (kind: Candidate['kind']) => new Map(
-        tripPatches.filter(r => r.kind === kind).map(r => [r.bt.id, { localityId: r.depotId, travelMinutes: r.travelMinutes! }]),
+        tripPatches.filter(r => r.kind === kind).map(r => [r.bt.id, { localityId: r.depotId, travelMinutes: r.travelMinutes }]),
       )
       const accessByTempId = toPatch('ACCESS')
       const returnByTempId = toPatch('RETURN')
