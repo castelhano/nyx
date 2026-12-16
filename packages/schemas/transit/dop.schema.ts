@@ -66,10 +66,13 @@ export interface DopLineSummary {
   kmOciosaMes:    number
 
   // Snapshot values (not summed over the period) from the line's predominant day type in the
-  // period (the one with most days that had an active plan covering the line).
+  // period (the one with most days that had an active plan covering the line) — referenceDayType,
+  // days being those days; null when no plan covers the line.
+  referenceDayType:      { dayTypeId: string; dayTypeName: string; days: number } | null
   avgSpeed:              number | null
   occupancyIndex:        number | null
-  // the same within the peak / off-peak bands (null: no trips, or plan not recalculated)
+  // the same within the peak / off-peak bands (null: no trips, no demand
+  // recorded for the day type — occupancyIndex too —, or plan not recalculated)
   occupancyMorning:      number | null
   occupancyOffPeak:      number | null
   occupancyAfternoon:    number | null

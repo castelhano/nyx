@@ -48,14 +48,16 @@ export const vehiclePlanLineSummarySchema = z.object({
   operatingHours:        z.number(),
   dailyKm:               z.number(),
   avgSpeed:              z.number(),
-  occupancyIndex:        z.number(),
-  // occupancy within each band (bandOccupancy, by hour of departure) — null when no trip departs
-  // in it. Missing until the plan is recalculated
+  // null: no demand recorded for the line on the plan's day type (the same for the bands and
+  // peakPassengersPerHour)
+  occupancyIndex:        z.number().nullable(),
+  // occupancy within each band (bandOccupancy, by hour of departure) — also null when no trip
+  // departs in it. Missing until the plan is recalculated
   occupancyMorning:      z.number().nullable().optional(),
   occupancyOffPeak:      z.number().nullable().optional(),
   occupancyAfternoon:    z.number().nullable().optional(),
   serviceFrequencyIndex: z.number(),
-  peakPassengersPerHour: z.number(),
+  peakPassengersPerHour: z.number().nullable(),
   // Actual headway (avg gap between consecutive departures, per direction then
   // averaged) within each band — from this plan's own scheduled trips, unlike
   // TransitLine.metrics.windows (the registered target, identical across plans).

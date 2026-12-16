@@ -21,9 +21,10 @@ interface LineComparisonSummary {
   operatingHours:         number
   dailyKm:                number
   avgSpeed:               number
-  occupancyIndex:         number
+  // null: no demand recorded for the day type (peakPassengersPerHour too)
+  occupancyIndex:         number | null
   serviceFrequencyIndex:  number
-  peakPassengersPerHour:  number
+  peakPassengersPerHour:  number | null
   // actual headway from THIS side's own scheduled departures — not the line's
   // registered target windows, so draft/active/preview can genuinely differ
   peakMorningInterval:    number | null
@@ -1031,7 +1032,7 @@ function SummaryCardBody({ v, primary, reference, bands }: { v: RowValues; prima
         {([
           { key: 'dailyKm' as const,              label: 'Km/dia',   value: (v.dailyKm ?? 0).toLocaleString('pt-BR') },
           { key: 'serviceFrequencyIndex' as const, label: 'IFS',      value: dash(v.serviceFrequencyIndex, x => x.toFixed(2)) },
-          { key: 'peakPassengersPerHour' as const, label: 'PPH pico', value: String(v.peakPassengersPerHour ?? 0) },
+          { key: 'peakPassengersPerHour' as const, label: 'PPH pico', value: dash(v.peakPassengersPerHour, String) },
         ]).map(item => {
           const gd = g(item.key)
           return (

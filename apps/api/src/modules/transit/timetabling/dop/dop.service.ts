@@ -63,6 +63,7 @@ export class DopService {
       let tripsMes = 0, kmProdutivaMes = 0, kmOciosaMes = 0
       // a summary per day type — the snapshot values come from the predominant one
       const snapshotByDayType = new Map<string, VehiclePlanLineSummary>()
+      const coveredDays       = new Map<string, number>()
 
       for (const date of dates) {
         const dayType = resolveDayType(date, line.id)
@@ -104,6 +105,7 @@ export class DopService {
           kmProdutivaMes    += km
           kmOciosaMes       += idleKm
           snapshotByDayType.set(dayType.id, summary)
+          coveredDays.set(dayType.id, (coveredDays.get(dayType.id) ?? 0) + 1)
 
           // byBranch is new (same change as idleKm) — a plan summary generated
           // before it exists just contributes nothing to the empresa breakdown.
@@ -119,7 +121,7 @@ export class DopService {
 
       const dominant = Array.from(byDayType.values())
         .filter(e => snapshotByDayType.has(e.dayTypeId))
-        .reduce<DopLineDayTypeBreakdown | null>((a, b) => (!a || b.days > a.days ? b : a), null)
+        .reduce<DopLineDayTypeBreakdown | null>((a, b) => (!a || coveredDays.get(b.dayTypeId)! > coveredDays.get(a.dayTypeId)! ? b : a), null)
       const snap = dominant ? snapshotByDayType.get(dominant.dayTypeId)! : null
       // with a branch filter, lines that operator never runs are noise
       if (branchId && !snap) return null
@@ -132,6 +134,7 @@ export class DopService {
         lineId: line.id, lineCode: line.code, lineName: line.name,
         byDayType: Array.from(byDayType.values()),
         tripsMes, kmProdutivaMes, kmOciosaMes,
+        referenceDayType:      dominant ? { dayTypeId: dominant.dayTypeId, dayTypeName: dominant.dayTypeName, days: coveredDays.get(dominant.dayTypeId)! } : null,
         avgSpeed:              snap?.avgSpeed ?? null,
         occupancyIndex:        snap?.occupancyIndex ?? null,
         occupancyMorning:      snap?.occupancyMorning ?? null,

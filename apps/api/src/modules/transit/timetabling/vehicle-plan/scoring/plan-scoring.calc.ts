@@ -558,6 +558,12 @@ export function buildLineAggregates(
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
+// Whether the line has demand recorded for the plan's day type. Without it the demand is unknown,
+// not zero: no occupancy to show, and the score leaves the demand criterion out
+function hasDemand(agg: LineAggregate): boolean {
+  return Object.values(agg.demand ?? {}).some(hourly => Object.keys(hourly ?? {}).length > 0)
+}
+
 function computeLineScore(agg: LineAggregate, cfg: PlanningSettings['line']): number {
   let weightedSum = 0
   let weightTotal = 0
@@ -568,7 +574,7 @@ function computeLineScore(agg: LineAggregate, cfg: PlanningSettings['line']): nu
     const demandByHour = agg.demand?.[direction]
 
     // ── demandMatch: occupancy per hour bucket, symmetric across directions ──
-    if (cfg.demandMatch.active) {
+    if (cfg.demandMatch.active && hasDemand(agg)) {
       const supplyByHour = new Map<number, number>()
       for (const t of trips) {
         const hour = Math.floor(t.departureMinutes / 60) % 24
@@ -644,8 +650,9 @@ function computeLineScore(agg: LineAggregate, cfg: PlanningSettings['line']): nu
 
 // Occupancy within a band: passengers ÷ capacity offered, both by hour of departure (demand is
 // hourly). An hour belongs to the band holding its middle — so [5.5, 8) takes 5h–8h. null: no
-// trip departs in the band
+// trip departs in the band, or no demand recorded
 function bandOccupancy(agg: LineAggregate, [fromHour, toHour]: [number, number]): number | null {
+  if (!hasDemand(agg)) return null
   const inBand = (hour: number) => hour + 0.5 >= fromHour && hour + 0.5 < toHour
   let supply = 0, demand = 0
   for (const [direction, trips] of Object.entries(agg.tripsByDirection)) {
@@ -664,7 +671,7 @@ export function computeLineSummary(
   if (!agg || agg.tripCount === 0) {
     return {
       fleetSize: 0, dailyTrips: 0, operatingHours: 0, dailyKm: 0, avgSpeed: 0,
-      occupancyIndex: 0, serviceFrequencyIndex: 0, peakPassengersPerHour: 0,
+      occupancyIndex: null, serviceFrequencyIndex: 0, peakPassengersPerHour: null,
       occupancyMorning: null, occupancyOffPeak: null, occupancyAfternoon: null,
       peakMorningInterval: null, peakAfternoonInterval: null, offPeakInterval: null,
       peakFleetMorning: 0, peakFleetAfternoon: 0, peakFleetOffPeak: 0,
@@ -696,12 +703,12 @@ export function computeLineSummary(
     operatingHours:        r2(operatingHours),
     dailyKm:               r2(agg.productiveKm),
     avgSpeed:              productiveHours > 0 ? r2(agg.productiveKm / productiveHours) : 0,
-    occupancyIndex:        agg.totalSupply  > 0 ? r2(totalDemand / agg.totalSupply)     : 0,
+    occupancyIndex:        hasDemand(agg) && agg.totalSupply > 0 ? r2(totalDemand / agg.totalSupply) : null,
     occupancyMorning:      bandOccupancy(agg, PEAK_HOURS[0]),
     occupancyOffPeak:      bandOccupancy(agg, [PEAK_HOURS[0][1], PEAK_HOURS[1][0]]),
     occupancyAfternoon:    bandOccupancy(agg, PEAK_HOURS[1]),
     serviceFrequencyIndex: operatingHours   > 0 ? r2(agg.tripCount / operatingHours)    : 0,
-    peakPassengersPerHour,
+    peakPassengersPerHour: hasDemand(agg) ? peakPassengersPerHour : null,
     peakMorningInterval:   bandHeadway(morningTrips),
     peakAfternoonInterval: bandHeadway(afternoonTrips),
     offPeakInterval:       bandHeadway(offPeakTrips),

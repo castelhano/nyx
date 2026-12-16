@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
-import type { DopPeriodSummary, DopLineDayTypeBreakdown } from '@nyx/schemas'
+import type { DopLineSummary, DopPeriodSummary, DopLineDayTypeBreakdown } from '@nyx/schemas'
 import { Icons } from '@/lib/icons'
 import { Select } from '@/components/ui/select'
 import { MonthInput } from '@/components/ui/month-input'
@@ -164,7 +164,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
     'Frota Pico Manhã', 'Frota Entrepico', 'Frota Pico Tarde', 'Var. Entrepico %', 'Var. Pico Tarde %', 'Frota Operacional',
     ...dayTypes.flatMap(dt => [`Km Produtiva ${dt.dayTypeCode}`, `Km Ociosa ${dt.dayTypeCode}`, `Km % Ociosa ${dt.dayTypeCode}`]),
     'Km Produtiva Mês', 'Km Ociosa Mês', 'Km % Ociosa Mês', 'Km Total Mês',
-    'Vel. Média', 'Ocupação Manhã %', 'Ocupação Entrepico %', 'Ocupação Tarde %', 'Ocupação %', 'Headway Manhã', 'Headway Entrepico', 'Headway Tarde',
+    'Tipo de Dia dos Indicadores', 'Vel. Média', 'Ocupação Manhã %', 'Ocupação Entrepico %', 'Ocupação Tarde %', 'Ocupação %', 'Headway Manhã', 'Headway Entrepico', 'Headway Tarde',
   ]
 
   const rows = data.lines.map(line => {
@@ -183,6 +183,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
         return [Math.round(bd.kmProdutiva), Math.round(bd.kmOciosa), (kmPct(bd) * 100).toFixed(1)]
       }),
       Math.round(line.kmProdutivaMes), Math.round(line.kmOciosaMes), (kmPct({ kmProdutiva: line.kmProdutivaMes, kmOciosa: line.kmOciosaMes }) * 100).toFixed(1), Math.round(kmTotalMes),
+      line.referenceDayType?.dayTypeName ?? '',
       line.avgSpeed == null ? '' : line.avgSpeed.toFixed(1),
       ...[line.occupancyMorning, line.occupancyOffPeak, line.occupancyAfternoon, line.occupancyIndex].map(v => v == null ? '' : (v * 100).toFixed(0)),
       headwayCell(line.peakMorningInterval), headwayCell(line.offPeakInterval), headwayCell(line.peakAfternoonInterval),
@@ -205,7 +206,7 @@ function exportDopCsv(data: DopPeriodSummary, dayTypes: DopPeriodSummary['calend
     '', '', '', '', '', data.totals.fleetOperacional,
     ...dayTypeSummary.flatMap(dt => [Math.round(dt.kmProdutiva), Math.round(dt.kmOciosa), (kmPct(dt) * 100).toFixed(1)]),
     Math.round(data.totals.kmProdutivaMes), Math.round(data.totals.kmOciosaMes), (kmPct({ kmProdutiva: data.totals.kmProdutivaMes, kmOciosa: data.totals.kmOciosaMes }) * 100).toFixed(1), Math.round(data.totals.kmProdutivaMes + data.totals.kmOciosaMes),
-    '', '', '', '', '',
+    '', '', '', '', '', '', '', '', '',
   ]
 
   downloadCsvRows(header, [...rows, totalRow], `dop_${data.scopeId}_${data.from}_${data.to}`)
@@ -274,6 +275,19 @@ export default function DopPage() {
     }
     return dayTypes.map(dt => ({ ...dt, ...(acc.get(dt.dayTypeId) ?? { kmProdutiva: 0, kmOciosa: 0, fleet: 0, trips: 0 }) }))
   }, [data, dayTypes])
+
+  // the day type most lines take their indicators and peaks from (the snapshot of one day type,
+  // not an average of the period) — the lines on another one say so on their row
+  const reference = useMemo(() => {
+    const count = new Map<string, { ref: NonNullable<DopLineSummary['referenceDayType']>; lines: number }>()
+    for (const { referenceDayType: ref } of data?.lines ?? []) {
+      if (!ref) continue
+      const cur = count.get(ref.dayTypeId)
+      if (cur) cur.lines++
+      else count.set(ref.dayTypeId, { ref, lines: 1 })
+    }
+    return [...count.values()].sort((a, b) => b.lines - a.lines)[0]?.ref ?? null
+  }, [data])
 
   const kmTotalMes  = (data?.totals.kmProdutivaMes ?? 0) + (data?.totals.kmOciosaMes ?? 0)
   const idlePctPlan = kmTotalMes > 0 ? (data!.totals.kmOciosaMes / kmTotalMes) : 0
@@ -455,6 +469,14 @@ export default function DopPage() {
                 ))}
               </div>
               <div className="flex items-center gap-3">
+                {tab !== 'km' && reference && (
+                  <span
+                    className="text-[11px] text-muted-foreground"
+                    title={`${tab === 'frota' ? 'Os picos' : 'Os indicadores'} são de um dia do tipo com mais dias com plano no período, não a média do período`}
+                  >
+                    Dados de referência: <span className="font-medium text-foreground">{reference.dayTypeName}</span>
+                  </span>
+                )}
                 {tab === 'indicadores' && (
                   <span className="text-[11px] text-muted-foreground flex items-center gap-2.5">
                     Headway:
@@ -530,7 +552,12 @@ export default function DopPage() {
                       <tr key={line.lineId} className={cn('[&>*]:border-b [&>*]:border-border [&:last-child>*]:border-b-0 hover:bg-row-hover', i % 2 === 1 && 'bg-muted/40')}>
                         <td className="px-3 py-2">
                           <div className="font-medium">{line.lineCode}</div>
-                          <div className="text-[11px] text-muted-foreground">{line.lineName}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {line.lineName}
+                            {tab !== 'km' && line.referenceDayType && line.referenceDayType.dayTypeId !== reference?.dayTypeId && (
+                              <span title="Os picos e indicadores desta linha são deste tipo de dia"> · de {line.referenceDayType.dayTypeName}</span>
+                            )}
+                          </div>
                         </td>
 
                         {tab === 'frota' && (<>
@@ -612,7 +639,7 @@ const OCCUPANCY_BANDS = [
 
 function OccupancyBadge({ value, label }: { value: number | null; label: string }) {
   return (
-    <span title={label} className={cn('flex w-12 items-center justify-center rounded-sm py-0.5 font-medium', value == null ? 'text-muted-foreground' : STATUS_CLS[occupancyStatus(value)])}>
+    <span title={value == null ? `${label} — sem viagens ou sem demanda cadastrada para o tipo de dia` : label} className={cn('flex w-12 items-center justify-center rounded-sm py-0.5 font-medium', value == null ? 'text-muted-foreground' : STATUS_CLS[occupancyStatus(value)])}>
       {value == null ? '—' : `${(value * 100).toFixed(0)}%`}
     </span>
   )
