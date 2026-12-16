@@ -385,7 +385,7 @@ Then run, each from its app folder:
 | API | `pnpm start` (`apps/api/`) | `node dist/main.js`. Run it from `apps/api/`, since uploads are resolved from the working directory |
 | Web | `pnpm start` (`apps/web/`) | `next start`; every page is server-rendered on demand |
 
-- **Shared packages:** `@nyx/schemas` and `@nyx/types` compile to `dist/` (CommonJS + `.d.ts`), which is what the API build and `node dist/main.js` load. In development nothing needs building: the API (nodemon, tsx scripts, vitest) and Next resolve `@nyx/*` to the package sources through `paths`, and `apps/api/tsconfig.build.json` clears those `paths` so the build takes the compiled packages.
+- **Shared packages:** `@nyx/schemas` and `@nyx/types` compile to `dist/` (CommonJS + `.d.ts`), which is what the API build and `node dist/main.js` load. In development nothing needs building: the API (nodemon, tsx scripts, vitest) and Next resolve `@nyx/*` to the package sources through `paths` (`pnpm dev` deletes a leftover `dist/`, which the API would load instead — restart it after a `pnpm build`), and `apps/api/tsconfig.build.json` clears those `paths` so the build takes the compiled packages.
 - **`/api`:** route it to the API through nginx or the load balancer and remove the rewrite in `apps/web/next.config.js`, which only exists for development.
 - **Never** run `db:migrate` (`migrate dev`) or `db:reset` in production.
 

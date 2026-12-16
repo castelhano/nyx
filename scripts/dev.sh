@@ -6,6 +6,11 @@
 # docs/proposal/plan_dev_shutdown_hang_v1.md for the full investigation. This wraps
 # turbo so Ctrl+C actually kills the whole dev stack instead of relying on that.
 
+# A leftover build of the shared packages wins over their sources in the API (the import ends
+# up on the package folder, whose main is dist/) and nothing in dev refreshes it, so schema
+# changes would silently not apply. `pnpm build` creates it again.
+rm -rf packages/schemas/dist packages/types/dist
+
 turbo run dev &
 TURBO_PID=$!
 
