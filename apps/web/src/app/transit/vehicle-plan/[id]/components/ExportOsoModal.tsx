@@ -15,6 +15,9 @@ interface OsoLine {
   code:     string
   name:     string
   hasTrips: boolean
+  // special plans (Férias, Especial): the line, or a variant printed on its sheet, runs on an
+  // OSO of the plan's own day type instead of the base's
+  isSpecial: boolean
 }
 
 interface LineGroup {
@@ -25,10 +28,11 @@ interface LineGroup {
 
 interface Props {
   planId:  string
+  dayType: { name: string; color: string | null } | null
   onClose: () => void
 }
 
-export function ExportOsoModal({ planId, onClose }: Props) {
+export function ExportOsoModal({ planId, dayType, onClose }: Props) {
   useShortcutContext('export_oso_md')
   const { toast } = useToast()
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -89,6 +93,11 @@ export function ExportOsoModal({ planId, onClose }: Props) {
     const exportable = new Set(lines.filter(l => l.hasTrips).map(l => l.id))
     setSelected(new Set(lineIds.filter(id => exportable.has(id))))
   }
+
+  const specialLineIds = lines.filter(l => l.isSpecial && l.hasTrips).map(l => l.id)
+  const specialDot     = (className?: string) => (
+    <span className={cn('w-1.5 h-1.5 rounded-full bg-primary', className)} style={dayType?.color ? { background: dayType.color } : undefined} />
+  )
 
   async function handleExport() {
     if (selected.size === 0) return
@@ -153,8 +162,14 @@ export function ExportOsoModal({ planId, onClose }: Props) {
             <span>{selected.size} selecionada{selected.size === 1 ? '' : 's'}</span>
           </div>
 
-          {groups.length > 0 && (
+          {(groups.length > 0 || specialLineIds.length > 0) && (
             <div className="flex items-center gap-2 flex-wrap">
+              {specialLineIds.length > 0 && (
+                <button onClick={() => applyGroup(specialLineIds)} title={`Linhas com OSO de ${dayType?.name}`} className="inline-flex items-center gap-1.5 text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground">
+                  {specialDot()}
+                  {dayType?.name} ({specialLineIds.length})
+                </button>
+              )}
               {groups.map(g => (
                 <button key={g.id} onClick={() => applyGroup(g.lineIds)} className="text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground">
                   {g.name}
@@ -177,9 +192,9 @@ export function ExportOsoModal({ planId, onClose }: Props) {
                     type="button"
                     disabled={!l.hasTrips}
                     onClick={() => toggle(l.id)}
-                    title={l.hasTrips ? l.name : `${l.name} — sem viagens neste plano`}
+                    title={!l.hasTrips ? `${l.name} — sem viagens neste plano` : l.isSpecial ? `${l.name} — OSO de ${dayType?.name}` : l.name}
                     className={cn(
-                      'px-2 py-1 rounded-sm border text-sm text-center truncate transition-colors cursor-pointer',
+                      'relative px-2 py-1 rounded-sm border text-sm text-center truncate transition-colors cursor-pointer',
                       isSelected
                         ? 'bg-accent text-accent-foreground border-accent'
                         : 'bg-background text-muted-foreground hover:bg-muted',
@@ -187,6 +202,7 @@ export function ExportOsoModal({ planId, onClose }: Props) {
                     )}
                   >
                     {l.code}
+                    {l.isSpecial && l.hasTrips && specialDot('absolute top-1 right-1')}
                   </button>
                 )
               })}

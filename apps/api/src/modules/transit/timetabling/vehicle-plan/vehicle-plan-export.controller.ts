@@ -17,12 +17,14 @@ export class VehiclePlanExportController {
   // ones currently loaded in the Gantt — see plan_oso_export_v1.md "Frontend"), flagged
   // with whether they have any BlockTrip in this plan yet. A variant prints on its parent's
   // sheet, so it's only listed when it runs on its own in this plan (A22C on weekends).
+  // isSpecial (special plans — those with a base day type): the sheet has a line running on an
+  // OSO of the plan's own day type.
   @Get('lines')
   async lines(@Param('id') id: string) {
     const db   = this.prisma as any
-    const plan = await db.vehiclePlan.findUniqueOrThrow({ where: { id }, select: { scopeId: true } })
+    const plan = await db.vehiclePlan.findUniqueOrThrow({ where: { id }, select: { scopeId: true, dayTypeId: true, baseDayTypeId: true } })
 
-    const [lines, tripLines] = await Promise.all([
+    const [lines, tripLines, specialLines] = await Promise.all([
       db.transitLine.findMany({
         where:   { scopeId: plan.scopeId },
         select:  { id: true, code: true, name: true, parentLineId: true },
@@ -33,12 +35,19 @@ export class VehiclePlanExportController {
         select:   { trip: { select: { route: { select: { lineId: true } } } } },
         distinct: ['tripId'],
       }),
+      plan.baseDayTypeId
+        ? db.vehiclePlanLine.findMany({ where: { vehiclePlanId: id, lineSchedule: { dayTypeId: plan.dayTypeId } }, select: { lineId: true } })
+        : [],
     ])
 
     const linesWithTrips = new Set<string>(tripLines.map((bt: any) => bt.trip.route.lineId))
+    const specialIds     = new Set<string>(specialLines.map((l: any) => l.lineId))
+    const special        = new Set<string>(lines
+      .filter((l: any) => specialIds.has(l.id) && linesWithTrips.has(l.id))
+      .flatMap((l: any) => [l.id, ...(l.parentLineId ? [l.parentLineId] : [])]))
     return lines
       .filter((l: any) => !l.parentLineId || (linesWithTrips.has(l.id) && !linesWithTrips.has(l.parentLineId)))
-      .map(({ parentLineId: _parentLineId, ...l }: any) => ({ ...l, hasTrips: linesWithTrips.has(l.id) }))
+      .map(({ parentLineId: _parentLineId, ...l }: any) => ({ ...l, hasTrips: linesWithTrips.has(l.id), isSpecial: special.has(l.id) }))
   }
 
   @Post('export')

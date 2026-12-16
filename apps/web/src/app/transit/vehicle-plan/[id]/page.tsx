@@ -850,6 +850,7 @@ export default function VehiclePlanPage() {
       {exportOsoModalOpen && (
         <ExportOsoModal
           planId={id}
+          dayType={ganttData?.plan?.dayType ?? null}
           onClose={() => setExportOsoModalOpen(false)}
         />
       )}
@@ -1123,6 +1124,8 @@ export default function VehiclePlanPage() {
           <LinesPanel
             planId={id}
             planLines={ganttData?.plan?.lines ?? []}
+            specialDayType={ganttData?.plan?.baseDayType ? ganttData.plan.dayType : null}
+            baseDayTypeName={ganttData?.plan?.baseDayType?.name}
             selectedLineIds={selectedLineIds}
             onSelectionChange={setSelectedLineIds}
             onClose={() => setLinesPanelOpen(false)}

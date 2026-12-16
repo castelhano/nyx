@@ -15,6 +15,8 @@ interface PlanLine {
   lineScheduleId?: string | null
   isDrifted?:      boolean
   hasAttributeDrift?: boolean
+  // pins an OSO of the base day type — see VehiclePlanGanttData
+  isBorrowed?:     boolean
 }
 
 interface LineGroup {
@@ -26,6 +28,10 @@ interface LineGroup {
 interface Props {
   planId:            string
   planLines:         PlanLine[]
+  // special plans only (Férias, Especial): tells the lines on an OSO of the plan's own day type
+  // from the ones on the base's
+  specialDayType?:   { code: string; name: string; color: string | null } | null
+  baseDayTypeName?:  string
   selectedLineIds:   Set<string>
   onSelectionChange: (ids: Set<string>) => void
   onClose:           () => void
@@ -35,7 +41,11 @@ interface Props {
   onInspectDrift?:   (lineId: string) => void
 }
 
-export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChange, onClose, onLineCleared, canClear, onOpenComparison, onInspectDrift }: Props) {
+// the group select's entries that aren't a LineGroup
+const SPECIAL_LINES = 'schedule:special'
+const BASE_LINES    = 'schedule:base'
+
+export function LinesPanel({ planId, planLines, specialDayType, baseDayTypeName, selectedLineIds, onSelectionChange, onClose, onLineCleared, canClear, onOpenComparison, onInspectDrift }: Props) {
   const [search,   setSearch]   = useState('')
   const [groupId,  setGroupId]  = useState('')
   const [bulkOpen, setBulkOpen] = useState(false)
@@ -139,9 +149,14 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
     setGroupId('')
   }
 
+  const specialLineIds = specialDayType ? planLines.filter(l => l.lineScheduleId && !l.isBorrowed).map(l => l.lineId) : []
+  const baseLineIds    = specialDayType ? planLines.filter(l => l.lineScheduleId && l.isBorrowed).map(l => l.lineId)  : []
+
   function applyGroup(gid: string) {
     setGroupId(gid)
     if (!gid) return
+    if (gid === SPECIAL_LINES) { onSelectionChange(new Set(specialLineIds)); return }
+    if (gid === BASE_LINES)    { onSelectionChange(new Set(baseLineIds));    return }
     const group = groups.find(g => g.id === gid)
     if (!group) return
     const groupSet = new Set(group.lineIds)
@@ -232,6 +247,13 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
               {groups.map(g => (
                 <option key={g.id} value={g.id}>{g.name}</option>
               ))}
+              {specialDayType && (
+                <>
+                  <hr />
+                  <option value={SPECIAL_LINES}>Escala {specialDayType.name} ({specialLineIds.length})</option>
+                  <option value={BASE_LINES}>Escala {baseDayTypeName} ({baseLineIds.length})</option>
+                </>
+              )}
             </select>
             <Icons.ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
           </div>
@@ -250,7 +272,7 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
             Nenhum resultado
           </p>
         )}
-        {visibleLines.map(({ lineId, line, inPlan, lineScheduleId, isDrifted, hasAttributeDrift }) => {
+        {visibleLines.map(({ lineId, line, inPlan, lineScheduleId, isDrifted, hasAttributeDrift, isBorrowed }) => {
           const checked = selectedLineIds.has(lineId)
           // apagado: linha nunca tocada neste plano · laranja: no plano mas sem
           // LineSchedule pinada (viagem avulsa) ou com viagens divergentes (isDrifted)
@@ -273,8 +295,17 @@ export function LinesPanel({ planId, planLines, selectedLineIds, onSelectionChan
           return (
             <div
               key={lineId}
-              className="flex items-center gap-2 rounded hover:bg-muted select-none group"
+              className="relative flex items-center gap-2 rounded hover:bg-muted select-none group"
             >
+              {/* takes the place of the row's actions, which only show on hover */}
+              {specialDayType && lineScheduleId && !isBorrowed && (
+                <span
+                  className="pointer-events-none absolute right-2 rounded-sm px-1.5 py-0.5 text-[10px] leading-none font-medium bg-muted text-muted-foreground transition-opacity group-hover:opacity-0"
+                  style={specialDayType.color ? { background: `${specialDayType.color}26`, color: specialDayType.color } : undefined}
+                >
+                  {specialDayType.code}
+                </span>
+              )}
               <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer px-2 py-1.5">
                 <input
                   type="checkbox"
