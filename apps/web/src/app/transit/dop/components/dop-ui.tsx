@@ -48,8 +48,8 @@ export function StatTile({ icon: Icon, label, value, sub }: {
 }) {
   return (
     <div className="rounded-md border border-border bg-card px-4 py-3 flex items-start gap-3">
-      <div className="mt-0.5 shrink-0 w-8 h-8 rounded-sm bg-accent/60 flex items-center justify-center">
-        <Icon className="w-4 h-4 text-muted-foreground" />
+      <div className="mt-0.5 shrink-0 w-8 h-8 rounded-sm bg-accent dark:bg-accent/60 flex items-center justify-center">
+        <Icon className="w-4 h-4 text-accent-foreground dark:text-muted-foreground" />
       </div>
       <div className="min-w-0">
         <div className="text-[11px] text-muted-foreground leading-tight">{label}</div>

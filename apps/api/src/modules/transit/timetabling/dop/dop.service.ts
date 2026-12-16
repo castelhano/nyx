@@ -4,7 +4,7 @@ import { dopSchema } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { resourceRegistry } from '../../../../core/resource-registry'
 import { DayTypeService } from '../day-type/day-type.service'
-import { periodDates, findActivePlan, formatDay } from './dop-resolution'
+import { periodDates, findActivePlan, findPlanGaps, formatDay } from './dop-resolution'
 
 // DOP has no Prisma model and no CRUD — computed on-the-fly from whatever VehiclePlan is
 // ACTIVE and in vigência for each (line, day) of the requested period (no snapshot:
@@ -35,6 +35,7 @@ export class DopService {
         select: {
           id:        true,
           dayTypeId: true,
+          baseDayTypeId: true,
           validFrom: true,
           validTo:   true,
           summary:   true,
@@ -191,6 +192,7 @@ export class DopService {
       from: formatDay(from),
       to:   formatDay(to),
       calendar: calendar.map(c => ({ dayTypeId: c.dayTypeId, dayTypeCode: c.code, dayTypeName: c.name, days: c.days })),
+      planGaps: findPlanGaps(activePlans, lines, dates, resolveDayType, branchId),
       lines: lineSummaries,
       byBranch,
       totals,

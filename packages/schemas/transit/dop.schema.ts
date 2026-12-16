@@ -28,6 +28,14 @@ export interface DopDayTypeCount {
   days:        number
 }
 
+// What the period's vehicle plans leave out — those lines and days count as zero
+export interface DopPlanGaps {
+  // days a DayType applies with none of its plans in force; from / to: the first and last of them
+  noPlan:  { dayTypeId: string; dayTypeName: string; days: number; from: string; to: string }[]
+  // special plans (Férias, Especial): lines the base day type's plan runs and the special one doesn't
+  leftOut: { dayTypeId: string; dayTypeName: string; lineCodes: string[] }[]
+}
+
 export interface DopLineDayTypeBreakdown extends DopDayTypeCount {
   // vehicles in service at the plan's peak minute counted for this line, each on one line only —
   // the lines sum to the peak (0: runs off the peak); null: no plan for the line on that DayType
@@ -82,6 +90,7 @@ export interface DopPeriodSummary {
   to:      string
 
   calendar: DopDayTypeCount[]
+  planGaps: DopPlanGaps
   lines:    DopLineSummary[]
   byBranch: DopBranchBreakdown[]
 
@@ -174,6 +183,7 @@ export interface DopCrewPeriodSummary {
   days:    number
 
   calendar: DopDayTypeCount[]
+  planGaps: DopPlanGaps
   // DayType covering Mon–Fri (weekdays pattern) — base of "Jornadas/dia útil" and the fleet
   referenceDayTypeId: string | null
   referenceFleet:     number

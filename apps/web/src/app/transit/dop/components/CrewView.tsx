@@ -18,6 +18,7 @@ import { downloadCsvRows } from '@/lib/csv'
 import { cn } from '@/lib/utils'
 import { ROLE_LABEL, KIND_LABEL } from '../../crew-plan/[id]/board.types'
 import { fmtPct, fmtDateBr, StatTile, HEADER_GROUP_BG, HEADER_SUBGROUP_BG, GROUP_DIVIDER } from './dop-ui'
+import { PeriodDayTypes } from './PeriodDayTypes'
 
 type RoleFilter = CrewRole | 'ALL'
 
@@ -192,9 +193,7 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
           {fmtDateBr(data.from)} – {fmtDateBr(data.to)}
         </span>
         <span className="text-muted-foreground">·</span>
-        {dayTypes.map(dt => (
-          <span key={dt.dayTypeId}><span className="font-medium">{dt.days}</span> <span className="text-muted-foreground">{dt.dayTypeName.toLowerCase()}</span></span>
-        ))}
+        <PeriodDayTypes calendar={dayTypes} gaps={data.planGaps} />
         {noCrewTotal > 0 && (
           <span
             className="flex items-center gap-1.5 rounded-sm px-2 py-0.5 bg-amber-500/15 text-amber-700 dark:text-amber-400"

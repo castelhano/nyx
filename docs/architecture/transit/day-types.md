@@ -54,6 +54,8 @@ When a line resolves to Férias and isn't in the Férias plan in force, it is le
 
 **There is no fallback to the patterned day type's plan.** A fallback would bring back, through the Útil plan, a line that was removed from the vacation service.
 
+The DOP counts those days as zero and says so next to the day type in its period bar (`findPlanGaps`): days with no plan of the day type in force, and lines the base plan runs that the special plan leaves out.
+
 ---
 
 ## Mixed days

@@ -10,7 +10,7 @@ import { PrismaService } from '../../../../prisma/prisma.service'
 import { DayTypeService } from '../day-type/day-type.service'
 import { TransitCrewCostConfigService } from '../../settings/transit-crew-cost-config.service'
 import { TransitCrewConfigService } from '../../settings/transit-crew-config.service'
-import { periodDates, findActivePlan, inForce, formatDay } from './dop-resolution'
+import { periodDates, findActivePlan, findPlanGaps, inForce, formatDay } from './dop-resolution'
 
 // DOP, visão Escala. Same (day, line) resolution as the
 // vehicle view, plus the VehiclePlan's ACTIVE CrewPlan in force on the day. Per-line numbers
@@ -55,8 +55,8 @@ export class DopCrewService {
       this.prisma.vehiclePlan.findMany({
         where:  { scopeId, status: { in: ['ACTIVE', 'SUPERSEDED'] } },
         select: {
-          id: true, dayTypeId: true, validFrom: true, validTo: true, summary: true,
-          lines:     { select: { lineId: true } },
+          id: true, dayTypeId: true, baseDayTypeId: true, validFrom: true, validTo: true, summary: true,
+          lines:     { select: { lineId: true, summary: true } },
           crewPlans: { where: { status: { in: ['ACTIVE', 'SUPERSEDED'] } }, select: { id: true, validFrom: true, validTo: true, summary: true } },
         },
       }),
@@ -266,6 +266,7 @@ export class DopCrewService {
       to:   formatDay(to),
       days: dates.length,
       calendar: calendar.map(c => ({ dayTypeId: c.dayTypeId, dayTypeCode: c.code, dayTypeName: c.name, days: c.days })),
+      planGaps: findPlanGaps(vehiclePlans, lines, dates, resolveDayType, branchId),
       referenceDayTypeId,
       referenceFleet,
       noCrewDays: [...noCrewDays].map(([dayTypeId, days]) => ({ dayTypeId, days })),

@@ -27,6 +27,7 @@ import {
   HEADER_GROUP_BG, HEADER_SUBGROUP_BG, GROUP_DIVIDER, StatTile,
 } from './components/dop-ui'
 import { CrewView } from './components/CrewView'
+import { PeriodDayTypes } from './components/PeriodDayTypes'
 
 // ── data hooks ───────────────────────────────────────────────────────────────
 
@@ -357,9 +358,7 @@ export default function DopPage() {
               {fmtDateBr(query.from)} – {fmtDateBr(query.to)}
             </span>
             <span className="text-muted-foreground">·</span>
-            {dayTypes.map(dt => (
-              <span key={dt.dayTypeId}><span className="font-medium">{dt.days}</span> <span className="text-muted-foreground">{dt.dayTypeName.toLowerCase()}</span></span>
-            ))}
+            <PeriodDayTypes calendar={dayTypes} gaps={data.planGaps} />
             <span className="text-muted-foreground">·</span>
             <span><span className="font-medium">{dayTypes.reduce((s, d) => s + d.days, 0)}</span> <span className="text-muted-foreground">dias no período</span></span>
           </div>
