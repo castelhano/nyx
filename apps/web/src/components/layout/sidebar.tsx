@@ -13,6 +13,21 @@ import { Dropdown, DropdownItem, DropdownSeparator } from '@/components/ui/dropd
 import { useSidebar } from './sidebar-context'
 import { useAuth } from '@/lib/auth-context'
 
+// ctrl+shift+1..9 open the modules, in the sidebar's order
+const moduleShortcut = (index: number) => (index < 9 ? `ctrl+shift+${index + 1}` : null)
+const moduleTitle    = (label: string, index: number) => (index < 9 ? `${label} (Ctrl+Shift+${index + 1})` : label)
+
+function ModuleShortcut({ scope, label, icon, href }: { scope: string; label: string; icon: string; href: string }) {
+  const router = useRouter()
+  useShortcut(scope, (ev) => { if (!ev.repeat) router.push(href) }, {
+    desc:   `Abrir ${label}`,
+    icon:   resolveIcon(icon),
+    origin: 'apps/web/src/components/layout/sidebar',
+    order:  3,
+  })
+  return null
+}
+
 export function Sidebar() {
   const { isOpen, open, close } = useSidebar()
   const { data: domains }       = useDiscovery()
@@ -88,6 +103,11 @@ export function Sidebar() {
 
   return (
     <>
+      {domains.map((mod, i) => {
+        const scope = moduleShortcut(i)
+        return scope && <ModuleShortcut key={mod.key} scope={scope} label={mod.label} icon={mod.icon} href={`/${mod.key}`} />
+      })}
+
       {/* Backdrop mobile */}
       {isOpen && (
         <div
@@ -120,7 +140,7 @@ export function Sidebar() {
           <div className="flex-1 overflow-y-auto py-2">
             {isOpen ? (
               <nav className="flex flex-col gap-0.5 px-2">
-                {domains.map((mod) => {
+                {domains.map((mod, i) => {
                   const ModIcon     = resolveIcon(mod.icon)
                   const isModActive = pathname.startsWith(`/${mod.key}`)
                   const isExpanded  = openModules.has(mod.key)
@@ -135,6 +155,7 @@ export function Sidebar() {
                       )}>
                         <Link
                           href={`/${mod.key}`}
+                          title={moduleTitle(mod.label, i)}
                           className="flex flex-1 items-center gap-2 px-2 py-2 text-sm font-medium border-r border-sidebar-border"
                         >
                           <ModIcon className="h-4 w-4 shrink-0" />
@@ -191,13 +212,14 @@ export function Sidebar() {
               </nav>
             ) : (
               <nav className="flex flex-col items-center gap-1 px-2 py-1">
-                {domains.map((mod) => {
+                {domains.map((mod, i) => {
                   const ModIcon     = resolveIcon(mod.icon)
                   const isModActive = pathname.startsWith(`/${mod.key}`)
                   return (
                     <Link
                       key={mod.key}
                       href={`/${mod.key}`}
+                      title={moduleTitle(mod.label, i)}
                       className={cn(
                         'flex h-8 w-8 items-center justify-center rounded-md',
                         'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors',

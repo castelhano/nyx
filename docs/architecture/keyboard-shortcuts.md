@@ -114,6 +114,9 @@ Structural navigation shortcuts. Operate on layout primitives (sidebar, table, f
 | `Ctrl+'` | Toggle sidebar |
 | `Ctrl+F1` | Open page-local help |
 | `Ctrl+Enter` | Access / open focused item |
+| `Ctrl+Shift+1` … `9` | Open the module (its dashboard), in the sidebar's order |
+
+`Ctrl+Shift+[digit]` is the one combination Keywatch matches by the physical key (`ev.code`, top row only): with Shift held the character changes with the keyboard layout. `Ctrl+[digit]` and `Alt+[digit]` switch browser tabs — do not use them.
 
 #### Table Navigation
 
@@ -137,7 +140,7 @@ taxId: z.string().meta({ label: 'CNPJ Raiz', keybind: 'x' }),
 ```
 
 **Rules:**
-- Keys must be a single lowercase letter (`a–z`). Do not use digits or special characters.
+- Keys must be a single lowercase letter (`a–z`). Do not use digits (they open the modules) or special characters.
 - **Do not use the reserved letters below** — they are intercepted by the browser before reaching the app.
 - `AutoForm` gives no keybind to boolean, switch, checkbox and radio fields. A custom page may: the `Switch` takes an `id` and focus (the goal planning form binds two), and a box around it may toggle on click.
 - Bindings are scoped to the form's Keywatch group and unregistered on unmount — no global pollution.

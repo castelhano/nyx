@@ -152,7 +152,7 @@ export class KeywatchCore {
     if (this.locked || target?.dataset?.keywatch?.toLowerCase() === 'escape') return
 
     if (ev.type === 'keydown') {
-      const key = this._normalize(ev.key)
+      const key = this._eventKey(ev)
       if (ev.key && !this.pressed.includes(key)) this.pressed.push(key)
 
       // Modifier hint
@@ -499,6 +499,13 @@ export class KeywatchCore {
     return mods.some(m => !standardMods.includes(m))
   }
 
+  // ctrl+shift+<digit> goes by the physical key of the top row: Shift turns its character into
+  // another one, which depends on the keyboard layout ('!', '@', a dead key…)
+  private _eventKey(ev: KeyboardEvent): string {
+    const digit = ev.ctrlKey && ev.shiftKey && !ev.altKey ? /^Digit(\d)$/.exec(ev.code ?? '') : null
+    return digit ? digit[1] : this._normalize(ev.key)
+  }
+
   private _normalize(str: string): string {
     return str.normalize('NFD')
       .replace(/[̀-ͯ]/g, '')
@@ -517,7 +524,7 @@ export class KeywatchCore {
   }
 
   private _removeKeyFromPressed(ev: KeyboardEvent): void {
-    let key   = this._normalize(ev.key)
+    let key   = this._eventKey(ev)
     let index = this.pressed.indexOf(key)
     if (index === -1) {
       const modCodeMap: Record<string, string> = {
