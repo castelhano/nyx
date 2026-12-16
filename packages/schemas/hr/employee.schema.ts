@@ -161,7 +161,6 @@ export const employeeSchema = withMeta(
     icon:        'UserRound',
     defaultSort: { field: 'code', order: 'asc' },
     afterCreate:    '/hr/contract?employeeId={id}',
-    defaultFilters: { status: 'ACTIVE' },
     importKey:      'code',
     // a filled contract column means a NEW contract (see EmployeeService.importWrite)
     importNested: {
