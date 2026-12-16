@@ -208,7 +208,7 @@ export function staffing(input: ConsoleInput, crew = input.crew, covered?: Map<n
 // ── B: the crew the plans need ──────────────────────────────────────────────
 
 // share of the time a crew member is on vacation: 30 days a year, even through the year
-const VACATION_SHARE = 30 / 365
+export const VACATION_SHARE = 30 / 365
 // days a month of each kind of day (by weekday, 0 = Monday) — the sector's convention for the
 // planned overtime of a month
 const MONTH_DAYS = [21, 21, 21, 21, 21, 4, 5]

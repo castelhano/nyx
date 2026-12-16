@@ -93,6 +93,15 @@ export const rosterSettingsSchema = withMeta(z.object({
   // Painel de Escala: an approved absence (not férias) at least this long takes the crew member out
   // of the crew supply
   awayMinDays: z.number().int().min(1).max(365).default(15),
+  // DOP (quadro estimado, custos, fator de utilização): the empresa's regime from a month on — days
+  // worked a week (6x1 = 6, 5x2 = 5) and the crew kept for absences (faltas, atestados,
+  // afastamentos; férias are worked out apart). Dated, so past periods keep theirs; before the
+  // first one: 6x1, 0%. The Painel and the generator read the shifts' rest patterns instead.
+  staffingRegimes: z.array(z.object({
+    from:       z.string().regex(/^\d{4}-\d{2}$/, 'Informe o mês de início'),
+    workDays:   z.number().int().min(4).max(6),
+    absencePct: z.number().min(0).max(50).default(0),
+  })).default([]),
   // Painel de Escala: crew enabled for a line × shift beyond the need (%) — room for vacations and
   // absences; below it the line warns, below the need it's an error
   lineMarginPct: z.number().int().min(0).max(100).default(20),
@@ -139,6 +148,7 @@ export const rosterSettingsSchema = withMeta(z.object({
 })
 
 export type RosterSettings = z.infer<typeof rosterSettingsSchema>
+export type RosterStaffingRegime = RosterSettings['staffingRegimes'][number]
 export type RosterReserveTarget = RosterSettings['reserveTargets'][number]
 
 export const COMP_ADJACENCY_LABEL: Record<RosterSettings['compAdjacency'], string> = {

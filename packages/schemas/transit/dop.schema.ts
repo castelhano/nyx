@@ -163,11 +163,27 @@ export interface DopCrewDayTypeQuality {
 }
 
 export interface DopCrewStaffing {
-  // max over the period of max(biggest Mon–Fri; Sat + Sun), and the typical week behind it
+  // the most crew a day of the period requires (requiredCrew, per empresa), and the typical week
+  // behind it: the biggest Mon–Fri, Saturday and Sunday
   estimate: number
   weekday:  number
   saturday: number
   sunday:   number
+  // days worked a week in that regime — null when the empresas differ
+  workDays: number | null
+}
+
+// Fator de utilização — drivers per vehicle of the weekday fleet, averaged over the period's days
+export interface DopCrewUtilization {
+  // daily averages: the crew the duties require, plus what's kept for férias and for absences
+  operational: number
+  vacation:    number
+  absence:     number
+  fleet:       number
+  // with every reserve; null with no crew plan or fleet in the period
+  index:            number | null
+  // without the absences' reserve (férias stay in)
+  operationalIndex: number | null
 }
 
 export interface DopCrewCost {
@@ -189,7 +205,6 @@ export interface DopCrewPeriodSummary {
   planGaps: DopPlanGaps
   // DayType covering Mon–Fri (weekdays pattern) — base of "Jornadas/dia útil" and the fleet
   referenceDayTypeId: string | null
-  referenceFleet:     number
   // days where a line had an active VehiclePlan but no active CrewPlan
   noCrewDays: { dayTypeId: string; days: number }[]
 
@@ -197,6 +212,7 @@ export interface DopCrewPeriodSummary {
   byBranch: DopCrewBranch[]
   quality:  DopCrewDayTypeQuality[]
   staffing: Record<string, DopCrewStaffing>
+  utilization: DopCrewUtilization
   costs:    Record<string, DopCrewCost>
   // DRIVER-covered service minutes in the period (efficiency denominator)
   coveredMinutes: number

@@ -28,6 +28,7 @@ const KINDS = ['STRAIGHT', 'SPLIT', 'TRIPPER', 'STANDBY'] as const
 
 const fmtHours = (min: number) => `${Math.round(min / 60).toLocaleString('pt-BR')} h`
 const fmtNum   = (v: number, digits = 1) => v.toLocaleString('pt-BR', { maximumFractionDigits: digits })
+const fmtIndex = (v: number | null) => v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const fmtMoney = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
 function fmtHm(min: number): string {
   const m = Math.round(min)
@@ -153,7 +154,8 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
     const s = data.staffing[r]
     return s ? { estimate: acc.estimate + s.estimate, weekday: acc.weekday + s.weekday, saturday: acc.saturday + s.saturday, sunday: acc.sunday + s.sunday } : acc
   }, { estimate: 0, weekday: 0, saturday: 0, sunday: 0 })
-  const driverStaff = data.staffing.DRIVER?.estimate ?? 0
+  const workDays    = new Set(roles.flatMap(r => data.staffing[r]?.workDays ?? []))
+  const fu          = data.utilization
   const driverPaid  = data.lines.reduce((s, l) => s + (l.byRole.DRIVER?.paidMinutes ?? 0), 0)
   const cost        = sumCost(data.costs, roles)
   const dtName      = new Map(dayTypes.map(dt => [dt.dayTypeId, dt.dayTypeName]))
@@ -217,7 +219,7 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
         <StatTile icon={Icons.Users} label="Jornadas/dia útil" value={fmtNum(refDuties)} sub={`${fmtNum(total.dutyShare, 0)} jornadas-dia no período`} />
         <StatTile
           icon={Icons.UserRound} label="Quadro estimado" value={staff.estimate.toLocaleString('pt-BR')}
-          sub={`maior entre útil (${staff.weekday}) e sáb+dom (${staff.saturday}+${staff.sunday}) — estimativa; por turno e regime no Painel de Escala`}
+          sub={`útil ${staff.weekday} · sáb ${staff.saturday} · dom ${staff.sunday}${workDays.size === 1 ? `, em ${[...workDays][0]}x${7 - [...workDays][0]}` : ''} — estimativa; por turno e regime no Painel de Escala`}
         />
         <StatTile icon={Icons.Clock} label="Horas operacionais" value={fmtHours(total.paidMinutes)} />
         <StatTile
@@ -229,9 +231,13 @@ export function CrewView({ scopeId, branchId, from, to }: { scopeId: string; bra
           sub="adicional noturno (20%), sem encargos"
         />
         <StatTile
-          icon={Icons.Bus} label="Relação condutor/veículo"
-          value={data.referenceFleet > 0 ? fmtNum(driverStaff / data.referenceFleet, 2) : '—'}
-          sub={`quadro motorista (${driverStaff}) ÷ frota dia útil (${data.referenceFleet})`}
+          icon={Icons.Bus} label="Fator de utilização • FU" value={fmtIndex(fu.index)}
+          sub={<>
+            <span className="block text-xs">FU operacional <span className="font-medium text-foreground">{fmtIndex(fu.operationalIndex)}</span></span>
+            <span title="Motoristas, média dos dias do período. FU operacional: sem a reserva de faltas e afastamentos (férias incluídas)">
+              operacional {fmtNum(fu.operational, 0)} · férias {fmtNum(fu.vacation, 0)} · {fu.absence > 0 ? `faltas ${fmtNum(fu.absence, 0)}` : 'faltas não configuradas'} ÷ frota dia útil {fmtNum(fu.fleet, 0)}
+            </span>
+          </>}
         />
         <StatTile
           icon={Icons.Gauge} label="Aproveitamento"

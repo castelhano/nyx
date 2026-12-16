@@ -1,13 +1,14 @@
 'use client'
 
 import { useQuery } from '@tanstack/react-query'
-import { COMP_ADJACENCY_LABEL, LINE_ACCESS_MODE_LABEL, PORTAL_PREFERRED_LINES_LABEL, ROSTER_RULE_LABEL, ROSTER_RULE_MODE_LABEL, type RangeCriterion, type RosterReserveTarget, type RosterSettings } from '@nyx/schemas'
+import { COMP_ADJACENCY_LABEL, LINE_ACCESS_MODE_LABEL, PORTAL_PREFERRED_LINES_LABEL, ROSTER_RULE_LABEL, ROSTER_RULE_MODE_LABEL, type RangeCriterion, type RosterReserveTarget, type RosterSettings, type RosterStaffingRegime } from '@nyx/schemas'
 import { Button } from '@/components/ui/button'
 import { ClockInput } from '@/components/ui/clock-input'
 import { MonthInput } from '@/components/ui/month-input'
 import { Select } from '@/components/ui/select'
 import { apiFetch } from '@/lib/auth'
 import { Icons } from '@/lib/icons'
+import { localToday } from '@/lib/plan-vigence'
 import { SectionHeader, DiffDot, NumberInput, RangeTable, DURATION_UNIT } from './criteria-tables'
 
 const ROSTER_RANGE_META: Record<keyof RosterSettings['range'], { label: string; unit: string; hint: string }> = {
@@ -182,6 +183,9 @@ export function RosterSettingsEditor({ value, reference, onChange }: Props) {
         </Row>
       </div>
 
+      <SectionHeader label="Regime e Faltas" sub="Base do quadro estimado, dos custos e do fator de utilização (FU) no DOP. Cada linha vale a partir do seu mês, e os meses anteriores mantêm o que valia — antes da primeira: 6x1, sem faltas. O Painel e o gerador usam o padrão de folgas dos turnos." />
+      <StaffingRegimes value={value.staffingRegimes} diff={diff('staffingRegimes')} onRestore={restore('staffingRegimes')} onChange={staffingRegimes => onChange({ ...value, staffingRegimes })} />
+
       <SectionHeader label="Plantões" sub="Reserva da empresa por tipo de dia — os plantões são criados com o dia e o gerador os preenche com quem sobra depois das tabelas." />
       <ReserveTargets value={value.reserveTargets} diff={diff('reserveTargets')} onRestore={restore('reserveTargets')} onChange={reserveTargets => onChange({ ...value, reserveTargets })} />
 
@@ -225,6 +229,39 @@ async function fetchList<T>(path: string): Promise<T[]> {
   if (!res.ok) return []
   const json = await res.json()
   return json.data ?? json
+}
+
+// one row per regime: the month it starts, the days worked a week, the absences' reserve
+function StaffingRegimes({ value, diff, onRestore, onChange }: { value: RosterStaffingRegime[]; diff: boolean; onRestore?: () => void; onChange: (next: RosterStaffingRegime[]) => void }) {
+  const set = (i: number, patch: Partial<RosterStaffingRegime>) => onChange(value.map((r, k) => (k === i ? { ...r, ...patch } : r)))
+  const add = () => onChange([...value, { ...(value.at(-1) ?? { workDays: 6, absencePct: 0 }), from: localToday().slice(0, 7) }])
+  return (
+    <div className="rounded-lg border border-border">
+      <div className="flex items-center gap-2 px-4 py-3">
+        <DiffDot show={diff} onRestore={onRestore} />
+        <p className="text-sm text-muted-foreground">{value.length ? `${value.length} ${value.length === 1 ? 'vigência' : 'vigências'}` : 'Nenhuma vigência — 6x1, sem reserva de faltas'}</p>
+        <Button type="button" size="sm" variant="outline" className="ml-auto" onClick={add}>
+          <Icons.Plus className="w-3.5 h-3.5" />Adicionar
+        </Button>
+      </div>
+      {value.map((r, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2 px-4 py-2 border-t border-border">
+          <span className="text-sm text-muted-foreground">A partir de</span>
+          <MonthInput value={r.from} onChange={from => set(i, { from })} className="w-40" />
+          <Select value={r.workDays} onChange={e => set(i, { workDays: Number(e.target.value) })} size="sm" className="w-24">
+            {[6, 5, 4].map(d => <option key={d} value={d}>{d}x{7 - d}</option>)}
+          </Select>
+          <span className="text-sm text-muted-foreground ml-3">Faltas e afastamentos</span>
+          <NumberInput value={r.absencePct} onChange={absencePct => set(i, { absencePct })} min={0} max={50} step={0.1} />
+          <span className="text-sm text-muted-foreground">%</span>
+          {value.some((o, k) => k < i && o.from === r.from) && <span className="text-xs text-red-600 dark:text-red-400">mês repetido</span>}
+          <button type="button" title="Remover" onClick={() => onChange(value.filter((_, k) => k !== i))} className="ml-auto text-muted-foreground hover:text-foreground cursor-pointer">
+            <Icons.Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 // one row per target: day type, start–end, garage, how many

@@ -2,14 +2,17 @@ import { Injectable } from '@nestjs/common'
 import { Prisma } from '@prisma/client'
 import {
   CREW_ROLES, dayTypePatternSchema,
-  type CrewPlanSummary, type DutySummary, type VehiclePlanSummary,
+  type CrewPlanSummary, type DutySummary,
   type DopCrewPeriodSummary, type DopCrewMetrics, type DopCrewLine, type DopCrewBranch,
-  type DopCrewDayTypeQuality, type DopCrewRoleQuality, type DopCrewStaffing, type DopCrewCost,
+  type DopCrewDayTypeQuality, type DopCrewRoleQuality, type DopCrewStaffing, type DopCrewUtilization, type DopCrewCost,
 } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { DayTypeService } from '../day-type/day-type.service'
 import { TransitCrewCostConfigService } from '../../settings/transit-crew-cost-config.service'
 import { TransitCrewConfigService } from '../../settings/transit-crew-config.service'
+import { VACATION_SHARE } from '../../console/console.calc'
+import { TransitRosterConfigService } from '../../settings/transit-roster-config.service'
+import { regimeOn, requiredCrew } from './dop-staffing'
 import { periodDates, findActivePlan, findPlanGaps, inForce, formatDay } from './dop-resolution'
 
 // DOP, visão Escala. Same (day, line) resolution as the
@@ -44,6 +47,7 @@ export class DopCrewService {
     private readonly dayTypeService: DayTypeService,
     private readonly crewCost:       TransitCrewCostConfigService,
     private readonly crew:           TransitCrewConfigService,
+    private readonly roster:         TransitRosterConfigService,
   ) {}
 
   // branchId: only that operator's duties (Duty.branchId) and vehicles (VehicleBlock.branchId)
@@ -101,8 +105,6 @@ export class DopCrewService {
     const noCrewDays     = new Map<string, number>()
     const latestPlanByDt = new Map<string, string>()   // dayTypeId → crewPlanId, latest day wins
     const summaryById    = new Map<string, Summary>()
-    let referenceFleet   = 0
-    let referenceVpId: string | null = null
     let coveredMinutes   = 0
 
     const linesWithSlices = new Set<string | null>()
@@ -123,11 +125,6 @@ export class DopCrewService {
         const dayType = resolveDayType(date, line.id)
         const vp      = findActivePlan(vehiclePlans, dayType.id, line.id, date)
         if (!vp) continue
-        // plan-level fleet — per-line fleets would count a shared vehicle once per line
-        if (dayType.id === referenceDayTypeId) {
-          referenceFleet = (vp.summary as VehiclePlanSummary | null)?.fleetCount ?? referenceFleet
-          referenceVpId  = vp.id
-        }
         const cp = crewPlanOf(vp, date)
         if (!cp) { missingCrew ??= dayType.id; continue }
 
@@ -158,29 +155,62 @@ export class DopCrewService {
       }
     }
 
-    // ── staffing: typical week in force on each day ───────────────────────────
-    const dutiesOnWeekday = (weekday: number, date: Date, role: string) => {
+    // ── staffing: typical week in force on each day, per empresa (each has its own regime) ──
+    const summaryOn = (weekday: number, date: Date) => {
       const dtId = weekDayType.get(weekday)
-      if (!dtId) return 0
-      const vp = vehiclePlans.find(p => p.dayTypeId === dtId && inForce(p, date)) ?? null
-      const s  = crewPlanOf(vp, date)?.summary as Summary
-      if (!branchId) return s?.byRole[role] ?? 0
-      return s?.byBranch?.find(b => b.branchId === branchId && b.role === role)?.dutyCount ?? 0
+      const vp   = dtId ? vehiclePlans.find(p => p.dayTypeId === dtId && inForce(p, date)) ?? null : null
+      return (crewPlanOf(vp, date)?.summary ?? null) as Summary
     }
-    const staffing: Record<string, DopCrewStaffing> = {}
-    const staffDays: Record<string, number> = {}   // Σ over the days of the staffing in force
-    for (const role of CREW_ROLES) {
-      let best: DopCrewStaffing = { estimate: 0, weekday: 0, saturday: 0, sunday: 0 }
-      staffDays[role] = 0
-      for (const date of dates) {
-        const weekday  = Math.max(...[1, 2, 3, 4, 5].map(w => dutiesOnWeekday(w, date, role)))
-        const saturday = dutiesOnWeekday(6, date, role)
-        const sunday   = dutiesOnWeekday(7, date, role)
-        const estimate = Math.max(weekday, saturday + sunday)
-        staffDays[role] += estimate
-        if (estimate > best.estimate) best = { estimate, weekday, saturday, sunday }
+    const dutiesOf = (s: Summary, branch: string | null, role: string) =>
+      (s?.byBranch ?? []).filter(b => b.branchId === branch && b.role === role).reduce((n, b) => n + b.dutyCount, 0)
+    // null: duties with no empresa
+    const branches: (string | null)[] = branchId ? [branchId] : [...scopeOperators.map(so => so.branchId), null]
+    const regimes  = new Map(await Promise.all(branches.map(async b => [b, (await this.roster.get(b ?? undefined)).staffingRegimes] as const)))
+
+    const staffing: Record<string, DopCrewStaffing> = Object.fromEntries(CREW_ROLES.map(r => [r, { estimate: 0, weekday: 0, saturday: 0, sunday: 0, workDays: null }]))
+    const staffDays: Record<string, number> = Object.fromEntries(CREW_ROLES.map(r => [r, 0]))   // Σ over the days of the staffing in force
+    const fleetOf = await this.fleetByPlan(vehiclePlans.filter(p => p.dayTypeId === referenceDayTypeId).map(p => p.id), branchId)
+    // Σ over the days with a fleet and the weekday's crew plan — without it the week is only its
+    // weekend, too few crew for the fleet
+    const util = { days: 0, operational: 0, vacation: 0, absence: 0, fleet: 0 }
+
+    for (const date of dates) {
+      const month = formatDay(date).slice(0, 7)
+      const week  = [1, 2, 3, 4, 5, 6, 7].map(w => summaryOn(w, date))
+      const refVp = vehiclePlans.find(p => p.dayTypeId === referenceDayTypeId && inForce(p, date))
+      const fleet = refVp ? fleetOf.get(refVp.id) ?? 0 : 0
+      for (const role of CREW_ROLES) {
+        const day = { estimate: 0, weekday: 0, saturday: 0, sunday: 0 }
+        const workDays = new Set<number>()
+        let absence = 0
+        for (const b of branches) {
+          const duties = week.map(s => dutiesOf(s, b, role))
+          const regime = regimeOn(regimes.get(b)!, month)
+          const crew   = requiredCrew(duties, regime.workDays)
+          if (!crew) continue
+          workDays.add(regime.workDays)
+          day.estimate += crew
+          day.weekday  += Math.max(...duties.slice(0, 5))
+          day.saturday += duties[5]
+          day.sunday   += duties[6]
+          absence      += crew * (1 + VACATION_SHARE) * regime.absencePct / 100
+        }
+        staffDays[role] += day.estimate
+        if (day.estimate > staffing[role].estimate) staffing[role] = { ...day, workDays: workDays.size === 1 ? [...workDays][0] : null }
+        if (role === 'DRIVER' && day.weekday && fleet) {
+          util.days++
+          util.operational += day.estimate
+          util.vacation    += day.estimate * VACATION_SHARE
+          util.absence     += absence
+          util.fleet       += fleet
+        }
       }
-      staffing[role] = best
+    }
+    const daily = (v: number) => (util.days ? v / util.days : 0)
+    const utilization: DopCrewUtilization = {
+      operational: daily(util.operational), vacation: daily(util.vacation), absence: daily(util.absence), fleet: daily(util.fleet),
+      index:            util.fleet ? (util.operational + util.vacation + util.absence) / util.fleet : null,
+      operationalIndex: util.fleet ? (util.operational + util.vacation) / util.fleet : null,
     }
 
     // ── costs (current parameters, proportional by days ÷ 30) ─────────────────
@@ -245,11 +275,6 @@ export class DopCrewService {
       return { dayTypeId, score: summaryById.get(cpId)?.score ?? null, byRole }
     })
 
-    // plan-level fleetCount has no branch split — count that branch's blocks instead
-    if (branchId && referenceVpId) {
-      referenceFleet = await this.prisma.vehicleBlock.count({ where: { vehiclePlanId: referenceVpId, branchId } })
-    }
-
     const byBranch: DopCrewBranch[] = [...branchAcc].map(([branchId, byRole]) => ({
       branchId,
       branchName: branchId ? (branchNameById.get(branchId) ?? branchId) : 'Não informado',
@@ -268,14 +293,24 @@ export class DopCrewService {
       calendar: calendar.map(c => ({ dayTypeId: c.dayTypeId, dayTypeCode: c.code, dayTypeName: c.name, days: c.days })),
       planGaps: findPlanGaps(vehiclePlans, lines, dates, resolveDayType, branchId),
       referenceDayTypeId,
-      referenceFleet,
       noCrewDays: [...noCrewDays].map(([dayTypeId, days]) => ({ dayTypeId, days })),
       lines: linesOut,
       byBranch,
       quality,
       staffing,
+      utilization,
       costs,
       coveredMinutes,
     }
+  }
+
+  // vehicles with trips per plan — of one empresa's, with branchId
+  private async fleetByPlan(planIds: string[], branchId?: string): Promise<Map<string, number>> {
+    const rows = await this.prisma.vehicleBlock.groupBy({
+      by:     ['vehiclePlanId'],
+      where:  { vehiclePlanId: { in: planIds }, blockTrips: { some: {} }, ...(branchId ? { branchId } : {}) },
+      _count: { _all: true },
+    })
+    return new Map(rows.map(r => [r.vehiclePlanId, r._count._all]))
   }
 }

@@ -2,6 +2,7 @@
 
 // Pieces shared by the Carros and Escala views of the DOP page.
 
+import type { ReactNode } from 'react'
 import { Icons } from '@/lib/icons'
 
 // ── formatting ────────────────────────────────────────────────────────────
@@ -44,7 +45,7 @@ export function StatTile({ icon: Icon, label, value, sub }: {
   icon:  (typeof Icons)['Bus']
   label: string
   value: string
-  sub?:  string
+  sub?:  ReactNode
 }) {
   return (
     <div className="rounded-md border border-border bg-card px-4 py-3 flex items-start gap-3">

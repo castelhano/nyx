@@ -392,5 +392,8 @@ staff JWT):
   `maxPreferredLines`, `portalPreferredLines`, `preferredLineGrades`, `defaultWeeklyHours`, `loadPeriodStartDay`,
   `habitualVehicleDays`, `reserveTargets`, `ruleModes`, `range`, the hour bank start,
   `compAdjacency` (folga compensada next to a day off: OFF / PREFER / REQUIRE), and the
-  Painel's `awayMinDays`, `lineMarginPct` and `rebalanceRules`.
+  Painel's `awayMinDays`, `lineMarginPct` and `rebalanceRules`; `staffingRegimes` — dated (from a
+  month on), days worked a week and % kept for absences: the DOP's required crew, costs and fator
+  de utilização (`dop-staffing.ts`), never the Painel's or the generator's, which read the shifts'
+  rest patterns.
 - **`transit.crew`** (per scope): the CCT rules, `interShiftRest` among them.
