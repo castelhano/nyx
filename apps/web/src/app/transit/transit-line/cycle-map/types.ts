@@ -30,14 +30,26 @@ export interface CsvData {
   rawCodes:   Map<string, string>
   // distinct trip days (YYYY-MM-DD), ascending
   days:       string[]
-  // "Data" of the first row with a usable trip — used to suggest a dayType
-  sampleDate: string | null
+  // trips the source had but the review leaves out, by reason (shown on the page)
+  discarded?: Array<{ label: string; count: number }>
 }
 
 export interface DotClickInfo {
   cluster:    DotCluster
   hour:       number
   clusterIdx: number
+  canvasX:    number
+  canvasY:    number
+}
+
+// a window's cycle label on the canvas, clicked
+export interface PillClickInfo {
+  from:       number
+  to:         number
+  minutes:    number          // what will be saved (the typed value when overridden)
+  calculated: number
+  saved:      number | null   // the line's current cycle over the same hours
+  overridden: boolean
   canvasX:    number
   canvasY:    number
 }

@@ -1,5 +1,5 @@
-import { markOutliers, buildRawWindowCandidates, type Methodology } from './cycle-utils'
-import type { DotCluster, DotClickInfo, CycleEngineState, MarqueeItem, MarqueeSelection } from './types'
+import { markOutliers, buildRawWindowCandidates, applyOverrides, savedMinutesFor, isRelevantChange, type Methodology, type Window, type WindowOverrides } from './cycle-utils'
+import type { DotCluster, DotClickInfo, CycleEngineState, MarqueeItem, MarqueeSelection, PillClickInfo } from './types'
 
 const PAD   = { left: 52, right: 20, bottom: 44 }
 const MIN_TOP_PAD = 44
@@ -17,6 +17,9 @@ const COLORS = {
   gridH:    'rgba(0,0,0,0.05)',
   axisText: '#64748b',
   avgLine:  'rgba(59,130,246,0.35)',
+  saved:    'rgba(100,116,139,0.75)',
+  override: '#d97706',
+  delta:    '#ea580c',
   band:     'rgba(0,0,0,0.02)',
 }
 const CUT_HIT     = 7   // px tolerance to hit a cut line
@@ -39,6 +42,10 @@ export class CycleEngine {
   private cuts:          Set<number>                = new Set()
   private subCuts:       Set<number>                = new Set()
   private methodology:   Methodology                 = 'linear'
+  // the line's saved windows for this direction, drawn behind the proposal (null = hidden)
+  private saved:         Window[] | null              = null
+  private overrides:     WindowOverrides             = {}
+  private pillRects:     { x: number; y: number; w: number; h: number; info: Omit<PillClickInfo, 'canvasX' | 'canvasY'> }[] = []
   // grows past MIN_TOP_PAD when avg pills need to stack into extra rows —
   // recomputed at the start of every draw() so it never falls out of sync
   private topPad:        number                      = MIN_TOP_PAD
@@ -58,6 +65,7 @@ export class CycleEngine {
   onDotClick?:       (info: DotClickInfo) => void
   onHoverChange?:    (info: DotClickInfo | null) => void
   onMarqueeSelect?:  (sel: MarqueeSelection | null) => void
+  onPillClick?:      (info: PillClickInfo) => void
 
   // ── lifecycle ─────────────────────────────────────────────────────────────
 
@@ -88,12 +96,21 @@ export class CycleEngine {
     }
   }
 
-  setData(hourClusters: Map<number, DotCluster[]>, cuts: number[], subCuts: number[], methodology: Methodology): void {
+  setData(
+    hourClusters: Map<number, DotCluster[]>,
+    cuts:         number[],
+    subCuts:      number[],
+    methodology:  Methodology,
+    saved:        Window[] | null,
+    overrides:    WindowOverrides,
+  ): void {
     this.hourClusters = hourClusters
     this.hours        = Array.from(hourClusters.keys()).sort((a, b) => a - b)
     this.cuts         = new Set(cuts)
     this.subCuts      = new Set(subCuts)
     this.methodology  = methodology
+    this.saved        = saved
+    this.overrides    = overrides
     this.requestDraw()
   }
 
@@ -173,6 +190,9 @@ export class CycleEngine {
     }
     ctx.restore()
 
+    // saved windows (the line's current cycle), behind the proposal
+    this.drawSaved(yMin, yMax)
+
     // average lines per window
     this.drawAvgLines(avg, yMin, yMax)
 
@@ -208,25 +228,37 @@ export class CycleEngine {
   // margin needs to be this frame — called once at the start of draw(),
   // before the margin-dependent geometry (minutesToY etc.) is settled
   private computeAvgPills(): {
-    pills: { c: { from: number; to: number; minutes: number }; x1: number; x2: number; midX: number; pw: number; label: string }[]
+    pills: {
+      c: { from: number; to: number; minutes: number; calculated: number; overridden: boolean }
+      x1: number; x2: number; midX: number; pw: number; label: string
+      // vs the saved cycle: "+4" / "−3" ('' when equal or nothing saved)
+      delta: string; deltaW: number; relevant: boolean; saved: number | null
+    }[]
     rows: number[]
     topPad: number
   } {
     const { ctx, width: W } = this
-    const candidates = buildRawWindowCandidates(this.hourClusters, [...this.cuts], [...this.subCuts], this.methodology)
-      .filter(c => c.minutes > 0)
+    const raw        = buildRawWindowCandidates(this.hourClusters, [...this.cuts], [...this.subCuts], this.methodology)
+    const candidates = applyOverrides(raw, this.overrides).filter(c => c.minutes > 0)
 
     ctx.save()
     ctx.font = 'bold 11px Inter, system-ui, sans-serif'
     // "'" instead of "min" keeps the pill narrow enough for short windows —
     // a 30min sub-cut can produce a window as narrow as half a column
     const pills = candidates.map(c => {
-      const x1    = Math.max(PAD.left,      this.slotToX(c.from, 'from'))
-      const x2    = Math.min(W - PAD.right, this.slotToX(c.to,   'to'))
-      const label = `${c.minutes}'`
-      const pw    = ctx.measureText(label).width + 12
-      const midX  = (x1 + x2) / 2
-      return { c, x1, x2, midX, pw, label }
+      const x1     = Math.max(PAD.left,      this.slotToX(c.from, 'from'))
+      const x2     = Math.min(W - PAD.right, this.slotToX(c.to,   'to'))
+      const label  = `${c.minutes}'`
+      const saved  = this.saved ? savedMinutesFor(c.from, c.to, this.saved) : null
+      const diff   = saved != null ? c.minutes - saved : 0
+      const delta  = diff > 0 ? ` +${diff}` : diff < 0 ? ` −${-diff}` : ''
+      ctx.font     = 'bold 11px Inter, system-ui, sans-serif'
+      const lw     = ctx.measureText(label).width
+      ctx.font     = '10px Inter, system-ui, sans-serif'
+      const deltaW = delta ? ctx.measureText(delta).width : 0
+      const pw     = lw + deltaW + 12
+      const midX   = (x1 + x2) / 2
+      return { c, x1, x2, midX, pw, label, delta, deltaW, relevant: saved != null && isRelevantChange(saved, c.minutes), saved }
     })
     ctx.restore()
 
@@ -260,9 +292,10 @@ export class CycleEngine {
   ): void {
     const { ctx } = this
     const { pills, rows } = avg
+    this.pillRects = []
 
     for (let i = 0; i < pills.length; i++) {
-      const { c, x1, x2, midX, pw, label } = pills[i]
+      const { c, x1, x2, midX, pw, label, delta, deltaW, relevant, saved } = pills[i]
       const y = Math.round(this.minutesToY(c.minutes, yMin, yMax)) + 0.5
 
       // dashed avg line
@@ -286,17 +319,65 @@ export class CycleEngine {
       const pillY     = stripMidY - ph / 2
       const dark      = this.isDark()
       ctx.fillStyle   = dark ? 'rgba(30,41,59,0.92)' : 'rgba(255,255,255,0.92)'
-      ctx.strokeStyle = COLORS.avgLine
-      ctx.lineWidth   = 1
+      // a value the user typed over the calculated one gets an amber frame
+      ctx.strokeStyle = c.overridden ? COLORS.override : COLORS.avgLine
+      ctx.lineWidth   = c.overridden ? 1.5 : 1
       ctx.setLineDash([])
       ctx.beginPath()
       ctx.roundRect(midX - pw / 2, pillY, pw, ph, 5)
       ctx.fill()
       ctx.stroke()
-      ctx.fillStyle = dark ? '#93c5fd' : '#3b82f6'
-      ctx.fillText(label, midX, stripMidY)
+      ctx.fillStyle = c.overridden ? COLORS.override : dark ? '#93c5fd' : '#3b82f6'
+      ctx.fillText(label, midX - deltaW / 2, stripMidY)
+      if (delta) {
+        const lw = pw - 12 - deltaW
+        ctx.font      = '10px Inter, system-ui, sans-serif'
+        ctx.textAlign = 'left'
+        ctx.fillStyle = relevant ? COLORS.delta : COLORS.axisText
+        ctx.fillText(delta, midX - pw / 2 + 6 + lw, stripMidY)
+      }
       ctx.restore()
+
+      this.pillRects.push({
+        x: midX - pw / 2, y: pillY, w: pw, h: ph,
+        info: { from: c.from, to: c.to, minutes: c.minutes, calculated: c.calculated, saved, overridden: c.overridden },
+      })
     }
+  }
+
+  // the saved windows as a gray dotted line, one segment per hour column they
+  // cover — they keep their own bounds, so a moved cut shows too. Their
+  // minutes are written at the start of each window.
+  private drawSaved(yMin: number, yMax: number): void {
+    if (!this.saved?.length) return
+    const { ctx } = this
+    const cW = this.colWidth()
+    ctx.save()
+    ctx.strokeStyle  = COLORS.saved
+    ctx.fillStyle    = COLORS.saved
+    ctx.lineWidth    = 2
+    ctx.setLineDash([2, 3])
+    ctx.font         = '10px Inter, system-ui, sans-serif'
+    ctx.textAlign    = 'left'
+    ctx.textBaseline = 'bottom'
+    for (const w of this.saved) {
+      const y = Math.round(this.minutesToY(w.minutes, yMin, yMax)) + 0.5
+      let first: number | null = null
+      ctx.beginPath()
+      this.hours.forEach((h, i) => {
+        const s = Math.max(h, w.from)
+        const e = Math.min(h + 1, w.to + 0.5)
+        if (e <= s) return
+        const left = PAD.left + i * cW
+        const xs   = left + (s - h) * cW
+        ctx.moveTo(xs, y)
+        ctx.lineTo(left + (e - h) * cW, y)
+        if (first == null) first = xs
+      })
+      ctx.stroke()
+      if (first != null) ctx.fillText(`${w.minutes}'`, first + 2, y - 2)
+    }
+    ctx.restore()
   }
 
   // maps a candidate's from/to (whole hour, or hour+0.5 from a 30min sub-cut)
@@ -547,11 +628,13 @@ export class CycleEngine {
 
   private yRange(): { min: number; max: number } {
     let lo = Infinity, hi = -Infinity
-    for (const cs of this.hourClusters.values()) {
-      for (const c of cs) {
-        if (c.minutes < lo) lo = c.minutes
-        if (c.minutes > hi) hi = c.minutes
-      }
+    const take = (m: number) => { if (m < lo) lo = m; if (m > hi) hi = m }
+    for (const cs of this.hourClusters.values()) for (const c of cs) take(c.minutes)
+    if (isFinite(lo)) {
+      // saved windows over the hours on screen, and typed values, stay inside the chart
+      const first = this.hours[0], last = this.hours[this.hours.length - 1] + 1
+      for (const w of this.saved ?? []) if (w.from < last && w.to + 0.5 > first) take(w.minutes)
+      for (const m of Object.values(this.overrides)) take(m)
     }
     if (!isFinite(lo)) return { min: 0, max: 60 }
     const pad = Math.max(5, Math.round((hi - lo) * 0.15))
@@ -596,7 +679,7 @@ export class CycleEngine {
 
     const inCutZone = y > this.height - PAD.bottom - 4
     const onDot     = this.hitDot(x, y) !== null
-    if (!inCutZone && !onDot) {
+    if (!inCutZone && !onDot && !this.hitPill(x, y)) {
       this.marqueeDown = { x, y }
     }
   }
@@ -627,6 +710,7 @@ export class CycleEngine {
     this.hoveredDot = dot ? { hour: dot.hour, idx: dot.idx } : null
 
     const changed = prev?.hour !== this.hoveredDot?.hour || prev?.idx !== this.hoveredDot?.idx
+    if (!dot && !changed) this.canvas.style.cursor = this.hitPill(x, y) ? 'pointer' : this.hitCut(x, y) !== null ? 'ew-resize' : ''
     if (changed) {
       this.canvas.style.cursor = dot ? 'pointer' : this.hitCut(x, y) !== null ? 'ew-resize' : ''
       this.onHoverChange?.(dot ? {
@@ -715,6 +799,13 @@ export class CycleEngine {
     const { offsetX: x, offsetY: y } = e
     const H = this.height
 
+    // window pill → edit its cycle
+    const pill = this.hitPill(x, y)
+    if (pill) {
+      this.onPillClick?.({ ...pill.info, canvasX: pill.x + pill.w / 2, canvasY: pill.y + pill.h })
+      return
+    }
+
     // check dot toggle
     const dot = this.hitDot(x, y)
     if (dot) {
@@ -776,6 +867,10 @@ export class CycleEngine {
       }
     }
     return best
+  }
+
+  private hitPill(x: number, y: number) {
+    return this.pillRects.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) ?? null
   }
 
   private dotsInRect(rect: { x0: number; y0: number; x1: number; y1: number }): MarqueeItem[] {

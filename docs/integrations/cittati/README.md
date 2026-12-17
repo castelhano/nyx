@@ -11,10 +11,10 @@ Cittati tracks the fleet by GPS and publishes the result as a Power BI report (`
 
 | Flow | Direction | How | Status |
 |---|---|---|---|
-| Trip execution (planned × done, punctuality, trip times) | Cittati → nyx | Report query endpoint | Reads work (ad hoc, 2026-11-19) |
+| Trip execution (planned × done, punctuality, trip times) | Cittati → nyx | Report query endpoint | Trips done read on demand by the cycle-time review |
 | Garage departures | Cittati → nyx | Report query endpoint | Model reachable, not queried yet |
 
-Nyx code doesn't call it yet.
+Nyx reads trip execution for the cycle-time review (`transit/transit-line/cycle-map`): `apps/api/src/modules/integrations/cittati/`, described in `docs/architecture/transit/cycle-map.md` → *Cittati BI source*.
 
 ---
 

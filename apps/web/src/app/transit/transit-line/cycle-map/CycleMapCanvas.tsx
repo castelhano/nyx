@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme }      from 'next-themes'
 import { CycleEngine }   from './cycle-engine'
-import { markOutliers, type Methodology } from './cycle-utils'
-import type { Direction, DotCluster, MarqueeSelection } from './types'
+import { markOutliers, windowKey, type Methodology, type Window, type WindowOverrides } from './cycle-utils'
+import type { Direction, DotCluster, MarqueeSelection, PillClickInfo } from './types'
 
 const DIR_LABEL: Record<Direction, string> = {
   OUTBOUND: 'IDA',
@@ -18,6 +18,11 @@ interface Props {
   cuts:           number[]
   subCuts:        number[]
   methodology:    Methodology
+  // the line's saved windows for this direction and day type; null hides them
+  saved:          Window[] | null
+  overrides:      WindowOverrides
+  // minutes typed for a window, or null to go back to the calculated value
+  onOverride:     (key: string, minutes: number | null) => void
   onCutsChange:   (cuts: number[]) => void
   onSubCutsChange: (subCuts: number[]) => void
   onHourClustersChange: (updated: Map<number, DotCluster[]>) => void
@@ -36,6 +41,9 @@ export function CycleMapCanvas({
   cuts,
   subCuts,
   methodology,
+  saved,
+  overrides,
+  onOverride,
   onCutsChange,
   onSubCutsChange,
   onHourClustersChange,
@@ -45,6 +53,7 @@ export function CycleMapCanvas({
   const engineRef   = useRef<CycleEngine | null>(null)
   const [detail, setDetail]     = useState<DetailPopup | null>(null)
   const [marquee, setMarquee]   = useState<MarqueeSelection | null>(null)
+  const [pill, setPill]         = useState<PillClickInfo | null>(null)
   const [containerW, setContainerW] = useState(0)
   const { resolvedTheme } = useTheme()
 
@@ -78,6 +87,7 @@ export function CycleMapCanvas({
       setDetail({ cluster: info.cluster, hour: info.hour, x: info.canvasX, y: info.canvasY })
     }
     engine.onMarqueeSelect  = (sel) => setMarquee(sel)
+    engine.onPillClick      = (info) => { setDetail(null); setPill(info) }
 
     return () => {
       ro.disconnect()
@@ -96,11 +106,12 @@ export function CycleMapCanvas({
 
   // sync data to engine (a non-React canvas drawing object) when props change
   useEffect(() => {
-    engineRef.current?.setData(hourClusters, cuts, subCuts, methodology)
+    engineRef.current?.setData(hourClusters, cuts, subCuts, methodology, saved, overrides)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setMarquee(null)
+    setPill(null)
     engineRef.current?.clearSelection()
-  }, [hourClusters, cuts, subCuts, methodology])
+  }, [hourClusters, cuts, subCuts, methodology, saved, overrides])
 
   // avg pill colors are read from the DOM at draw time — force a redraw
   // when the theme actually changes so they don't stay stuck on whichever
@@ -216,6 +227,17 @@ export function CycleMapCanvas({
           />
         )}
 
+        {/* window cycle editor */}
+        {pill && (
+          <WindowEditor
+            info={pill}
+            containerW={containerW}
+            onApply={m => { onOverride(windowKey(pill), m === pill.calculated ? null : m); setPill(null) }}
+            onReset={() => { onOverride(windowKey(pill), null); setPill(null) }}
+            onClose={() => setPill(null)}
+          />
+        )}
+
         {/* marquee selection popup */}
         {marquee && (
           <MarqueeConfirm
@@ -239,7 +261,7 @@ export function CycleMapCanvas({
       {/* cut zone hint */}
       <p className="text-[10px] text-muted-foreground/60 px-1">
         Clique perto da borda da coluna para corte (arraste para mover, clique de novo para remover)
-        Arraste sobre os pontos para selecionar vários.
+        Arraste sobre os pontos para selecionar vários. Clique no ciclo de uma janela para ajustá-lo.
       </p>
     </div>
   )
@@ -419,6 +441,97 @@ function MarqueeConfirm({ selection, containerW, containerH, onActivate, onDeact
           className="flex-1 text-xs rounded px-2 py-1.5 font-medium bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors cursor-pointer"
         >
           Remover
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ── window cycle editor ──────────────────────────────────────────────────────
+
+// 6 → "6h", 6.5 → "6h30"; `to` is the last half-hour slot, so the window ends half an hour later
+const slot = (v: number) => `${Math.floor(v)}h${v % 1 ? '30' : ''}`
+
+interface WindowEditorProps {
+  info:       PillClickInfo
+  containerW: number
+  onApply:    (minutes: number) => void
+  onReset:    () => void
+  onClose:    () => void
+}
+
+function WindowEditor({ info, containerW, onApply, onReset, onClose }: WindowEditorProps) {
+  const [value, setValue] = useState(String(info.minutes))
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { inputRef.current?.select() }, [])
+
+  useEffect(() => {
+    function onPointer(e: PointerEvent) {
+      if (!(e.target as Element).closest('[data-window-editor]')) onClose()
+    }
+    window.addEventListener('pointerdown', onPointer)
+    return () => window.removeEventListener('pointerdown', onPointer)
+  }, [onClose])
+
+  const minutes = Math.round(Number(value))
+  const valid   = Number.isFinite(minutes) && minutes > 0
+  const W       = 220
+  const left    = Math.max(8, Math.min(info.canvasX - W / 2, Math.max(8, containerW - W - 8)))
+
+  return (
+    <div
+      data-window-editor
+      className="absolute z-10 bg-popover border border-border rounded shadow-lg p-3 text-sm"
+      style={{ top: info.canvasY + 6, left, width: W }}
+      onKeyDown={e => {
+        if (e.key === 'Escape') { e.stopPropagation(); onClose() }
+        if (e.key === 'Enter' && valid) { e.preventDefault(); onApply(minutes) }
+      }}
+    >
+      <div className="flex items-center justify-between mb-2">
+        <span className="font-medium">Janela {slot(info.from)}–{slot(info.to + 0.5)}</span>
+        <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">✕</button>
+      </div>
+
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-xs mb-3">
+        <dt className="text-muted-foreground">Calculado</dt>
+        <dd className="text-right font-medium">{`${info.calculated}'`}</dd>
+        <dt className="text-muted-foreground">Cadastro atual</dt>
+        <dd className="text-right font-medium">{info.saved != null ? `${info.saved}'` : '—'}</dd>
+      </dl>
+
+      <label className="flex items-center gap-2 mb-3 text-xs">
+        <span className="text-muted-foreground">Usar</span>
+        <input
+          ref={inputRef}
+          type="number"
+          min={1}
+          max={300}
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          className="w-16 px-2 py-1 text-sm border border-input rounded-sm bg-input-bg focus:outline-none focus:ring-1 focus:ring-ring"
+        />
+        <span className="text-muted-foreground">min</span>
+      </label>
+
+      <div className="flex gap-2">
+        {info.overridden && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="flex-1 text-xs rounded px-2 py-1.5 font-medium bg-muted text-muted-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+          >
+            Voltar ao calculado
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!valid}
+          onClick={() => onApply(minutes)}
+          className="flex-1 text-xs rounded px-2 py-1.5 font-medium bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+        >
+          Aplicar
         </button>
       </div>
     </div>

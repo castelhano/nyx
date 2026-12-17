@@ -1,5 +1,6 @@
 import type { Direction, RawTrip, CsvData } from './types'
 import { toIsoDay } from './cycle-utils'
+import { groupTrips } from './trip-data'
 
 function parseDurationMinutes(s: string): number {
   if (!s || s === '-') return -1
@@ -22,7 +23,7 @@ function mapDirection(trajeto: string): Direction | null {
 
 export function parseCsv(text: string): CsvData {
   const rows = text.split(/\r?\n/).map(r => r.trim()).filter(Boolean)
-  if (rows.length < 2) return { lines: [], byLine: new Map(), rawCodes: new Map(), days: [], sampleDate: null }
+  if (rows.length < 2) return groupTrips([], new Map())
 
   const firstRow   = rows[0]
   const semicolons = (firstRow.match(/;/g) ?? []).length
@@ -42,10 +43,8 @@ export function parseCsv(text: string): CsvData {
   const iStatus  = col('Status da Viagem')
   const iEditada = col('Viagem Editada')
 
-  const byLine     = new Map<string, Map<Direction, RawTrip[]>>()
-  const days       = new Set<string>()
-  const rawCodes   = new Map<string, string>()
-  let sampleDate: string | null = null
+  const trips:   RawTrip[] = []
+  const rawCodes = new Map<string, string>()
 
   for (let i = 1; i < rows.length; i++) {
     const c = rows[i].split(delim).map(unquote)
@@ -80,20 +79,8 @@ export function parseCsv(text: string): CsvData {
     }
 
     if (!rawCodes.has(lineCode)) rawCodes.set(lineCode, rawCode)
-    if (!byLine.has(lineCode)) byLine.set(lineCode, new Map())
-    const dm = byLine.get(lineCode)!
-    if (!dm.has(dir)) dm.set(dir, [])
-    dm.get(dir)!.push(trip)
-
-    if (trip.day) days.add(trip.day)
-    if (sampleDate == null && trip.date) sampleDate = trip.date
+    trips.push(trip)
   }
 
-  return {
-    lines:  Array.from(byLine.keys()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
-    byLine,
-    rawCodes,
-    days:   Array.from(days).sort(),
-    sampleDate,
-  }
+  return groupTrips(trips, rawCodes)
 }

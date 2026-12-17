@@ -82,6 +82,13 @@ export function buildHourClusters(
   return result
 }
 
+/** A cycle change worth a window of its own: at least 5 min or 12% of the
+ *  reference, whichever is larger — same rule for suggested cuts and for
+ *  flagging a window that moved away from the saved one. */
+export function isRelevantChange(reference: number, value: number): boolean {
+  return Math.abs(value - reference) >= Math.max(5, reference * 0.12)
+}
+
 export function suggestCuts(trips: RawTrip[]): number[] {
   const byHour = new Map<number, number[]>()
   for (const t of trips) {
@@ -98,7 +105,7 @@ export function suggestCuts(trips: RawTrip[]): number[] {
   // anchor = average of the hour that opened the window currently being
   // accumulated. Each following hour is compared against the anchor, not
   // just the hour right before it, so a gradual drift spread over several
-  // hours (each individual step under 15%) still crosses the threshold
+  // hours (each individual step under the threshold) still crosses it
   // instead of hiding inside small hour-to-hour steps. The anchor resets to
   // the new hour whenever a cut fires, so it never compares against a window
   // that's already been split off.
@@ -106,7 +113,7 @@ export function suggestCuts(trips: RawTrip[]): number[] {
 
   for (let i = 1; i < hours.length; i++) {
     const curr = avg(byHour.get(hours[i])!)
-    if (anchor > 0 && Math.abs(curr - anchor) / anchor >= 0.15) {
+    if (anchor > 0 && isRelevantChange(anchor, curr)) {
       cuts.push(hours[i - 1])
       anchor = curr
     }
@@ -191,7 +198,7 @@ export type Window = {
   isDerived?:      boolean
 }
 
-type Candidate = { from: number; to: number; minutes: number }
+export type Candidate = { from: number; to: number; minutes: number }
 
 /** Builds the raw (pre-fill) window candidates from hour clusters, full cuts
  *  and 30min sub-cuts. `to` always marks the last half-hour slot included:
@@ -271,12 +278,62 @@ export function buildRawWindowCandidates(
   return candidates
 }
 
+// ── user-set cycle per window ────────────────────────────────────────────────
+
+/** Cycle minutes the user typed over a window's calculated value, keyed by the
+ *  window's bounds (windowKey). A window whose bounds change is a different
+ *  window: its old value no longer applies. */
+export type WindowOverrides = Record<string, number>
+
+export const windowKey = (w: { from: number; to: number }) => `${w.from}-${w.to}`
+
+/** Candidates with the user's value in place of the calculated one; `calculated`
+ *  keeps the original for display. */
+export function applyOverrides(candidates: Candidate[], overrides: WindowOverrides): Array<Candidate & { calculated: number; overridden: boolean }> {
+  return candidates.map(c => {
+    const o = overrides[windowKey(c)]
+    return o != null && c.minutes > 0
+      ? { ...c, minutes: o, calculated: c.minutes, overridden: true }
+      : { ...c, calculated: c.minutes, overridden: false }
+  })
+}
+
+/** Only the overrides whose window still exists under the given cuts. */
+export function keepLiveOverrides(
+  overrides:    WindowOverrides,
+  hourClusters: Map<number, DotCluster[]>,
+  cuts:         number[],
+  subCuts:      number[],
+): WindowOverrides {
+  const live = new Set(buildRawWindowCandidates(hourClusters, cuts, subCuts, 'linear').map(windowKey))
+  return Object.fromEntries(Object.entries(overrides).filter(([k]) => live.has(k)))
+}
+
+// ── comparison with the saved windows ────────────────────────────────────────
+
+/** The saved cycle over [from, to] (same half-hour slot convention as the
+ *  candidates): the saved windows it overlaps, weighted by overlap. null when
+ *  nothing saved covers it. */
+export function savedMinutesFor(from: number, to: number, saved: Window[] | undefined): number | null {
+  if (!saved?.length) return null
+  const a = from, b = to + 0.5
+  let total = 0, span = 0
+  for (const w of saved) {
+    const o = Math.min(b, w.to + 0.5) - Math.max(a, w.from)
+    if (o <= 0) continue
+    total += w.minutes * o
+    span  += o
+  }
+  return span > 0 ? Math.round(total / span) : null
+}
+
 export function computeWindows(
   hourClusters: Map<number, DotCluster[]>,
   cuts: number[],
   subCuts: number[],
   intervalMinutes: number,
   methodology: Methodology,
+  overrides: WindowOverrides = {},
 ): Window[] {
   const hours = Array.from(hourClusters.keys()).sort((a, b) => a - b)
   if (hours.length === 0) return []
@@ -284,7 +341,7 @@ export function computeWindows(
   const minH = hours[0]
   const maxH = hours[hours.length - 1]
 
-  const candidates = buildRawWindowCandidates(hourClusters, cuts, subCuts, methodology)
+  const candidates = applyOverrides(buildRawWindowCandidates(hourClusters, cuts, subCuts, methodology), overrides)
   if (candidates.every(c => c.minutes === 0)) return []
 
   // measured windows keep their average; windows with no data (e.g. a cut
@@ -379,22 +436,18 @@ export function parseIsoWeekday(dateStr: string): number | null {
   return jsDay === 0 ? 7 : jsDay
 }
 
-/** Suggests which registered DayType a CSV import belongs to, from the date of
- *  its first trip — matches against each DayType's own `pattern.days` (ISO
- *  weekday numbers) instead of hardcoding day-type codes, so it works with
- *  whatever day types this system has configured. DayTypes with no pattern
- *  (e.g. "Especial"/"Férias") can never match — there's nothing in a date
- *  alone to tell those apart from a regular weekday. Returns null (no
- *  suggestion) when the date can't be parsed or no configured pattern covers
- *  its weekday. */
-export function suggestDayTypeCode(sampleDate: string | null, dayTypes: DayTypeOption[]): string | null {
-  if (!sampleDate) return null
-  const isoWeekday = parseIsoWeekday(sampleDate)
-  if (isoWeekday == null) return null
-
-  for (const dt of dayTypes) {
-    const days = (dt.pattern as { days?: unknown } | null)?.days
-    if (Array.isArray(days) && days.includes(isoWeekday)) return dt.code
+/** The registered DayType most of the given days (YYYY-MM-DD) fall under, by
+ *  its own weekday pattern — so a period of mostly weekdays suggests the
+ *  weekday type even when it starts on a Saturday. DayTypes with no pattern
+ *  ("Especial"/"Férias") can't be told apart from a date alone and are never
+ *  suggested. null when no day matches any pattern. */
+export function suggestDayTypeCode(days: string[], dayTypes: DayTypeOption[]): string | null {
+  const freq = new Map<string, number>()
+  for (const d of days) {
+    const dt = dayTypeOfDay(d, dayTypes)
+    if (dt) freq.set(dt.code, (freq.get(dt.code) ?? 0) + 1)
   }
-  return null
+  let best: string | null = null, bestN = 0
+  for (const [code, n] of freq) if (n > bestN) { best = code; bestN = n }
+  return best
 }
