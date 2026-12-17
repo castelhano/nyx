@@ -15,6 +15,7 @@
 [ ] Relatorio linha (horarios corridos)
 [ ] Tela de ajuste de ciclo, adicionar controle para filtro de daytype (somente dias uteis;sabados;etc) e ja integrar com layout Cittati
 [ ] Edição da escala diária
+[ ] Planos gerados guardar parametros de geração? ou logica conseguir inferir para carregar dados do plano
 
 ## Medio
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
