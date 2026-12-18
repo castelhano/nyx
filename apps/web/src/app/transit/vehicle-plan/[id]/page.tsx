@@ -152,6 +152,39 @@ export default function VehiclePlanPage() {
     handleAdjustCycle, handleFinalizePlan, handleRenumberBlocks, handleDistributeHeadway, handleTripTimingOp,
   } = editor
 
+  // warn on reload/close with pending Gantt edits. F5 / Ctrl+R are caught first and ask
+  // through the app's confirm modal; the browser's own reload button and closing the tab
+  // can only get the native prompt.
+  useEffect(() => {
+    if (pendingCount === 0) return
+    let reloading = false
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (reloading) return
+      e.preventDefault(); e.returnValue = ''
+    }
+    const onKeyDown = async (e: KeyboardEvent) => {
+      const isReload = e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')
+      if (!isReload) return
+      e.preventDefault()
+      e.stopPropagation()
+      const ok = await confirm({
+        title:        'Recarregar a página?',
+        description:  `Há ${pendingCount} ${pendingCount === 1 ? 'alteração pendente' : 'alterações pendentes'} não salvas, que serão perdidas.`,
+        confirmLabel: 'Recarregar',
+        variant:      'destructive',
+      })
+      if (!ok) return
+      reloading = true
+      window.location.reload()
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [pendingCount, confirm])
+
   const [linesPanelOpen,    setLinesPanelOpen]    = useState(false)
   // the empresas of the plan's blocks — BlockFilterBar's empresa list; "Não atribuída" last when
   // some block has none
