@@ -44,13 +44,13 @@ export class VehiclePlanExportService {
 
     // the LineSchedule pinned to this line within this plan (VehiclePlanLine.lineScheduleId)
     // supplies the "vigência" (validFrom) printed in the header — null while the line has no
-    // approved schedule pinned yet
+    // approved schedule pinned yet — and the approvalRef printed beside the plan's id
     const planLines = await db.vehiclePlanLine.findMany({
       where:  { vehiclePlanId, lineId: { in: lineIds } },
-      select: { lineId: true, lineSchedule: { select: { validFrom: true } } },
+      select: { lineId: true, lineSchedule: { select: { validFrom: true, approvalRef: true } } },
     })
-    const validFromByLineId = new Map<string, Date | null>(
-      planLines.map((pl: any) => [pl.lineId, pl.lineSchedule?.validFrom ?? null]),
+    const scheduleByLineId = new Map<string, { validFrom: Date | null; approvalRef: string } | null>(
+      planLines.map((pl: any) => [pl.lineId, pl.lineSchedule]),
     )
 
     const built = await Promise.all(lineIds.map(async (lineId) => {
@@ -60,8 +60,8 @@ export class VehiclePlanExportService {
       const bands         = bandCarros(assembled, layouts)
       const summary       = await computeOsoSummary(this.prisma, assembled)
       const observations  = computeOsoObservations(assembled)
-      const validFrom     = validFromByLineId.get(lineId) ?? null
-      return { line, assembled, layouts, bands, summary, observations, validFrom }
+      const schedule      = scheduleByLineId.get(lineId)
+      return { line, assembled, layouts, bands, summary, observations, validFrom: schedule?.validFrom, approvalRef: schedule?.approvalRef }
     }))
 
     built.sort((a, b) => {
@@ -71,10 +71,10 @@ export class VehiclePlanExportService {
         || a.line.code.localeCompare(b.line.code, undefined, { numeric: true })
     })
 
-    const sheets: RenderOsoSheetInput[] = built.map(({ line, assembled, layouts, bands, summary, observations, validFrom }) => ({
+    const sheets: RenderOsoSheetInput[] = built.map(({ line, assembled, layouts, bands, summary, observations, validFrom, approvalRef }) => ({
       lineCode: line.code,
       lineName: line.name,
-      assembled, layouts, bands, summary, observations, validFrom,
+      assembled, layouts, bands, summary, observations, validFrom, approvalRef,
       scope:    scopeConfig,
     }))
 

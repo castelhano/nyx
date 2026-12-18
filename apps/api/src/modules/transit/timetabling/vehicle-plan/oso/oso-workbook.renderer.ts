@@ -45,6 +45,8 @@ export interface RenderOsoSheetInput {
   // LineSchedule.validFrom pinned to this line in this plan (VehiclePlanLine.lineScheduleId) —
   // printed in the Início field and its year in A3, null while no approved schedule is pinned yet
   validFrom?:    Date | null
+  // that same schedule's approvalRef, printed small beside the plan's id — null when none is pinned
+  approvalRef?:  string | null
 }
 
 const FONT_NAME    = 'Arial'
@@ -492,7 +494,7 @@ function renderOsoSheet(
   labelByRouteLocalityId:   Map<string, string>,
   minutesBeforeDestination: Map<string, number>,
 ): void {
-  const { lineCode, lineName, assembled, layouts, bands, summary, observations, scope, validFrom } = input
+  const { lineCode, lineName, assembled, layouts, bands, summary, observations, scope, validFrom, approvalRef } = input
 
   // Grid height is inferred per band from real usage instead of a fixed 20 rows (no reason to
   // print 18 empty rows under a 2-trip carro) — computed once up front, both to size each
@@ -808,6 +810,10 @@ function renderOsoSheet(
     cell.border = { ...cell.border, bottom: MEDIUM }
   }
   if (summary.kmDetail) renderKmDetail(ws, summary.kmDetail, summary.totals.km, resumoStart)
+  // where the sheet came from: spills leftwards over S:T, empty even when the km detail takes this row
+  setCell(ws, addr(LAST_DATA_COL, resumoStart + 12), [approvalRef, assembled.vehiclePlanId].filter(Boolean).join(' · '), {
+    font: baseFont({ size: 5.5, italic: true, color: { argb: 'FF808080' } }), align: { horizontal: 'right' },
+  })
 
   const r43 = resumoStart + 13
   setCell(ws, addr(2, r43), 'EXTENSÃO DA LINHA', { font: baseFont({ bold: true }), fill: TAN_FILL, border: { top: MEDIUM, bottom: THIN, left: MEDIUM, right: MEDIUM }, merge: rangeAddr(2, r43, 8, r43) })
