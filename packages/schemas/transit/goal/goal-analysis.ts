@@ -21,7 +21,7 @@ const ASYMMETRY_TOLERANCE = 0.15
 const ONE_WAY_HOURS = 3
 
 import type { Direction, GenWindow, LineGenMetrics } from '../line-generator/line-generator'
-import { seedLineWindows, totalCycleMinutes } from '../line-generator/line-generator'
+import { seedLineWindowsByCycle, totalCycleMinutes } from '../line-generator/line-generator'
 import type { RangeCriterion } from '../settings-planning.schema'
 import type { VehiclePlanGoal, GoalKmWindow, GoalKind } from '../vehicle-plan-goal.schema'
 import { isReduceGoal } from '../vehicle-plan-goal.schema'
@@ -38,8 +38,8 @@ export const GOAL_NO_BRANCH    = ''
 const FREQUENCY_WEIGHT = 20
 // how much faster the cost grows past a criterion's idealMax than inside it
 const OVER_IDEAL_FACTOR = 4
-// same tolerance the line generator modal seeds its bands with (Baixa)
-const BAND_TOLERANCE = 1
+// cycle rows within 3' merge (the generator's former "Baixa" tolerance, which this was calibrated on)
+const BAND_CYCLE_TOLERANCE = 3
 
 // the two peaks, decimal hours — mirrors PEAK_HOURS of the plan scoring (plan-scoring.calc.ts);
 // a km goal "fora do pico" works on every band outside them
@@ -423,7 +423,7 @@ function bandRate(band: GoalBand, cut: number, filter: Set<string> | null): numb
  *  list is this, index for index, and the goal generation rebuilds it the same way to apply the
  *  changes. */
 export function goalSeedWindows(metrics: LineGenMetrics | null, dayTypeCode: string, capacity: number, splits: number[] = []): GenWindow[] {
-  return seedLineWindows(metrics, dayTypeCode, BAND_TOLERANCE, capacity)
+  return seedLineWindowsByCycle(metrics, dayTypeCode, BAND_CYCLE_TOLERANCE, capacity)
     .filter(w => w.to > w.from)
     .flatMap(w => {
       const cuts = [...new Set(splits)].filter(h => h > w.from && h < w.to).sort((a, b) => a - b)

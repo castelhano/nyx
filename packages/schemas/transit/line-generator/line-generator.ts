@@ -188,8 +188,25 @@ export function absorbPartialGaps(rows: GenWindow[]): GenWindow[] {
 
 export type ToleranceLevel = 0 | 1 | 2 | 3 // Nenhuma, Baixa, Média, Alta
 
-export const TOLERANCE_MINUTES: Record<ToleranceLevel, number> = { 0: 0, 1: 3, 2: 5, 3: 8 }
 export const TOLERANCE_LABELS:  Record<ToleranceLevel, string> = { 0: 'Nenhuma', 1: 'Baixa', 2: 'Média', 3: 'Alta' }
+
+/** How much the generator smooths a line's fleet over the day (the tolerance switch): fewer
+ *  vehicles going in and out, paid for with more vehicles on the road — merging always keeps
+ *  the larger fleet. Level 0 is the fleet the demand asks for hour by hour (bands under an
+ *  hour absorbed, as before). From level 1:
+ *  - neighbor bands whose fleets differ by at most `max(abs, ofPeak × peak fleet)` merge;
+ *  - a band shorter than `minMinutes` lower than a neighbor is lifted into it;
+ *  - with `keepEdges`, the pre-peak (before the first band at ≥ 70% of the peak fleet) and the
+ *    post-peak (after the last one) never merge into the peaks — only from Alta on.
+ *  Fleet only: the cycle stays as registered for the line (a fleet band may span a cycle change,
+ *  which moves no vehicle); tightening the cycle is the user's call (mergeWithNext). */
+export interface FleetDensity { minMinutes: number; abs: number; ofPeak: number; keepEdges: boolean }
+export const FLEET_DENSITY: Record<Exclude<ToleranceLevel, 0>, FleetDensity> = {
+  1: { minMinutes: 90,  abs: 0, ofPeak: 0.10, keepEdges: true },
+  2: { minMinutes: 150, abs: 1, ofPeak: 0.25, keepEdges: true },
+  3: { minMinutes: 210, abs: 2, ofPeak: 0.35, keepEdges: false },
+}
+const PEAK_SHARE = 0.7
 
 // Block assignment (Fase 3): when trying to fit a trip into an already-open block, how much
 // to "tighten" that block's previous trip before giving up and opening a new block.
@@ -386,6 +403,129 @@ export function deriveFleetBands(
   }))
 }
 
+// ── fleet density (tolerance levels 1+) ──────────────────────────────────────
+
+interface DensityBand { from: number; to: number; fleet: number; min: number; max: number; zone: 'pre' | 'core' | 'post' }
+
+/** The fleet per half-hour slot smoothed to the density level — see FLEET_DENSITY. */
+function smoothFleet(slots: { from: number; to: number; fleet: number }[], density: FleetDensity): number[] {
+  const peak = Math.max(0, ...slots.map(s => s.fleet))
+  const peakIdx  = slots.map((s, i) => s.fleet >= PEAK_SHARE * peak ? i : -1).filter(i => i >= 0)
+  const firstPeak = peakIdx[0] ?? 0
+  const lastPeak  = peakIdx[peakIdx.length - 1] ?? slots.length - 1
+  const zoneOf = (i: number): DensityBand['zone'] =>
+    !density.keepEdges ? 'core' : i < firstPeak ? 'pre' : i > lastPeak ? 'post' : 'core'
+
+  let bands: DensityBand[] = []
+  slots.forEach((s, i) => {
+    const last = bands[bands.length - 1]
+    const zone = zoneOf(i)
+    if (last && last.to === s.from && last.fleet === s.fleet && last.zone === zone) last.to = s.to
+    else bands.push({ from: s.from, to: s.to, fleet: s.fleet, min: s.fleet, max: s.fleet, zone })
+  })
+
+  const allowance = Math.max(density.abs, density.ofPeak * peak)
+  const adjacent  = (a: DensityBand, b: DensityBand) => a.to === b.from && a.zone === b.zone
+  const merge = (i: number) => {
+    const a = bands[i], b = bands[i + 1]
+    bands = [...bands.slice(0, i), {
+      from: a.from, to: b.to, fleet: Math.max(a.fleet, b.fleet),
+      min: Math.min(a.min, b.min), max: Math.max(a.max, b.max), zone: a.zone,
+    }, ...bands.slice(i + 2)]
+  }
+
+  // 1) close fleets merge, the closest pair first (then the shortest) — bounded by the span of
+  //    every fleet already merged in, so a chain of small steps can't creep past the allowance
+  for (;;) {
+    let best = -1, bestSpan = Infinity, bestLen = Infinity
+    for (let i = 0; i < bands.length - 1; i++) {
+      const a = bands[i], b = bands[i + 1]
+      if (!adjacent(a, b)) continue
+      const span = Math.max(a.max, b.max) - Math.min(a.min, b.min)
+      const len  = b.to - a.from
+      if (span <= allowance && (span < bestSpan || (span === bestSpan && len < bestLen))) { best = i; bestSpan = span; bestLen = len }
+    }
+    if (best < 0) break
+    merge(best)
+  }
+
+  // 2) short dips are lifted into their closest higher neighbor, the shortest first
+  for (;;) {
+    let best = -1, into = 0, bestLen = Infinity
+    bands.forEach((b, i) => {
+      const len = (b.to - b.from) * 60
+      if (len >= density.minMinutes || len >= bestLen) return
+      const prev = bands[i - 1], next = bands[i + 1]
+      const up = [prev && adjacent(prev, b) && prev.fleet > b.fleet ? prev : null, next && adjacent(b, next) && next.fleet > b.fleet ? next : null]
+      const target = up[0] && up[1] ? (up[0].fleet <= up[1].fleet ? -1 : 1) : up[0] ? -1 : up[1] ? 1 : 0
+      if (target === 0) return
+      best = i; into = target; bestLen = len
+    })
+    if (best < 0) break
+    merge(into < 0 ? best - 1 : best)
+  }
+
+  return slots.map(s => bands.find(b => s.from >= b.from && s.to <= b.to)!.fleet)
+}
+
+/** Generation windows from the cycle rows (as registered) and the fleet smoothed to the
+ *  density level: one window per stretch with the same cycle row and the same fleet. */
+function densityWindows(
+  cycleRows:       GenWindow[],
+  demand:          Partial<Record<Direction, Record<string, number>>>,
+  vehicleCapacity: number,
+  renewalIndex:    number,
+  density:         FleetDensity,
+): GenWindow[] {
+  const hasAnyDemand = Object.keys(demand.OUTBOUND ?? {}).length > 0 || Object.keys(demand.INBOUND ?? {}).length > 0
+  const slots: { from: number; to: number; fleet: number; row: GenWindow }[] = []
+  for (let slot = 0; slot < 24; slot += SLOT_STEP) {
+    const row = findCycleRow(cycleRows, slot)
+    if (!row) continue
+    const fleet = fleetNeededForHour(Math.floor(slot), totalCycleMinutes(row), demand, vehicleCapacity, renewalIndex, hasAnyDemand)
+    slots.push({ from: slot, to: slot + SLOT_STEP, fleet, row })
+  }
+  const fleets = smoothFleet(slots, density)
+
+  const out: GenWindow[] = []
+  let lastRow: GenWindow | null = null
+  slots.forEach((s, i) => {
+    const last = out[out.length - 1]
+    if (last && lastRow === s.row && last.to === s.from && last.fleetCount === fleets[i]) { last.to = s.to; return }
+    lastRow = s.row
+    out.push({
+      id:               crypto.randomUUID(),
+      from:             s.from,
+      to:               s.to,
+      outboundMinutes:  s.row.outboundMinutes,
+      outboundKnown:    s.row.outboundKnown,
+      outboundInterval: s.row.outboundInterval,
+      inboundMinutes:   s.row.inboundMinutes,
+      inboundKnown:     s.row.inboundKnown,
+      inboundInterval:  s.row.inboundInterval,
+      fleetCount:       fleets[i],
+      reservedFlow:             null,
+      reservedOverrideMinutes:  null,
+    })
+  })
+  return out
+}
+
+/** The windows' fleet over the operation (opStart–opEnd, minutes of the day): the fleet of each
+ *  stretch, in order (consecutive windows with the same fleet count as one), how many times it
+ *  changes and the vehicle-hours it adds up to. */
+export function fleetProfile(windows: GenWindow[], opStart = 0, opEnd = 24 * 60): { sequence: number[]; changes: number; vehicleHours: number } {
+  const sequence: number[] = []
+  let vehicleHours = 0
+  for (const w of [...windows].sort((a, b) => a.from - b.from)) {
+    const hours = Math.min(w.to, opEnd / 60) - Math.max(w.from, opStart / 60)
+    if (hours <= 0) continue
+    if (sequence[sequence.length - 1] !== w.fleetCount) sequence.push(w.fleetCount)
+    vehicleHours += w.fleetCount * hours
+  }
+  return { sequence, changes: Math.max(0, sequence.length - 1), vehicleHours }
+}
+
 // The parts of TransitLine.metrics the generator seeds from (demand is not in the zod schema yet,
 // see TransitLine.metrics in transit.prisma).
 export interface LineGenMetrics {
@@ -409,23 +549,42 @@ export function lineDemandFor(
   return { demand: {}, fromFallback: false }
 }
 
-/** A line's generation bands for a day type (chain), from its registered cycle windows and
- *  demand: unified ida/volta timeline → partial gaps absorbed → merged by tolerance → fleet per
- *  band from demand. Windows and demand fall back along the chain (cycleWindowsFor, which ends
- *  in 'U' like resolveCycleWindow does; lineDemandFor). */
+/** A line's generation windows for a day type (chain), from its registered cycle windows and
+ *  demand: unified ida/volta timeline → partial gaps absorbed → fleet per band from demand,
+ *  smoothed to the tolerance (density) level — see FLEET_DENSITY. Windows and demand fall back
+ *  along the chain (cycleWindowsFor, which ends in 'U' like resolveCycleWindow does;
+ *  lineDemandFor). */
 export function seedLineWindows(
   metrics:         LineGenMetrics | null | undefined,
   dayTypes:        DayTypeCodes,
   tolerance:       ToleranceLevel,
   vehicleCapacity: number,
 ): GenWindow[] {
-  const windowsForDay = cycleWindowsFor(metrics, dayTypes) as Partial<Record<Direction, CycleWindow[]>> | undefined
-  const base       = buildUnifiedWindows(windowsForDay?.OUTBOUND ?? [], windowsForDay?.INBOUND ?? [])
-  const absorbed   = absorbPartialGaps(base)
-  const toleranced = mergeByTolerance(absorbed, TOLERANCE_MINUTES[tolerance])
+  const rows       = lineCycleRows(metrics, dayTypes)
   const { demand } = lineDemandFor(metrics, dayTypes)
-  const renewal = metrics?.renewalIndex?.overall ?? 0
-  return deriveFleetBands(toleranced, demand, vehicleCapacity, renewal)
+  const renewal    = metrics?.renewalIndex?.overall ?? 0
+  return tolerance === 0
+    ? deriveFleetBands(rows, demand, vehicleCapacity, renewal)
+    : densityWindows(rows, demand, vehicleCapacity, renewal, FLEET_DENSITY[tolerance])
+}
+
+/** The goal planning's bands: cycle rows merged within `cycleToleranceMinutes` (mergeByTolerance)
+ *  and the hour-by-hour fleet — the generator's former "Baixa" tolerance, kept as the goal
+ *  analysis was calibrated on it. */
+export function seedLineWindowsByCycle(
+  metrics:               LineGenMetrics | null | undefined,
+  dayTypes:              DayTypeCodes,
+  cycleToleranceMinutes: number,
+  vehicleCapacity:       number,
+): GenWindow[] {
+  const rows       = mergeByTolerance(lineCycleRows(metrics, dayTypes), cycleToleranceMinutes)
+  const { demand } = lineDemandFor(metrics, dayTypes)
+  return deriveFleetBands(rows, demand, vehicleCapacity, metrics?.renewalIndex?.overall ?? 0)
+}
+
+function lineCycleRows(metrics: LineGenMetrics | null | undefined, dayTypes: DayTypeCodes): GenWindow[] {
+  const windowsForDay = cycleWindowsFor(metrics, dayTypes) as Partial<Record<Direction, CycleWindow[]>> | undefined
+  return absorbPartialGaps(buildUnifiedWindows(windowsForDay?.OUTBOUND ?? [], windowsForDay?.INBOUND ?? []))
 }
 
 /** Passengers per vehicle the generator sizes a line's supply with: the planning settings'

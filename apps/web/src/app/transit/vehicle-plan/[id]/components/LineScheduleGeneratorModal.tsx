@@ -20,7 +20,7 @@ import {
   updateWindowBoundary, computeBoundaryFlags, mergeWithNext, splitWindow, closeFrequency, totalCycleMinutes,
   effectiveCycleWindow, computeOfertaSeries, estimateGeneration, generateRounds, assignRoundsToBlocks,
   minutesToLabel, labelToMinutes, hourToLabel, labelToHour,
-  TOLERANCE_MINUTES, TOLERANCE_LABELS, DEFAULT_MANEUVER_MARGIN_MINUTES,
+  FLEET_DENSITY, TOLERANCE_LABELS, DEFAULT_MANEUVER_MARGIN_MINUTES, fleetProfile,
   checkServiceRequirements, routeStopFractions, serviceRequirementWindowText,
   seedLineWindows, lineDemandFor, cycleWindowsCode, lineVehicleCapacity, planningSettingsSchema, type DayTypeCodes,
   type LineGenMetrics, type LineVehicleTypes, type PlanningSettings, type VehicleTypeValue,
@@ -45,6 +45,18 @@ function pairedDirectionOf(d: Direction): Direction {
   return d === 'OUTBOUND' ? 'INBOUND' : d === 'INBOUND' ? 'OUTBOUND' : 'CIRCULAR'
 }
 const TOLERANCE_LEVELS: ToleranceLevel[] = [0, 1, 2, 3]
+
+const durationLabel = (min: number) => `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}`
+
+// what each tolerance level does to the fleet (FLEET_DENSITY) — the cycle is never touched
+function densityHint(level: ToleranceLevel): string {
+  if (level === 0) return 'Nenhuma tolerância — frota pela demanda, hora a hora (só faixas de menos de 1h são absorvidas)'
+  const d = FLEET_DENSITY[level]
+  const step = d.abs > 0 ? `até ${d.abs} ${d.abs === 1 ? 'carro' : 'carros'} ou ${Math.round(d.ofPeak * 100)}% do pico` : `até ${Math.round(d.ofPeak * 100)}% do pico`
+  return `${TOLERANCE_LABELS[level]} tolerância — junta faixas de frota com diferença de ${step}; faixas de menos de ${durationLabel(d.minMinutes)} sobem para a vizinha maior; `
+    + (d.keepEdges ? 'pré e pós-pico ficam separados' : 'pré e pós-pico entram na regra')
+    + '. Ao juntar, fica sempre a frota maior. O ciclo não muda.'
+}
 
 const TABS = [
   { key: 'janelas', label: 'Janelas' },
@@ -669,6 +681,8 @@ export function LineScheduleGeneratorModal({
   // one line at a time even in multiline mode, picked via the small pill selector.
   const [activeLineId, setActiveLineId] = useState(lineIds[0])
   const [openLineId,   setOpenLineId]   = useState(lineIds[0]) // accordion — which line's Janelas section is expanded
+  // line whose fleet summary (next to the tolerance switch) is open
+  const [fleetInfoLineId, setFleetInfoLineId] = useState<string | null>(null)
   const [activeDir,    setActiveDir]    = useState<Direction>('OUTBOUND')
   const [isGenerating, setIsGenerating] = useState(false)
   const [attemptedGenerate, setAttemptedGenerate] = useState(false)
@@ -1621,6 +1635,10 @@ export function LineScheduleGeneratorModal({
                     const cycleFrom  = cycleCode && cycleCode !== dayTypeCode
                       ? (cycleCode === baseDayTypeCode ? baseDayType?.name : 'Dia Útil')
                       : null
+                    // the fleet as the windows run it vs. as the demand asks hour by hour (Nenhuma)
+                    const fleetNow  = fleetProfile(st.windows, st.opStart, st.opEnd)
+                    const fleetBase = fleetProfile(seedLineWindows(line?.metrics, dayTypes, 0, st.vehicleCapacity), st.opStart, st.opEnd)
+                    const extraVh   = Math.round(fleetNow.vehicleHours - fleetBase.vehicleHours)
 
                     const janelasBody = (
                       <>
@@ -1684,7 +1702,7 @@ export function LineScheduleGeneratorModal({
                                     key={level}
                                     type="button"
                                     onClick={() => changeTolerance(lineId, level)}
-                                    title={`${TOLERANCE_LABELS[level]} tolerância — mescla janelas em sequência com ciclo total até ${TOLERANCE_MINUTES[level]}' de diferença`}
+                                    title={densityHint(level)}
                                     className="p-0.5 -m-0.5"
                                   >
                                     <span className={`block w-2.5 h-2.5 rounded-full border transition-colors ${
@@ -1693,9 +1711,29 @@ export function LineScheduleGeneratorModal({
                                   </button>
                                 ))}
                               </div>
-                              <span className="text-xs text-muted-foreground">
-                                {TOLERANCE_LABELS[st.mergeTolerance]} tolerância · {TOLERANCE_MINUTES[st.mergeTolerance]}&apos;
+                              <span className="text-xs text-muted-foreground" title={densityHint(st.mergeTolerance)}>
+                                {TOLERANCE_LABELS[st.mergeTolerance]} tolerância
                               </span>
+                              {fleetNow.sequence.length > 0 && (
+                                <span className="relative">
+                                  <button
+                                    type="button"
+                                    onClick={() => setFleetInfoLineId(id => id === lineId ? null : lineId)}
+                                    title="Variação da frota"
+                                    className="p-0.5 -m-0.5 text-muted-foreground hover:text-foreground transition-colors"
+                                  >
+                                    <Icons.Info className="w-3.5 h-3.5" />
+                                  </button>
+                                  {fleetInfoLineId === lineId && (
+                                    <FleetInfo
+                                      now={fleetNow}
+                                      base={fleetBase}
+                                      extraVh={extraVh}
+                                      onClose={() => setFleetInfoLineId(null)}
+                                    />
+                                  )}
+                                </span>
+                              )}
                               {cycleFrom && <Badge label={`Ciclo de ${cycleFrom}`} color="warning" />}
                             </div>
                             <div className="flex items-center gap-3">
@@ -2272,6 +2310,46 @@ export function LineScheduleGeneratorModal({
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+// ── fleet summary popover (tolerance switch) ─────────────────────────────────
+
+type FleetProfile = ReturnType<typeof fleetProfile>
+
+// the windows' fleet against the fleet the demand asks hour by hour (Nenhuma)
+function FleetInfo({ now, base, extraVh, onClose }: { now: FleetProfile; base: FleetProfile; extraVh: number; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    function onPointer(e: PointerEvent) {
+      if (!ref.current?.contains(e.target as Node) && !(e.target as Element).closest('button[title="Variação da frota"]')) onClose()
+    }
+    function onKey(e: KeyboardEvent) { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    window.addEventListener('pointerdown', onPointer)
+    window.addEventListener('keydown', onKey, true)
+    return () => { window.removeEventListener('pointerdown', onPointer); window.removeEventListener('keydown', onKey, true) }
+  }, [onClose])
+
+  const diff = now.changes - base.changes
+  return (
+    <div ref={ref} className="absolute left-0 top-full mt-1.5 z-20 w-72 rounded-md border border-border bg-popover p-3 shadow-lg text-xs space-y-2">
+      <p className="font-medium text-foreground">Variação da frota</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-muted-foreground">Janelas</dt>
+        <dd className="tabular-nums">{now.sequence.join(' · ')}</dd>
+        <dt className="text-muted-foreground">Pela demanda</dt>
+        <dd className="tabular-nums">{base.sequence.join(' · ')}</dd>
+        <dt className="text-muted-foreground">Trocas</dt>
+        <dd className="tabular-nums">
+          {now.changes}{diff !== 0 && <span className="text-muted-foreground"> ({diff > 0 ? '+' : '−'}{Math.abs(diff)} vs. {base.changes})</span>}
+        </dd>
+        <dt className="text-muted-foreground">Veículos·hora</dt>
+        <dd className="tabular-nums">
+          {Math.round(now.vehicleHours)}{extraVh !== 0 && <span className="text-muted-foreground"> ({extraVh > 0 ? '+' : '−'}{Math.abs(extraVh)})</span>}
+        </dd>
+      </dl>
+      <p className="text-muted-foreground">Dentro do horário de operação. &quot;Pela demanda&quot; é a frota hora a hora (Nenhuma tolerância).</p>
     </div>
   )
 }
