@@ -21,7 +21,7 @@ export class VehiclePlanExportService {
     const db   = this.prisma as any
     const plan = await db.vehiclePlan.findUniqueOrThrow({
       where:  { id: vehiclePlanId },
-      select: { id: true, scopeId: true },
+      select: { id: true, scopeId: true, dayType: { select: { code: true, name: true } } },
     })
 
     const lines = await db.transitLine.findMany({
@@ -74,6 +74,7 @@ export class VehiclePlanExportService {
     const sheets: RenderOsoSheetInput[] = built.map(({ line, assembled, layouts, bands, summary, observations, validFrom, approvalRef }) => ({
       lineCode: line.code,
       lineName: line.name,
+      dayType:  plan.dayType,
       assembled, layouts, bands, summary, observations, validFrom, approvalRef,
       scope:    scopeConfig,
     }))

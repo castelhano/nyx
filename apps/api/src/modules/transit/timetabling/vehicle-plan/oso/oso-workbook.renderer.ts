@@ -36,6 +36,8 @@ export interface OsoScopeConfig {
 export interface RenderOsoSheetInput {
   lineCode:      string
   lineName:      string
+  // the plan's own day type (a special plan's is Férias/Especial, not its base's)
+  dayType:       { code: string; name: string }
   assembled:     OsoAssembled
   layouts:       Map<string, OsoCarroLayout>
   bands:         OsoBand[]
@@ -494,7 +496,7 @@ function renderOsoSheet(
   labelByRouteLocalityId:   Map<string, string>,
   minutesBeforeDestination: Map<string, number>,
 ): void {
-  const { lineCode, lineName, assembled, layouts, bands, summary, observations, scope, validFrom, approvalRef } = input
+  const { lineCode, lineName, dayType, assembled, layouts, bands, summary, observations, scope, validFrom, approvalRef } = input
 
   // Grid height is inferred per band from real usage instead of a fixed 20 rows (no reason to
   // print 18 empty rows under a 2-trip carro) — computed once up front, both to size each
@@ -587,7 +589,7 @@ function renderOsoSheet(
   setCell(ws, 'B3', 'LINHA:', { font: baseFont(), border: { left: MEDIUM, top: MEDIUM, bottom: THIN } })
   setCell(ws, 'C3', lineCode, { font: baseFont({ bold: true }), border: { top: MEDIUM, bottom: THIN } })
   setCell(ws, 'D3', lineName.toUpperCase(), { align: { horizontal: 'left' }, font: baseFont({ bold: true }), border: { top: MEDIUM, bottom: THIN } })
-  setCell(ws, 'B4', 'Horários - DIAS ÚTEIS', { align: { horizontal: 'left' }, font: baseFont({ bold: true }), border: { left: MEDIUM, top: THIN, bottom: MEDIUM }, merge: 'B4:Q4' })
+  setCell(ws, 'B4', `Horários - ${dayType.code === 'U' ? 'DIAS ÚTEIS' : dayType.name.toUpperCase()}`, { align: { horizontal: 'left' }, font: baseFont({ bold: true }), border: { left: MEDIUM, top: THIN, bottom: MEDIUM }, merge: 'B4:Q4' })
 
   setCell(ws, 'R1', 'OSO Nº', { font: baseFont({ bold: true }), border: BOX, merge: 'R1:U2' })
   setCell(ws, 'R3', '', { border: BOX, merge: 'R3:U4' })
@@ -810,10 +812,6 @@ function renderOsoSheet(
     cell.border = { ...cell.border, bottom: MEDIUM }
   }
   if (summary.kmDetail) renderKmDetail(ws, summary.kmDetail, summary.totals.km, resumoStart)
-  // where the sheet came from: spills leftwards over S:T, empty even when the km detail takes this row
-  setCell(ws, addr(LAST_DATA_COL, resumoStart + 12), [approvalRef, assembled.vehiclePlanId].filter(Boolean).join(' · '), {
-    font: baseFont({ size: 5.5, italic: true, color: { argb: 'FF808080' } }), align: { horizontal: 'right' },
-  })
 
   const r43 = resumoStart + 13
   setCell(ws, addr(2, r43), 'EXTENSÃO DA LINHA', { font: baseFont({ bold: true }), fill: TAN_FILL, border: { top: MEDIUM, bottom: THIN, left: MEDIUM, right: MEDIUM }, merge: rangeAddr(2, r43, 8, r43) })
@@ -920,6 +918,11 @@ function renderOsoSheet(
   setCell(ws, addr(7, r43 + 4), ocC?.km ?? '', { font: baseFont({ bold: true }), numFmt: '0.00', border: { top: HAIR, bottom: MEDIUM, left: HAIR } })
   setCell(ws, addr(8, r43 + 4), '', { border: { top: HAIR, bottom: MEDIUM, right: MEDIUM } })
   obsLine(r43 + 4, obsSlots[3], { bottom: MEDIUM, left: MEDIUM })
+
+  // where the sheet came from — right below the frame, in the gap before the signatures
+  setCell(ws, addr(LAST_DATA_COL, resumoStart + RESUMO_ROWS), [approvalRef, assembled.vehiclePlanId].filter(Boolean).join(' • '), {
+    font: baseFont({ size: 9, italic: true, color: { argb: 'FF808080' } }), align: { horizontal: 'right' },
+  })
 
   // --- signatures (Scope.serviceMetadata.signatures — rule 11) ---
   const sigRow = resumoStart + RESUMO_ROWS + SIGNATURE_GAP
