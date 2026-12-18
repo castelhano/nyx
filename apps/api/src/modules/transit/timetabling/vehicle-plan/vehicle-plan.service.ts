@@ -980,8 +980,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       }
     }
     // ACTIVE plans allow punctual edits (trip moves/adds/deletes, markers, intervals)
-    // straight from the Gantt — only bulk/structural flows (line regen, new OSO version,
-    // solver) stay DRAFT-only, gated in their own methods.
+    // straight from the Gantt — only bulk/structural flows (line regen, solver)
+    // stay DRAFT-only, gated in their own methods.
     if (plan.status !== 'DRAFT' && plan.status !== 'ACTIVE') throw new BadRequestException('Only DRAFT or ACTIVE plans can be modified')
 
     const newBlockIds = new Map<string, string>()
@@ -1615,7 +1615,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       select: { id: true, scopeId: true, dayTypeId: true, status: true },
     })
     if (!plan) throw new NotFoundException('VehiclePlan not found')
-    if (plan.status !== 'DRAFT') throw new BadRequestException('Only DRAFT plans can be modified')
+    // changes no trip, only the line's pin — which applyDiff already lets an ACTIVE plan switch
+    if (plan.status !== 'DRAFT' && plan.status !== 'ACTIVE') throw new BadRequestException('Only DRAFT or ACTIVE plans can create a schedule')
 
     const line = await this.prisma.transitLine.findUnique({ where: { id: lineId }, select: { scopeId: true } })
     if (!line || line.scopeId !== plan.scopeId) throw new BadRequestException('Linha não pertence ao escopo deste planejamento')
