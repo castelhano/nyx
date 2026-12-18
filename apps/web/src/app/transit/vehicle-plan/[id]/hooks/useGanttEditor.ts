@@ -1359,7 +1359,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
             end -= duration
           }
           deferred = []
-          const cycleWindow  = resolveCycleWindow(trip.route.line.metrics, ganttData?.plan.dayType?.code ?? 'U', trip.route.direction, effectiveDep)
+          const cycleWindow  = resolveCycleWindow(trip.route.line.metrics, [ganttData?.plan.dayType?.code ?? 'U', ganttData?.plan.baseDayType?.code], trip.route.direction, effectiveDep)
           const cycleMinutes = cycleWindow?.minutes ?? null
           if (cycleWindow) tripsWithWindow++
           const newArrival = cycleMinutes != null

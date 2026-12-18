@@ -9,7 +9,7 @@ import { useToast } from '@/lib/toast-context'
 import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { ShortcutSection } from '@/lib/keywatch'
 import type { GanttBlock, GanttBlockDeadrun, GanttBlockTrip } from '../views/vehicles.view'
-import { resolveCycleWindow, resolveCycleMinutes, type LineMetrics } from '@nyx/schemas'
+import { resolveCycleWindow, resolveCycleMinutes, type DayTypeCodes, type LineMetrics } from '@nyx/schemas'
 import { getTravelTime } from '../travel-time'
 import { hasOverlap, prefillDeadrun, prefillTripAroundDeadrun } from '../add-trip-prefill'
 
@@ -145,7 +145,8 @@ export interface AddTripSeed {
 
 interface Props {
   planId:        string
-  dayTypeCode:   string
+  // the plan's day type, then its base day type on a special plan (resolveCycleWindow)
+  dayTypeCode:   DayTypeCodes
   plottedLines:  PlanLine[]
   plottedBlocks: GanttBlock[]
   reference:     AddTripReference | null

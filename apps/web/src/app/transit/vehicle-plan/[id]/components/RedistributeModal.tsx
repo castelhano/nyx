@@ -11,7 +11,7 @@ import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { ShortcutSection } from '@/lib/keywatch'
 import type { GanttBlock } from '../views/vehicles.view'
 import type { PendingAddEntry } from './AddTripModal'
-import { resolveCycleWindow, type Direction, type LineMetrics } from '@nyx/schemas'
+import { resolveCycleWindow, type DayTypeCodes, type Direction, type LineMetrics } from '@nyx/schemas'
 import { arrivalOf, proposeLineBlocks, stageLineBlocks, type LineTripDraft } from '../line-blocks'
 
 const DIR_LABEL: Record<Direction, string> = { OUTBOUND: 'Ida', INBOUND: 'Volta', CIRCULAR: 'Circular' }
@@ -30,7 +30,8 @@ interface Props {
   lineCode:           string
   lineName:           string
   lineMetrics:        LineMetrics | null
-  dayTypeCode:        string
+  // the plan's day type, then its base day type on a special plan (resolveCycleWindow)
+  dayTypeCode:        DayTypeCodes
   blocks:             GanttBlock[]
   // trips covering a LineServiceRequirement — their cycle is never shrunk
   coveringTripIds:    Set<string>

@@ -155,6 +155,13 @@ export default function VehiclePlanPage() {
   const [linesPanelOpen,    setLinesPanelOpen]    = useState(false)
   // the empresas of the plan's blocks — BlockFilterBar's empresa list; "Não atribuída" last when
   // some block has none
+  // cycle lookups: the plan's day type, then — on a special plan — its base day type's cycle
+  // for lines without one of their own (resolveCycleWindow)
+  const cycleDayTypes = useMemo(
+    () => [ganttData?.plan?.dayType?.code ?? 'U', ganttData?.plan?.baseDayType?.code],
+    [ganttData?.plan?.dayType?.code, ganttData?.plan?.baseDayType?.code],
+  )
+
   const filterBranches = useMemo(() => {
     const byId = new Map<string, string>()
     let unassigned = false
@@ -939,7 +946,7 @@ export default function VehiclePlanPage() {
       {addTripOpen && mergedPlottedData && selectedLineIds.size > 0 && (
         <AddTripModal
           planId={id}
-          dayTypeCode={ganttData?.plan?.dayType?.code ?? 'U'}
+          dayTypeCode={cycleDayTypes}
           plottedLines={mergedPlottedData.plan.lines.filter(l => selectedLineIds.has(l.lineId))}
           plottedBlocks={mergedPlottedData.blocks}
           reference={addTripReference}
@@ -956,7 +963,7 @@ export default function VehiclePlanPage() {
       {convertToTripSeed && mergedPlottedData && (
         <AddTripModal
           planId={id}
-          dayTypeCode={ganttData?.plan?.dayType?.code ?? 'U'}
+          dayTypeCode={cycleDayTypes}
           plottedLines={mergedPlottedData.plan.lines.filter(l => selectedLineIds.has(l.lineId))}
           plottedBlocks={mergedPlottedData.blocks}
           reference={null}
@@ -1162,6 +1169,7 @@ export default function VehiclePlanPage() {
             planId={id}
             lineIds={generateLineModal.lineIds}
             dayTypeCode={ganttData?.plan?.dayType?.code ?? ''}
+            baseDayType={ganttData?.plan?.baseDayType ?? null}
             dayTypeId={ganttData?.plan?.dayType?.id ?? null}
             existingTripIds={
               (ganttData?.blocks ?? [])
@@ -1186,7 +1194,7 @@ export default function VehiclePlanPage() {
               lineCode={line.line.code}
               lineName={line.line.name}
               lineMetrics={line.line.metrics}
-              dayTypeCode={ganttData?.plan?.dayType?.code ?? ''}
+              dayTypeCode={cycleDayTypes}
               blocks={ganttData?.blocks ?? []}
               coveringTripIds={new Set(serviceReqs.tripLabels.keys())}
               hasPendingChanges={pendingCount > 0}

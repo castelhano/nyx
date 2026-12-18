@@ -1,8 +1,8 @@
 // Pure helpers for the per-line schedule generator (see
 // docs/proposal/vehicle-plan-line-schedule-generator.md).
 
-import type { CycleWindow, LineMetrics } from './cycle-window'
-import { resolveCycleWindow } from './cycle-window'
+import type { CycleWindow, DayTypeCodes, LineMetrics } from './cycle-window'
+import { resolveCycleWindow, cycleWindowsFor, dayTypeChain } from './cycle-window'
 import type { VehicleTypeValue } from '../vehicle-type'
 
 export type Direction = 'OUTBOUND' | 'INBOUND' | 'CIRCULAR'
@@ -394,20 +394,36 @@ export interface LineGenMetrics {
   renewalIndex?: Partial<Record<Direction | 'overall', number>>
 }
 
-/** A line's generation bands for a day type, from its registered cycle windows and demand:
- *  unified ida/volta timeline → partial gaps absorbed → merged by tolerance → fleet per band
- *  from demand. Falls back to the 'U' (dia útil) windows like resolveCycleWindow does. */
+/** The demand a line is sized with: the first day type of the chain with demand recorded —
+ *  on a special plan, its base day type's when the line has none of its own (Férias/Especial
+ *  rarely get one). `fromFallback` tells a later day type of the chain was used. */
+export function lineDemandFor(
+  metrics:  LineGenMetrics | null | undefined,
+  dayTypes: DayTypeCodes | null | undefined,
+): { demand: Partial<Record<Direction, Record<string, number>>>; fromFallback: boolean } {
+  const chain = dayTypeChain(dayTypes)
+  for (let i = 0; i < chain.length; i++) {
+    const d = metrics?.demand?.[chain[i]]
+    if (d && Object.keys(d).length > 0) return { demand: d, fromFallback: i > 0 }
+  }
+  return { demand: {}, fromFallback: false }
+}
+
+/** A line's generation bands for a day type (chain), from its registered cycle windows and
+ *  demand: unified ida/volta timeline → partial gaps absorbed → merged by tolerance → fleet per
+ *  band from demand. Windows and demand fall back along the chain (cycleWindowsFor, which ends
+ *  in 'U' like resolveCycleWindow does; lineDemandFor). */
 export function seedLineWindows(
   metrics:         LineGenMetrics | null | undefined,
-  dayTypeCode:     string,
+  dayTypes:        DayTypeCodes,
   tolerance:       ToleranceLevel,
   vehicleCapacity: number,
 ): GenWindow[] {
-  const windowsForDay = metrics?.windows?.[dayTypeCode] ?? metrics?.windows?.['U']
+  const windowsForDay = cycleWindowsFor(metrics, dayTypes) as Partial<Record<Direction, CycleWindow[]>> | undefined
   const base       = buildUnifiedWindows(windowsForDay?.OUTBOUND ?? [], windowsForDay?.INBOUND ?? [])
   const absorbed   = absorbPartialGaps(base)
   const toleranced = mergeByTolerance(absorbed, TOLERANCE_MINUTES[tolerance])
-  const demand  = metrics?.demand?.[dayTypeCode] ?? {}
+  const { demand } = lineDemandFor(metrics, dayTypes)
   const renewal = metrics?.renewalIndex?.overall ?? 0
   return deriveFleetBands(toleranced, demand, vehicleCapacity, renewal)
 }

@@ -8,7 +8,7 @@
 
 
 import { getTravelTime } from './travel-time'
-import { resolveCycleWindow, type LineMetrics, type FixedTripCandidate } from '@nyx/schemas'
+import { resolveCycleWindow, type DayTypeCodes, type LineMetrics, type FixedTripCandidate } from '@nyx/schemas'
 
 export interface LineDepartureForSwitch {
   id:                   string
@@ -58,7 +58,7 @@ export interface ScheduleSwitchResult {
 export async function computeScheduleSwitch(
   departures:  LineDepartureForSwitch[],
   metrics:     LineMetrics | null | undefined,
-  dayTypeCode: string,
+  dayTypeCode: DayTypeCodes,
 ): Promise<ScheduleSwitchResult> {
   const warnings:   string[]             = []
   const candidates: FixedTripCandidate[] = []

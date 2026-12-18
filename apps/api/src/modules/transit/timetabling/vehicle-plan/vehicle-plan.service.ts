@@ -7,7 +7,7 @@ import { TransitPlanningConfigService } from '../../settings/transit-planning-co
 import { TransitCrewConfigService }     from '../../settings/transit-crew-config.service'
 import { JobService } from '../../../core/job/job.service'
 import { BaseService } from '../../../../core/base.service'
-import { vehiclePlanSchema, VehiclePlan, CreateVehiclePlanDto, UpdateVehiclePlanDto, sameMarkings, planningSettingsSchema, type PlanningSettings, VEHICLE_TYPE_LABELS, VEHICLE_TYPES, isVehicleBlockIssuePending } from '@nyx/schemas'
+import { vehiclePlanSchema, VehiclePlan, CreateVehiclePlanDto, UpdateVehiclePlanDto, sameMarkings, planningSettingsSchema, type PlanningSettings, VEHICLE_TYPE_LABELS, VEHICLE_TYPES, isVehicleBlockIssuePending, lineDemandFor, type DayTypeCodes, type LineGenMetrics } from '@nyx/schemas'
 import { generateDraftRef } from '../line-schedule/line-schedule.util'
 import type { VehiclePlanConstraints, VehiclePlanSummary } from '@nyx/schemas'
 import type { VehicleBlockSummary } from '@nyx/schemas'
@@ -226,7 +226,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, samePlace] = await Promise.all([
       db.vehiclePlan.findUnique({
         where:  { id: planId },
-        select: { validTo: true, dayType: { select: { code: true } }, scope: { select: { operators: { select: { branchId: true, share: true } } } } },
+        select: { validTo: true, dayType: { select: { code: true } }, baseDayType: { select: { code: true } }, scope: { select: { operators: { select: { branchId: true, share: true } } } } },
       }),
       db.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, include: SCORING_BLOCK_INCLUDE }),
       db.travelTimeMatrix.findMany(),
@@ -257,8 +257,9 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     const blocksWithTrips = blocks.filter((b: any) => b.blockTrips.length > 0)
 
     // ── VehiclePlanLine.summary — always recomputed in full from raw trip data ──
+    // a special plan reads its base day type's demand for lines without one of their own
     const dayTypeCode = plan.dayType?.code
-    const lineAgg      = buildLineAggregates(blocksWithTrips, matrixKm, dayTypeCode, planningCfg.vehicleCapacity)
+    const lineAgg      = buildLineAggregates(blocksWithTrips, matrixKm, [dayTypeCode, plan.baseDayType?.code], planningCfg.vehicleCapacity)
 
     // ── idle km rated to each line — see scoring/idle-km-rateio.calc.ts ─────────
     // A block belongs 100% to one empresa (VehicleBlock.branchId) — no rateio needed
@@ -382,7 +383,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     const [plan, line] = await Promise.all([
       this.prisma.vehiclePlan.findUnique({
         where:  { id: planId },
-        select: { dayType: { select: { code: true } } },
+        select: { dayType: { select: { code: true } }, baseDayType: { select: { code: true, name: true } } },
       }),
       this.prisma.transitLine.findUnique({
         where:  { id: lineId },
@@ -443,7 +444,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
 
     const { settings: planningCfg } = await this.resolveSettings(planId)
 
-    const lineAgg = buildLineAggregates(blockInputs, matrixKm, plan.dayType?.code, planningCfg.vehicleCapacity)
+    const lineAgg = buildLineAggregates(blockInputs, matrixKm, [plan.dayType?.code, plan.baseDayType?.code], planningCfg.vehicleCapacity)
     return computeLineSummary(lineAgg.get(lineId), planningCfg.line)
   }
 
@@ -2091,7 +2092,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         where:  { id: planId },
         select: {
           summary: true,
-          dayType: { select: { code: true } },
+          dayType:     { select: { code: true } },
+          baseDayType: { select: { code: true, name: true } },
           lines:   { select: { lineId: true, isDrifted: true, hasAttributeDrift: true, line: { select: { metrics: true } } } },
         },
       }),
@@ -2137,18 +2139,20 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     }
 
     // supply × demand per hour over the lines with demand recorded for the day type — a line
-    // without it would add supply only and make the plan look over-served
-    const dayTypeCode = plan.dayType?.code
+    // without it would add supply only and make the plan look over-served. A special plan
+    // takes its base day type's demand for lines without one of their own.
+    const dayTypes: DayTypeCodes = [plan.dayType?.code, plan.baseDayType?.code]
     const supplyDemand = Array.from({ length: 24 }, (_, hour) => ({ hour, demand: 0, supply: 0 }))
-    let demandLines = 0
+    let demandLines = 0, demandFromBaseLines = 0
     for (const pl of plan.lines) {
-      const demand = dayTypeCode ? (pl.line.metrics as { demand?: Record<string, unknown> } | null)?.demand?.[dayTypeCode] : undefined
-      if (!demand || Object.keys(demand).length === 0) continue
+      const { demand, fromFallback } = lineDemandFor(pl.line.metrics as LineGenMetrics | null, dayTypes)
+      if (Object.keys(demand).length === 0) continue
+      if (fromFallback) demandFromBaseLines++
       const lineBlocks = withTrips.filter(b => b.blockTrips.some(bt => bt.trip.route.lineId === pl.lineId))
       const trips = lineBlocks.flatMap(b => b.blockTrips
         .filter(bt => bt.trip.route.lineId === pl.lineId)
         .map(bt => ({ departureMinutes: bt.trip.departureMinutes, vehicleType: b.vehicleType as string, direction: bt.trip.route.direction as string })))
-      const series = this.computeHourlySeries(dayTypeCode, pl.line.metrics, trips, lineBlocks.map(b => b.vehicleType), planningCfg.vehicleCapacity)
+      const series = this.computeHourlySeries(dayTypes, pl.line.metrics, trips, lineBlocks.map(b => b.vehicleType), planningCfg.vehicleCapacity)
       for (const h of series.hours) {
         supplyDemand[h.hour].demand += h.demand
         supplyDemand[h.hour].supply += h.supply
@@ -2169,6 +2173,9 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       fleetByHour:         [...fleetByHour.entries()].sort((a, b) => a[0] - b[0]).map(([hour, fleet]) => ({ hour, fleet })),
       supplyDemandByHour:  supplyDemand,
       demandLines,
+      // lines whose demand is the base day type's (special plan), and that day type's name
+      demandFromBaseLines,
+      baseDayTypeName:     plan.baseDayType?.name ?? null,
     }
   }
 
@@ -2177,19 +2184,19 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // sites is where `trips`/`blockVehicleTypes` come from. `blockVehicleTypes` is one
   // entry per distinct vehicle touching the line — avgCapacity averages over vehicles,
   // not trips, so a vehicle running more trips than another doesn't skew it.
+  // `baseDayTypeName`: a special plan's base day type — named in the response when its demand
+  // stood in for the line's own (demandFrom)
   private computeHourlySeries(
-    dayTypeCode:       string | undefined,
+    dayTypes:          DayTypeCodes,
     lineMetrics:       unknown,
     trips:             { departureMinutes: number; vehicleType: string; direction: string }[],
     blockVehicleTypes: string[],
     capacityByType:    Record<string, number>,
+    baseDayTypeName?:  string | null,
   ) {
-    const metrics = lineMetrics as {
-      renewalIndex?: { overall?: number }
-      demand?:       Record<string, Record<string, Record<string, number>>>
-    } | null
+    const metrics = lineMetrics as LineGenMetrics | null
     const renewal     = metrics?.renewalIndex?.overall ?? 0
-    const demandByDir = dayTypeCode ? metrics?.demand?.[dayTypeCode] : undefined
+    const { demand: demandByDir, fromFallback } = lineDemandFor(metrics, dayTypes) as { demand: Record<string, Record<string, number>>; fromFallback: boolean }
 
     const capacity = (vehicleType: string) => capacityByType[vehicleType] ?? 0
 
@@ -2255,6 +2262,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     return {
       hours,
       byDirection,
+      demandFrom: fromFallback ? baseDayTypeName ?? null : null,
       kpis: {
         totalDailyDemand, totalDailySupply, avgLoadFactor, saturatedHoursCount, totalUnmetDemand, peakLoadFactor,
         avgCapacity, renewalIndex: renewal,
@@ -2285,7 +2293,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     }))
     const blockVehicleTypes = Array.from(new Map(blockTrips.map(bt => [bt.vehicleBlock.id, bt.vehicleBlock.vehicleType])).values())
     const { settings } = await this.resolveSettings(planId)
-    return this.computeHourlySeries(plan.dayType?.code, line.metrics, trips, blockVehicleTypes, settings.vehicleCapacity)
+    return this.computeHourlySeries([plan.dayType?.code, plan.baseDayType?.code], line.metrics, trips, blockVehicleTypes, settings.vehicleCapacity, plan.baseDayType?.name)
   }
 
   // Stateless counterpart of getLineHourlySeries — same series/kpis, but computed from
@@ -2300,6 +2308,6 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     })
     const blockVehicleTypes = dto.blocks.map(b => this.resolveVehicleType(b.vehicleType))
     const { settings } = await this.resolveSettings(planId)
-    return this.computeHourlySeries(plan.dayType?.code, line.metrics, trips, blockVehicleTypes, settings.vehicleCapacity)
+    return this.computeHourlySeries([plan.dayType?.code, plan.baseDayType?.code], line.metrics, trips, blockVehicleTypes, settings.vehicleCapacity, plan.baseDayType?.name)
   }
 }

@@ -1,5 +1,6 @@
 import type { BlockAggregate } from './block-aggregate'
-import type { VehiclePlanLineSummary, PlanningSettings, RangeCriterion, AnchoredCriterion } from '@nyx/schemas'
+import type { VehiclePlanLineSummary, PlanningSettings, RangeCriterion, AnchoredCriterion, DayTypeCodes, LineGenMetrics } from '@nyx/schemas'
+import { lineDemandFor } from '@nyx/schemas'
 
 // The single score formula in the system — VehiclePlanService.recalculate (BlockAggregate[]
 // built from persisted state) and the vehicle solver (the same aggregate, from the rows it
@@ -504,7 +505,8 @@ function lineServiceSpans(block: LineAggregateBlockInput): Map<string, Span[]> {
 export function buildLineAggregates(
   blocks:              LineAggregateBlockInput[],
   matrixKm:            Record<string, number>,
-  dayTypeCode:         string | undefined,
+  // the plan's day type, then its base day type on a special plan (lineDemandFor)
+  dayTypes:            DayTypeCodes | undefined,
   vehicleTypeCapacity: Record<string, number>,
 ): Map<string, LineAggregate> {
   const lineAgg = new Map<string, LineAggregate>()
@@ -516,13 +518,11 @@ export function buildLineAggregates(
 
       let agg = lineAgg.get(lineId)
       if (!agg) {
-        const lineMetrics = route.line.metrics as {
-          demand?: Record<string, Record<string, Record<string, number>>>
-        } | null
+        const { demand } = lineDemandFor(route.line.metrics as LineGenMetrics | null, dayTypes)
         agg = {
           blockIds: new Set(), blockKm: new Map(), tripCount: 0, productiveKm: 0, productiveMinutes: 0,
           minDeparture: Infinity, maxArrival: -Infinity, totalSupply: 0,
-          demand: dayTypeCode ? lineMetrics?.demand?.[dayTypeCode] : undefined,
+          demand: Object.keys(demand).length > 0 ? demand as Record<string, Record<string, number>> : undefined,
           tripsByDirection: {},
           serviceSpans: [],
         }

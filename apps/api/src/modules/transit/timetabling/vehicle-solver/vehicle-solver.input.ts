@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common'
-import { depotConfigSchema, lineVehicleTypesSchema, resolveCycleWindow, type LineMetrics, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
+import { depotConfigSchema, lineVehicleTypesSchema, resolveCycleWindow, cycleWindowsFor, type LineMetrics, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import type { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 import { buildAggregateFromPersisted } from '../vehicle-plan/scoring/block-aggregate'
@@ -30,7 +30,7 @@ export async function loadVehicleSolverInput(
 ): Promise<{ input: VehicleSolverInput; baseline: VehicleSolverSummary }> {
   const plan = await prisma.vehiclePlan.findUnique({
     where:  { id: planId },
-    select: { scope: { select: { operators: { select: { branchId: true, share: true } } } }, dayType: { select: { code: true } } },
+    select: { scope: { select: { operators: { select: { branchId: true, share: true } } } }, dayType: { select: { code: true } }, baseDayType: { select: { code: true } } },
   })
   if (!plan) throw new NotFoundException('VehiclePlan not found')
 
@@ -139,9 +139,11 @@ export async function loadVehicleSolverInput(
   for (const t of trips) {
     const last = t.bundle?.trips[t.bundle.trips.length - 1] ?? t
     const metrics = last.line.metrics as LineMetrics | null
-    const byDir = metrics?.windows?.[plan.dayType.code] ?? metrics?.windows?.['U']
+    // a special plan reads its base day type's cycle when the line has none of its own
+    const dayTypes = [plan.dayType.code, plan.baseDayType?.code]
+    const byDir = cycleWindowsFor(metrics, dayTypes) as Record<string, unknown> | undefined
     if (!byDir?.[last.direction]) continue
-    const w = resolveCycleWindow(metrics, plan.dayType.code, last.direction, last.dep)
+    const w = resolveCycleWindow(metrics, dayTypes, last.direction, last.dep)
     if (w) turnaround[t.id] = w.intervalMinutes
   }
 

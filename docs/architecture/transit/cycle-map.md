@@ -58,7 +58,7 @@ metrics: {
 }
 ```
 
-Consumers that resolve a cycle window (schedule generator, block editor, vehicle-plan materialization) fall back to `windows['U']` (dia útil) when the plan's own day type has no cycle data imported yet.
+Consumers that resolve a cycle window (schedule generator, block editor, vehicle solver) read them by the plan's day type chain (`cycleWindowsFor()` / `resolveCycleWindow()` in `packages/schemas/transit/line-generator/cycle-window.ts`): the plan's own day type, then — on a special plan (Férias/Especial) — its base day type, then `windows['U']` (dia útil), taking the first that has cycle data imported. Demand follows the same chain (`lineDemandFor()`): the generator's fleet suggestion, the plan and line summaries and the line score use the base day type's demand for a line without one of its own, and the screens flag it with a badge.
 
 `from` and `to` are hour integers (e.g. `6`–`11`). `minutes` is the weighted average cycle time across all active clusters in that window. `intervalMinutes` is a uniform headway value set by the user and applied equally to all windows of a direction. Custom intervals per window can be defined by the user in the line settings, but they will be overwritten during the next sync call.
 

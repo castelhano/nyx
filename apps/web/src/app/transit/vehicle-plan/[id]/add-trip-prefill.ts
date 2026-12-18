@@ -1,6 +1,6 @@
 // Prefill of the "Adicionar viagem" modal (Q+N) — pure placement logic, the modal applies it.
 
-import { resolveCycleWindow } from '@nyx/schemas'
+import { resolveCycleWindow, type DayTypeCodes } from '@nyx/schemas'
 import type { GanttBlock, GanttBlockDeadrun, GanttBlockTrip } from './views/vehicles.view'
 
 // minutes between a trip and the deadrun next to it
@@ -108,7 +108,8 @@ export interface TripPrefill { lineId: string; routeId: string | null; departure
 export async function prefillTripAroundDeadrun(params: {
   block:         BlockItems
   deadrun:       GanttBlockDeadrun
-  dayTypeCode:   string
+  // the plan's day type, then its base day type on a special plan (resolveCycleWindow)
+  dayTypeCode:   DayTypeCodes
   eligible:      (lineId: string) => boolean
   routesOf:      (lineId: string) => Promise<PrefillRoute[]>
   travelMinutes: (originId: string, destinationId: string) => Promise<number | null>

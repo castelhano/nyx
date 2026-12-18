@@ -10,6 +10,7 @@ import { apiFetch } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/lib/icons'
 import { Select } from '@/components/ui/select'
+import { Badge } from '@/components/ui/badge'
 import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { VehiclePlanGanttData } from '../views/vehicles.view'
 import { BG_COLOR_OPTIONS } from './TripDetailsModal'
@@ -82,6 +83,8 @@ interface DirectionSeries {
 interface HourlyResponse {
   hours:       HourRow[]
   byDirection: DirectionSeries[]
+  // special plan: name of the base day type whose demand stands in for the line's own
+  demandFrom:  string | null
   kpis: {
     totalDailyDemand:    number
     totalDailySupply:    number
@@ -811,6 +814,8 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
                       <Icons.SlidersHorizontal className="w-4 h-4 text-primary" />
                       <h3 className="font-semibold text-sm">Parâmetros</h3>
                     </div>
+
+                    {hourly.demandFrom && <Badge label={`Demanda de ${hourly.demandFrom}`} color="warning" />}
 
                     <div className="grid grid-cols-2 gap-2">
                       <div className="bg-muted/50 rounded-lg px-2.5 py-2.5 text-center">

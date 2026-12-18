@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, Fragment, type ReactNode } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { useQuery } from '@tanstack/react-query'
 import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 import type { VehiclePlanSummary } from '@nyx/schemas'
@@ -32,6 +33,9 @@ export interface PlanOverview {
   // summed over the lines with demand recorded for the day type (demandLines of lineCount)
   supplyDemandByHour: { hour: number; demand: number; supply: number }[]
   demandLines:        number
+  // special plan: lines whose demand is the base day type's (baseDayTypeName)
+  demandFromBaseLines: number
+  baseDayTypeName:     string | null
 }
 
 interface PlanComparisonResponse {
@@ -287,6 +291,12 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
                 <span className="text-xs text-muted-foreground">
                   demanda de {draft.demandLines} de {draft.lineCount} {draft.lineCount === 1 ? 'linha' : 'linhas'}
                 </span>
+                {draft.demandFromBaseLines > 0 && (
+                  <Badge
+                    color="warning"
+                    label={`Demanda de ${draft.baseDayTypeName} em ${draft.demandFromBaseLines} ${draft.demandFromBaseLines === 1 ? 'linha' : 'linhas'}`}
+                  />
+                )}
                 <div className="ml-auto flex items-center gap-4 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-sm inline-block" style={{ background: 'var(--series-oferta)' }} />

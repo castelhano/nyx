@@ -7,6 +7,7 @@ import {
   Tooltip, Legend, CartesianGrid,
 } from 'recharts'
 import { Button }              from '@/components/ui/button'
+import { Badge }               from '@/components/ui/badge'
 import { Switch }               from '@/components/ui/switch'
 import { Dropdown, DropdownItem, DropdownSeparator, DropdownLabel } from '@/components/ui/dropdown'
 import { Icons }                from '@/lib/icons'
@@ -21,7 +22,7 @@ import {
   minutesToLabel, labelToMinutes, hourToLabel, labelToHour,
   TOLERANCE_MINUTES, TOLERANCE_LABELS, DEFAULT_MANEUVER_MARGIN_MINUTES,
   checkServiceRequirements, routeStopFractions, serviceRequirementWindowText,
-  seedLineWindows, lineVehicleCapacity, planningSettingsSchema,
+  seedLineWindows, lineDemandFor, cycleWindowsCode, lineVehicleCapacity, planningSettingsSchema, type DayTypeCodes,
   type LineGenMetrics, type LineVehicleTypes, type PlanningSettings, type VehicleTypeValue,
   type GenWindow, type Direction, type ToleranceLevel, type GeneratedBlock, type GeneratedLeg, type GenAnchor,
   standDecision, type LineMetrics, type StandRule,
@@ -188,12 +189,12 @@ function effectiveWindows(windows: GenWindow[], resolvedByWindowId: Map<string, 
 }
 
 function makeInitialLineState(
-  line: LineRecord | undefined, dayTypeCode: string, capacityByType: Record<VehicleTypeValue, number>,
+  line: LineRecord | undefined, dayTypes: DayTypeCodes, capacityByType: Record<VehicleTypeValue, number>,
 ): LineGenState {
   const vehicleCapacity = lineVehicleCapacity(capacityByType, line?.vehicleTypes?.preferred)
   const mergeTolerance: ToleranceLevel = 1
   return {
-    windows:             seedLineWindows(line?.metrics, dayTypeCode, mergeTolerance, vehicleCapacity),
+    windows:             seedLineWindows(line?.metrics, dayTypes, mergeTolerance, vehicleCapacity),
     mergeTolerance,
     vehicleCapacity,
     opStart:             240,  // 04:00
@@ -240,6 +241,9 @@ interface Props {
   planId:               string
   lineIds:              string[]
   dayTypeCode:          string
+  // special plans (Férias/Especial): the day type they derive from — its demand sizes the
+  // lines that have none of their own
+  baseDayType:          { code: string; name: string } | null
   // the Marcos (LineServiceRequirement) of this day type become generation anchors
   dayTypeId:            string | null
   // trips already persisted for these lines in this plan — Gerar replaces them, but
@@ -252,11 +256,15 @@ interface Props {
 }
 
 export function LineScheduleGeneratorModal({
-  planId, lineIds, dayTypeCode, dayTypeId, existingTripIds, hasPendingChanges, onClose, onPendingAdd, onPendingDeleteTrips,
+  planId, lineIds, dayTypeCode, baseDayType, dayTypeId, existingTripIds, hasPendingChanges, onClose, onPendingAdd, onPendingDeleteTrips,
 }: Props) {
   useShortcutContext('line_gen_md')
   const { toast } = useToast()
   const isMultiline = lineIds.length > 1
+  const baseDayTypeCode = baseDayType?.code ?? null
+  // cycles and demand: the plan's day type, then — on a special plan — its base day type's for
+  // lines without their own
+  const dayTypes = useMemo(() => [dayTypeCode, baseDayTypeCode], [dayTypeCode, baseDayTypeCode])
 
   const lineQueries = useQueries({
     queries: lineIds.map(lineId => ({
@@ -519,13 +527,13 @@ export function LineScheduleGeneratorModal({
       const line = linesById.get(lineId)
       if (!line || seededRef.current.has(lineId)) continue
       seededRef.current.add(lineId)
-      next[lineId] = makeInitialLineState(line, dayTypeCode, capacityByType)
+      next[lineId] = makeInitialLineState(line, dayTypes, capacityByType)
       changed = true
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- seeds each new line's state once, as its query arrives
     if (changed) setLineStates(next)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linesById, lineIds, dayTypeCode, capacityByType])
+  }, [linesById, lineIds, dayTypes, capacityByType])
 
   useEffect(() => {
     let changed = false
@@ -739,9 +747,11 @@ export function LineScheduleGeneratorModal({
       : { trips: 0, peakFleet: 0 },
     [activeState, resolvedDeadrunMinutesByWindowId],
   )
-  const demandByDirActive = useMemo(
-    () => linesById.get(activeLineId)?.metrics?.demand?.[dayTypeCode] ?? {},
-    [linesById, activeLineId, dayTypeCode],
+  // the same demand the fleet suggestion used (seedLineWindows): the base day type's on a
+  // special plan when the line has none of its own, flagged by a badge
+  const { demand: demandByDirActive, fromFallback: demandFromBase } = useMemo(
+    () => lineDemandFor(linesById.get(activeLineId)?.metrics, dayTypes),
+    [linesById, activeLineId, dayTypes],
   )
   const chartData = useMemo(() => Array.from({ length: 24 }, (_, hour) => ({
     hour:    hourToLabel(hour),
@@ -889,10 +899,10 @@ export function LineScheduleGeneratorModal({
     )
   }
   function changeTolerance(lineId: string, level: ToleranceLevel) {
-    updateLineState(lineId, st => ({ mergeTolerance: level, windows: seedLineWindows(linesById.get(lineId)?.metrics, dayTypeCode, level, st.vehicleCapacity) }))
+    updateLineState(lineId, st => ({ mergeTolerance: level, windows: seedLineWindows(linesById.get(lineId)?.metrics, dayTypes, level, st.vehicleCapacity) }))
   }
   function resetWindows(lineId: string) {
-    updateLineState(lineId, st => ({ windows: seedLineWindows(linesById.get(lineId)?.metrics, dayTypeCode, st.mergeTolerance, st.vehicleCapacity) }))
+    updateLineState(lineId, st => ({ windows: seedLineWindows(linesById.get(lineId)?.metrics, dayTypes, st.mergeTolerance, st.vehicleCapacity) }))
   }
   function addBlankWindow(lineId: string) {
     updateLineState(lineId, st => {
@@ -1606,6 +1616,11 @@ export function LineScheduleGeneratorModal({
                     const st   = lineStates[lineId]
                     const isOpen = !isMultiline || openLineId === lineId
                     if (!st) return null
+                    // the line has no cycle of its own for the plan's day type: say whose it uses
+                    const cycleCode  = cycleWindowsCode(line?.metrics, dayTypes)
+                    const cycleFrom  = cycleCode && cycleCode !== dayTypeCode
+                      ? (cycleCode === baseDayTypeCode ? baseDayType?.name : 'Dia Útil')
+                      : null
 
                     const janelasBody = (
                       <>
@@ -1681,6 +1696,7 @@ export function LineScheduleGeneratorModal({
                               <span className="text-xs text-muted-foreground">
                                 {TOLERANCE_LABELS[st.mergeTolerance]} tolerância · {TOLERANCE_MINUTES[st.mergeTolerance]}&apos;
                               </span>
+                              {cycleFrom && <Badge label={`Ciclo de ${cycleFrom}`} color="warning" />}
                             </div>
                             <div className="flex items-center gap-3">
                               <button
@@ -2159,6 +2175,7 @@ export function LineScheduleGeneratorModal({
                       <span className="normal-case font-normal">
                         (renovação: {activeState.renewalIndex}%)
                       </span>
+                      {demandFromBase && <Badge label={`Demanda de ${baseDayType?.name}`} color="warning" className="ml-2 normal-case tracking-normal" />}
                     </h3>
                     <div className="flex gap-1">
                       {(['OUTBOUND', 'INBOUND'] as Direction[]).map(dir => (

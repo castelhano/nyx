@@ -72,7 +72,7 @@ interface Props {
   dayTypeCode:       string
   dayTypeName?:      string
   // special plans: the base day type, whose OSOs the lines may pin too
-  baseDayType?:      { id: string; name: string } | null
+  baseDayType?:      { id: string; name: string; code?: string } | null
   lines:             PlanLineInfo[]
   blocks:            GanttBlock[]
   hasPendingChanges: boolean
@@ -327,7 +327,7 @@ export function SwitchLineScheduleModal({
       }
       if (departures.length === 0) throw new Error('OSO selecionada não tem partidas com rota reconhecida')
 
-      const { trips: scheduleTrips, warnings } = await computeScheduleSwitch(departures, l.line.metrics, dayTypeCode)
+      const { trips: scheduleTrips, warnings } = await computeScheduleSwitch(departures, l.line.metrics, [dayTypeCode, baseDayType?.code])
       if (scheduleTrips.length === 0) throw new Error(warnings[0] ?? 'Nenhuma partida pôde ser posicionada')
 
       // the blocks as the solver's line stage builds them: the fewest vehicles — a one-way line
