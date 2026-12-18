@@ -296,7 +296,9 @@ function fleetNeededForHour(
   vehicleCapacity: number,
   renewalIndex:    number,
   hasAnyDemand:    boolean,
+  noServiceHours:  Set<number> = new Set(),
 ): number {
+  if (noServiceHours.has(hour)) return 0
   if (cycleTotal <= 0) return 1
   if (!hasAnyDemand) return Math.max(1, Math.round(cycleTotal / 15))
 
@@ -308,6 +310,27 @@ function fleetNeededForHour(
   if (tripsPerHourNeeded <= 0) return 1
 
   return Math.max(1, Math.ceil(tripsPerHourNeeded * cycleTotal / 60))
+}
+
+// a stretch without demand this long between two hours with demand is a real pause in the line's
+// service (a peak-only line between its peaks); a shorter one is taken for noise in the data
+const MIN_NO_SERVICE_HOURS = 2
+
+/** Hours the line runs no vehicle: stretches of at least MIN_NO_SERVICE_HOURS with no demand in
+ *  either direction, with demand before and after them — never the start or end of the day,
+ *  which the operation hours (opStart/opEnd) decide. */
+function noServiceHours(demand: Partial<Record<Direction, Record<string, number>>>): Set<number> {
+  const busy = (h: number) => (['OUTBOUND', 'INBOUND', 'CIRCULAR'] as Direction[]).some(d => (demand[d]?.[String(h)] ?? 0) > 0)
+  const hours = new Set<number>()
+  let run: number[] = []
+  let seenBusy = false
+  for (let h = 0; h < 24; h++) {
+    if (!busy(h)) { if (seenBusy) run.push(h); continue }
+    if (run.length >= MIN_NO_SERVICE_HOURS) run.forEach(x => hours.add(x))
+    run = []
+    seenBusy = true
+  }
+  return hours
 }
 
 function findCycleRow(rows: GenWindow[], slot: number): GenWindow | undefined {
@@ -376,12 +399,13 @@ export function deriveFleetBands(
   if (cycleRows.length === 0) return cycleRows
   const hasAnyDemand = Object.keys(demand.OUTBOUND ?? {}).length > 0 || Object.keys(demand.INBOUND ?? {}).length > 0
 
+  const noService = hasAnyDemand ? noServiceHours(demand) : new Set<number>()
   const slots: FleetSlot[] = []
   for (let slot = 0; slot < 24; slot += SLOT_STEP) {
     const row = findCycleRow(cycleRows, slot)
     if (!row) continue
     const cycleTotal = totalCycleMinutes(row)
-    const fleet = fleetNeededForHour(Math.floor(slot), cycleTotal, demand, vehicleCapacity, renewalIndex, hasAnyDemand)
+    const fleet = fleetNeededForHour(Math.floor(slot), cycleTotal, demand, vehicleCapacity, renewalIndex, hasAnyDemand, noService)
     slots.push({ from: slot, to: slot + SLOT_STEP, cycleRowId: row.id, fleet, row })
   }
 
@@ -441,6 +465,9 @@ function smoothFleet(slots: { from: number; to: number; fleet: number }[], densi
     for (let i = 0; i < bands.length - 1; i++) {
       const a = bands[i], b = bands[i + 1]
       if (!adjacent(a, b)) continue
+      // service or no service is a different call from 3 or 4 vehicles: a band without fleet
+      // never merges with one that has it here (only a short one is filled, below)
+      if ((a.max === 0) !== (b.max === 0)) continue
       const span = Math.max(a.max, b.max) - Math.min(a.min, b.min)
       const len  = b.to - a.from
       if (span <= allowance && (span < bestSpan || (span === bestSpan && len < bestLen))) { best = i; bestSpan = span; bestLen = len }
@@ -478,11 +505,12 @@ function densityWindows(
   density:         FleetDensity,
 ): GenWindow[] {
   const hasAnyDemand = Object.keys(demand.OUTBOUND ?? {}).length > 0 || Object.keys(demand.INBOUND ?? {}).length > 0
+  const noService = hasAnyDemand ? noServiceHours(demand) : new Set<number>()
   const slots: { from: number; to: number; fleet: number; row: GenWindow }[] = []
   for (let slot = 0; slot < 24; slot += SLOT_STEP) {
     const row = findCycleRow(cycleRows, slot)
     if (!row) continue
-    const fleet = fleetNeededForHour(Math.floor(slot), totalCycleMinutes(row), demand, vehicleCapacity, renewalIndex, hasAnyDemand)
+    const fleet = fleetNeededForHour(Math.floor(slot), totalCycleMinutes(row), demand, vehicleCapacity, renewalIndex, hasAnyDemand, noService)
     slots.push({ from: slot, to: slot + SLOT_STEP, fleet, row })
   }
   const fleets = smoothFleet(slots, density)
@@ -819,6 +847,9 @@ export interface GeneratedRound {
   // the vehicle ends its day after this round away from where the next one would start (the
   // paired leg was dropped — see generateRounds' end-direction trim): no round follows it in a block
   closesBlock?:      boolean
+  // the first round after a band without fleet (service paused): its vehicle may come from the
+  // other terminal, repositioned by a deadrun (assignRoundsToBlocks)
+  afterGap?:         boolean
   // set on a round placed to cover a GenAnchor — how far it can still move (minutes) and keep
   // every anchor it covers inside its window; later passes (block assignment, multiline
   // interleave) must stay within it
@@ -942,6 +973,7 @@ export function generateRounds(
   const rounds: GeneratedRound[] = []
   const warnedBands = new Set<string>()
   let cursor = opStartMinutes
+  let afterGap = false
 
   while (cursor <= opEndMinutes) {
     const band = windowAtMinutes(rows, cursor)
@@ -953,7 +985,8 @@ export function generateRounds(
 
     const cycleTotal = totalCycleMinutes(band)
     const rate        = band.fleetCount > 0 && cycleTotal > 0 ? band.fleetCount / cycleTotal : 0
-    if (rate <= 0) { cursor += 30; continue }
+    // no fleet: service resumes right where the next band starts
+    if (rate <= 0) { cursor = Math.max(cursor + 1, band.to * 60); afterGap = rounds.length > 0; continue }
 
     const anchorKnown = firstTripDirection === 'INBOUND' ? band.inboundKnown : band.outboundKnown
     if (!anchorKnown && !warnedBands.has(band.id)) {
@@ -961,7 +994,9 @@ export function generateRounds(
       warnings.push(`Ciclo não confirmado na faixa ${hourToLabel(band.from)}–${hourToLabel(band.to)} — revise antes de gerar`)
     }
 
-    rounds.push(buildRound(rows, band, cursor, firstTripDirection, pairedDirection))
+    const round = buildRound(rows, band, cursor, firstTripDirection, pairedDirection)
+    rounds.push(afterGap ? { ...round, afterGap: true } : round)
+    afterGap = false
 
     // Sweep forward from this departure, accumulating rate × time across
     // however many window boundaries it takes to reach one full round of
@@ -983,9 +1018,13 @@ export function generateRounds(
       const segEnd          = segBand.to * 60
 
       if (segRate <= 0) {
+        // a band without fleet pauses the service: progress doesn't carry over it, the next
+        // departure is the first moment of the next band with fleet
         segStart = segEnd
         idx++
-        continue
+        while (idx < rows.length && !(rows[idx].fleetCount > 0 && totalCycleMinutes(rows[idx]) > 0)) { segStart = rows[idx].to * 60; idx++ }
+        if (idx < rows.length) { nextCursor = Math.max(segStart, rows[idx].from * 60); afterGap = true }
+        break
       }
 
       const capacity = (segEnd - segStart) * segRate
@@ -1259,6 +1298,9 @@ export function assignRoundsToBlocks(
 ): GeneratedBlock[] {
   interface OpenBlock { block: GeneratedBlock; availableFrom: number; closed: boolean }
   const open: OpenBlock[] = []
+  // when the service last resumed after a pause (a round with afterGap): vehicles idle since
+  // before it can come over from the other terminal
+  let resumedAt = -Infinity
 
   for (const round of rounds) {
     const anchorDep = round.legs[0].departureMinutes
@@ -1279,6 +1321,33 @@ export function assignRoundsToBlocks(
         if (!ob.closed && there(ob) && ob.availableFrom > anchorDep && ob.availableFrom - anchorDep <= Math.min(maneuverMarginMinutes, round.slack?.late ?? Infinity)) {
           if (!chosen || ob.availableFrom < chosen.availableFrom) chosen = ob
         }
+      }
+    }
+
+    // after a pause in service, fewer vehicles beat a shorter drawing: with no vehicle at the
+    // round's terminal, one parked at the other end since before the pause comes over empty (a
+    // deadrun as long as the trip the other way) instead of opening another block
+    if (round.afterGap) resumedAt = anchorDep
+    if (!chosen && resumedAt > -Infinity) {
+      const first   = round.legs[0]
+      const back    = round.legs.find(l => l.direction !== first.direction && !l.isDeadrun)
+      const minutes = back ? back.arrivalMinutes - back.departureMinutes : first.arrivalMinutes - first.departureMinutes
+      let away: OpenBlock | null = null
+      for (const ob of open) {
+        if (!ob.closed && !there(ob) && ob.availableFrom <= resumedAt && ob.availableFrom + minutes <= anchorDep && (!away || ob.availableFrom > away.availableFrom)) away = ob
+      }
+      if (away) {
+        const deadrun: GeneratedLeg = {
+          direction:        first.direction === 'OUTBOUND' ? 'INBOUND' : 'OUTBOUND',
+          departureMinutes: anchorDep - minutes,
+          arrivalMinutes:   anchorDep,
+          isDeadrun:        true,
+        }
+        const placed = { ...round, legs: [deadrun, ...round.legs] }
+        away.block.rounds.push(placed)
+        away.availableFrom = placed.readyAgainMinutes
+        away.closed        = !!placed.closesBlock
+        continue
       }
     }
 
