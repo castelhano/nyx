@@ -529,6 +529,13 @@ export default function CycleMapPage() {
     setSaveAllResult({ saved, errors })
   }
 
+  // nothing left to review once every line is saved: back to the lines; lines that failed
+  // stay in the pool, so the page stays open for them
+  function closeSaveAll() {
+    setSaveAllResult(null)
+    if (poolLines.length === 0) router.push('/transit/transit-line')
+  }
+
   // ──────────────── clear cuts ──────────────────────────
 
   // one window per direction (cuts and 30min sub-cuts gone); dots and interval untouched
@@ -835,7 +842,7 @@ export default function CycleMapPage() {
       {saveAllResult && typeof window !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          onPointerDown={(e) => { if (e.target === e.currentTarget) setSaveAllResult(null) }}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) closeSaveAll() }}
         >
           <div className="absolute inset-0 bg-black/50" />
           <div className="relative bg-background border border-border rounded-lg shadow-xl w-full max-w-md flex flex-col max-h-[90vh]">
@@ -843,7 +850,7 @@ export default function CycleMapPage() {
               <h2 className="font-semibold text-base">Resultado — Salvar todos</h2>
               <button
                 type="button"
-                onClick={() => setSaveAllResult(null)}
+                onClick={closeSaveAll}
                 className="text-muted-foreground hover:text-foreground transition-colors"
               >
                 <Icons.X className="w-4 h-4" />
@@ -898,7 +905,7 @@ export default function CycleMapPage() {
             </div>
 
             <div className="flex items-center justify-end px-5 py-3 border-t border-border shrink-0">
-              <Button onClick={() => setSaveAllResult(null)}>Fechar</Button>
+              <Button onClick={closeSaveAll}>Fechar</Button>
             </div>
           </div>
         </div>,
