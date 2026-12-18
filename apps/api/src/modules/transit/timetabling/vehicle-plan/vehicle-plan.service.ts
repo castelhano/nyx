@@ -980,7 +980,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       }
     }
     // ACTIVE plans allow punctual edits (trip moves/adds/deletes, markers, intervals)
-    // straight from the Gantt — only bulk/structural flows (line regen, OSO sync,
+    // straight from the Gantt — only bulk/structural flows (line regen, new OSO version,
     // solver) stay DRAFT-only, gated in their own methods.
     if (plan.status !== 'DRAFT' && plan.status !== 'ACTIVE') throw new BadRequestException('Only DRAFT or ACTIVE plans can be modified')
 
@@ -1516,7 +1516,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       select: { id: true, dayTypeId: true, status: true },
     })
     if (!plan) throw new NotFoundException('VehiclePlan not found')
-    if (plan.status !== 'DRAFT') throw new BadRequestException('Only DRAFT plans can be modified')
+    // the plan is only read here — the DRAFT requirement that matters is the schedule's, below
+    if (plan.status !== 'DRAFT' && plan.status !== 'ACTIVE') throw new BadRequestException('Only DRAFT or ACTIVE plans can be synced to a schedule')
 
     const vpl = await this.prisma.vehiclePlanLine.findUnique({
       where:  { vehiclePlanId_lineId: { vehiclePlanId: planId, lineId } },
