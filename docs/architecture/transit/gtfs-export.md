@@ -38,7 +38,7 @@ Preview and export share `buildGtfsFeed`, so the report can't diverge from the f
 
 - **Plan:** the non-`DRAFT` plan in force on the first day of the period (`inForceOn`), not simply the `ACTIVE` one: an active plan may start in the future. A plan that starts inside the period blocks the export, so the period has to start at the new plan.
 - **Trips:** those of the blocks whose `VehicleBlock.branchId` is the operator's. `LineOperator` doesn't cover this. A line split between operators gets a warning.
-- **Day types:** only those with a `pattern`. `FERIAS` and `ESPECIAL` have none, so they aren't offered.
+- **Day types:** all of them. `FERIAS` and `ESPECIAL` have no `pattern`, so the calendar takes the one of the plan's base day type (`baseDayTypeId`): a vacation plan based on `UTIL` goes out as Monday to Friday, over the whole period. The period typed in the modal is therefore the vacation's, since calendar exceptions aren't read.
 - **Scope metadata:** `agencyId`, `agencyUrl`, `agencyTimezone` and `routeType` in `Scope.serviceMetadata`. The first three block the export when blank. `agency_name` comes from `organName`, falling back to the scope's name.
 
 `LineCalendarException`, `frequencies`, fares, transfers, `feed_info.txt` and `route_text_color` are left out on purpose. The last two match the feed Goal already accepted.
@@ -55,7 +55,7 @@ Preview and export share `buildGtfsFeed`, so the report can't diverge from the f
 | `shapes.txt` | `RouteLocality.geometry` concatenated without repeating the junction; `shape_id` = `TransitRoute.id` |
 | `trips.txt` | See identifiers below; `CIRCULAR` and `OUTBOUND` = `direction_id` 0, `INBOUND` = 1 |
 | `stop_times.txt` | One row per locality of the trip |
-| `calendar.txt` | `weekdays` patterns, with the period as start and end |
+| `calendar.txt` | `weekdays` patterns (the day type's, or its base's), with the period as start and end |
 | `calendar_dates.txt` | `month_window` patterns, one row per date |
 
 ### Identifiers
@@ -137,4 +137,4 @@ Goal takes the idle matrix as a separate load: a matrix is created in Goal by ha
 - **End-to-end test:** change a line's timetable and another's route, generate, import, and check the other lines stay intact.
 - **Official validator:** last run with `gtfs-validator` 7.1.0, before per-day versions and grouped `block_id`.
 - **`agencyUrl`:** still the test value `https://mtu`, the only error the validator raised.
-- **Tests:** the operator filter and the plan choice live outside the pure builder and have no automated test.
+- **Tests:** the operator filter lives outside the pure builder and has no automated test.

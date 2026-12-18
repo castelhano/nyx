@@ -39,13 +39,12 @@ export class GtfsExportService {
         orderBy: { abbr: 'asc' },
         select:  { id: true, abbr: true, scope: { select: { name: true } } },
       }),
-      this.prisma.dayType.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, code: true, name: true, pattern: true } }),
+      this.prisma.dayType.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, code: true, name: true } }),
       this.prisma.gtfsExportDayType.groupBy({ by: ['scopeOperatorId', 'dayTypeId'], _max: { version: true } }),
     ])
 
     return {
-      // no pattern (a JSON null here) means no dates to put in the calendar
-      dayTypes:  dayTypes.filter(d => d.pattern).map(({ id, code, name }) => ({ id, code, name })),
+      dayTypes,
       operators: operators.map(o => ({
         id: o.id, abbr: o.abbr, scopeName: o.scope.name,
         nextVersions: Object.fromEntries(
@@ -117,16 +116,22 @@ export class GtfsExportService {
     }
 
     const plans: ResolvedExport['plans'] = []
+    const patterns = new Map<string, DayTypePattern>()
     for (const dayType of dayTypes) {
       const own = published.filter(p => p.dayTypeId === dayType.id)
       const inForce = own.find(p => inForceOn(p, request.periodStart))
       // one version per day type: a feed can't hold a plan change
       const next = own.find(p => p.validFrom && dayOf(p.validFrom) > request.periodStart && dayOf(p.validFrom) <= request.periodEnd)
 
-      if (!dayType.pattern) blockers.push(`${dayType.name}: tipo de dia sem padrão de dias.`)
       if (!inForce) blockers.push(`${dayType.name}: nenhum plano em vigor em ${request.periodStart}.`)
       if (next) blockers.push(`${dayType.name}: outro plano entra em vigor em ${dayOf(next.validFrom!)}, dentro do período.`)
-      if (inForce) plans.push({ dayTypeId: dayType.id, vehiclePlanId: inForce.id, version: versions.get(dayType.id)! })
+      if (inForce) {
+        // Férias and Especial match no date on their own: their plan runs on its base day type's days
+        const pattern = (dayType.pattern ?? inForce.baseDayType?.pattern) as DayTypePattern | null | undefined
+        if (pattern) patterns.set(dayType.id, pattern)
+        else blockers.push(`${dayType.name}: tipo de dia sem padrão de dias, e o plano não tem tipo de dia base.`)
+        plans.push({ dayTypeId: dayType.id, vehiclePlanId: inForce.id, version: versions.get(dayType.id)! })
+      }
     }
 
     if (blockers.length) {
@@ -135,9 +140,9 @@ export class GtfsExportService {
 
     const services: GtfsService[] = await Promise.all(plans.map(async ({ dayTypeId, vehiclePlanId, version }) => {
       const dayType = dayTypes.find(d => d.id === dayTypeId)!
-      const pattern = dayType.pattern as unknown as DayTypePattern
+      const pattern = patterns.get(dayTypeId)!
       return {
-        dayType: { code: dayType.code, name: dayType.name, pattern: pattern },
+        dayType: { code: dayType.code, name: dayType.name, pattern },
         version,
         dates:   pattern.type === 'weekdays' ? [] : this.datesOf(pattern, request.periodStart, request.periodEnd),
         ...await loadOperatorTrips(this.prisma, vehiclePlanId, operator.branchId),

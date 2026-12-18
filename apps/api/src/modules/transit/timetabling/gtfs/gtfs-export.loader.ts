@@ -55,11 +55,15 @@ export async function loadRoutes(prisma: PrismaService, routeIds: string[]): Pro
   }]))
 }
 
-export interface PlanWindowRow { id: string; dayTypeId: string; validFrom: Date | null; validTo: Date | null }
+export interface PlanWindowRow {
+  id: string; dayTypeId: string; validFrom: Date | null; validTo: Date | null
+  // a special plan's (Férias, Especial) — null on a conventional one
+  baseDayType: { pattern: unknown } | null
+}
 
 export function loadPublishedPlans(prisma: PrismaService, scopeId: string, dayTypeIds: string[]): Promise<PlanWindowRow[]> {
   return prisma.vehiclePlan.findMany({
     where:  { scopeId, dayTypeId: { in: dayTypeIds }, status: { not: 'DRAFT' } },
-    select: { id: true, dayTypeId: true, validFrom: true, validTo: true },
+    select: { id: true, dayTypeId: true, validFrom: true, validTo: true, baseDayType: { select: { pattern: true } } },
   })
 }

@@ -68,6 +68,6 @@ Interlines and duties that cross two plans come out broken (`BLOCK_REMOVED`). Th
 
 ## Out of scope
 
-- **GTFS:** the export refuses day types without a pattern. Exporting special days would need `calendar_dates` built from the exceptions.
+- **GTFS from exceptions:** a special plan is exported on its base day type's weekdays, over the period typed in the modal. The exceptions aren't read, see [gtfs-export.md](gtfs-export.md).
 - Duplicating from one special day type to another (F → E).
 - Re-pinning borrowed lines in bulk when the base OSO gets a new version. Each line shows that its pinned OSO was superseded, as in any plan.
