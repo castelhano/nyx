@@ -33,6 +33,8 @@ Confirmar dia: applyDecisions() → LineDemandDaily (line × direction × hour) 
 Aplicar ao tipo de dia: average of the chosen confirmed days → LineService.applyDemand()
 ```
 
+**Reconcile a day after it settles.** Operators fix trips in Cittati over the following days (a missed trip becomes done, a `motivo` is set): Vpar's missed trips of 17/12 dropped from 413 to 202 between the evening of the 18th and the next refresh. Read too early, a day has more leftovers and a confirmed day goes stale. Wait two or three days, or rerun and confirm again. Trip ids are stable across refreshes (checked 2026-12-19), so the decisions survive the rerun.
+
 Only **Conciliar** reads the sources (a few seconds per day: ~2 s Cittati, ~1–4 s Prodata). The review, the confirmation and the application work on what is stored.
 
 ---
@@ -165,7 +167,6 @@ The old JSON import (`DemandImportModal`, files from `pax_consolidar`) is still 
 
 ## Open items
 
-- **Stability of `idResumoViagem`** across BI refreshes (Cittati README, question 7). Not blocking: decisions also keep the trip's natural key. A baseline read of 15/12 (taken 2026-12-18, 6,589 trips) is to be compared after the next overnight refresh.
 - **Swapped vehicle automatic?** If the "troca do …" suggestions keep proving right, the rule can move to the automatic stages.
 - **Missed trips completed from a similar day** (same day type, line, direction and time): demand feeds planning, and a missed trip without boardings leaves a hole. The day result already counts missed and cut trips per line.
 - **Cut trips checked against a similar day**: they get their boardings but may be low.

@@ -93,6 +93,8 @@ Rechecked 2026-11-26:
 
 The model is **Import** mode, refreshed by a schedule owned by Cittati (`Refresh 2h`, daily from 02:00). The last run is in `CacheRefreshPlans` → `LastRunTime` / `LastStatus` (on 2026-11-19: 05:09, on 2026-11-26: 05:01, both `Completed Data Refresh`). Today's trips are not in the model; yesterday's are complete after the morning refresh.
 
+**Recent days keep changing.** Operators justify and fix trips over the following days: between the evening of 2026-12-18 and the refresh of 2026-12-19, Vpar's missed trips of 17/12 went from 413 to 202, and of 16/12 from 321 to 232; days up to 15/12 didn't change. A day read the morning after is complete but not final yet.
+
 ---
 
 ## Querying
@@ -316,6 +318,6 @@ To ask Cittati:
 4. How are cumprimento, pontualidade, adiantamento and atraso computed — which tolerances, against which planned time (Goal's schedule, the timetable sent to them)?
 5. Where does the planned side come from, and how often is it updated?
 6. Can the refresh run more often than once a day?
-7. Is `idResumoViagem` stable across refreshes, so a trip can be found again the next day? Does a correction made in Cittati (a `motivo`, a changed end point) keep the same id?
+7. ~~Is `idResumoViagem` stable across refreshes, so a trip can be found again the next day? Does a correction made in Cittati (a `motivo`, a changed end point) keep the same id?~~ **Yes** (checked 2026-12-19): Vpar's 13,724 trips of 09–17/12 read before the 05:06 refresh and after it — every one kept its id, including the 308 whose run status and the 246 whose `motivo` changed in between. Two missed trips were removed (410, vehicle 1168, on 16 and 17/12).
 8. When the operator moves a trip's end point, is that recorded anywhere in the model (the original planned end point, a flag), or only as a different `nomePontoTS`?
 9. Is `posicao` the timetable slot?
