@@ -14,9 +14,9 @@
 ## Alto
 [ ] Relatorio linha (horarios corridos)
 [ ] Edição da escala diária
-[ ] Planos gerados guardar parametros de geração? ou logica conseguir inferir para carregar dados do plano
-[ ] Na edição de plano, alertar antes de refresh se tem pendencia nao salva
+
 ## Medio
+[ ] Planos gerados guardar parametros de geração? ou logica conseguir inferir para carregar dados do plano
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
 
 ## Baixo

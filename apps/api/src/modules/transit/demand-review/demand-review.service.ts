@@ -10,7 +10,7 @@ import {
   type CalcDecision, type CalcTrip, type CalcValidation, type DemandReviewResult, type Direction,
 } from './demand-review.calc'
 
-// The line demand review (docs/proposal/brainchild/plan_line_demand_review_v1.md): reconciles an
+// The line demand review (docs/architecture/transit/line-demand.md): reconciles an
 // operator's days, keeps the result and the manual decisions, confirms each day into
 // LineDemandDaily and averages confirmed days into a day type's demand.
 
@@ -168,7 +168,10 @@ export class DemandReviewService {
     }
   }
 
-  // average of the confirmed days, per line / direction / hour, divided by the days the line ran
+  // average of the confirmed days, per line / direction / hour, divided by the days the line ran.
+  // The lines are the operator's (those with boardings in its confirmed days); a line shared with
+  // another operator (A07) also counts that operator's confirmed boardings of the same days, so
+  // applying one operator never drops the other's part.
   async apply(operatorKey: string, dayTypeCode: string, days: string[]) {
     const op = this.operator(operatorKey)
     if (!dayTypeCode) throw new BadRequestException('Escolha o tipo de dia')
@@ -176,11 +179,16 @@ export class DemandReviewService {
     if (!dayType) throw new BadRequestException('Tipo de dia não encontrado')
     if (days.length === 0) throw new BadRequestException('Escolha os dias')
 
+    const own = await this.prisma.lineDemandDaily.findMany({
+      where:    { day: { in: days.map(asDate) }, review: { operator: op.key, status: 'CONFIRMED' } },
+      select:   { lineId: true },
+      distinct: ['lineId'],
+    })
+    if (own.length === 0) throw new BadRequestException('Nenhum dia confirmado entre os escolhidos')
     const rows = await this.prisma.lineDemandDaily.findMany({
-      where:  { day: { in: days.map(asDate) }, review: { operator: op.key, status: 'CONFIRMED' } },
+      where:  { day: { in: days.map(asDate) }, lineId: { in: own.map(r => r.lineId) }, review: { status: 'CONFIRMED' } },
       select: { lineId: true, day: true, direction: true, hour: true, boardings: true },
     })
-    if (rows.length === 0) throw new BadRequestException('Nenhum dia confirmado entre os escolhidos')
 
     const ran  = new Map<string, Set<string>>()
     const sums = new Map<string, Map<string, Map<number, number>>>()

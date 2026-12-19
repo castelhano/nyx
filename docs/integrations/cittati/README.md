@@ -12,9 +12,11 @@ Cittati tracks the fleet by GPS and publishes the result as a Power BI report (`
 | Flow | Direction | How | Status |
 |---|---|---|---|
 | Trip execution (planned × done, punctuality, trip times) | Cittati → nyx | Report query endpoint | Trips done read on demand by the cycle-time review |
+| Every trip of the timetable (done, missed, extra; planned and actual times) | Cittati → nyx | Report query endpoint | Read on demand by the line demand review (2026-12-18) |
 | Garage departures | Cittati → nyx | Report query endpoint | Model reachable, not queried yet |
 
 Nyx reads trip execution for the cycle-time review (`transit/transit-line/cycle-map`): `apps/api/src/modules/integrations/cittati/`, described in `docs/architecture/transit/cycle-map.md` → *Cittati BI source*.
+It also reads every trip of the timetable, run or missed, for the line demand review, which matches each Prodata boarding to the trip its vehicle was running: `docs/architecture/transit/line-demand.md`.
 
 ---
 

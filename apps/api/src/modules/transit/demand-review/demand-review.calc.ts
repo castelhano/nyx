@@ -1,5 +1,5 @@
 // Line demand review — the reconciliation itself, pure (no Prisma, no HTTP).
-// docs/proposal/brainchild/plan_line_demand_review_v1.md, section 2.
+// docs/architecture/transit/line-demand.md
 //
 // A Prodata boarding gets the vehicle and the time right; the line and the direction are what
 // the driver left set on the validator. A vehicle runs one trip at a time, so a boarding that

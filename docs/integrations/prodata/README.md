@@ -9,11 +9,11 @@
 
 Prodata runs the fare system of the Cuiabá network: cards, validators (catracas) on the buses, recharges and the record of every boarding. Its **Oracle database** holds one row per valid card use, with time, operator, line, vehicle and the validator's trip (line + direction as set on the validator). It is the only source of **how many passengers boarded, when and on which bus**.
 
-What it records is not always right about *which line and direction*: the validator keeps the line and direction the driver set, and the driver doesn't always switch them. The bus and the time are reliable. So nyx never takes the Prodata line/direction as is where there is GPS: it matches each boarding to the trip the vehicle was running at that moment (Cittati), and the trip gives the line and direction. See the plan in `docs/proposal/brainchild/plan_line_demand_review_v1.md` (moves to `docs/architecture/transit/` once implemented).
+What it records is not always right about *which line and direction*: the validator keeps the line and direction the driver set, and the driver doesn't always switch them. The bus and the time are reliable. So nyx never takes the Prodata line/direction as is where there is GPS: it matches each boarding to the trip the vehicle was running at that moment (Cittati), and the trip gives the line and direction. The flow: `docs/architecture/transit/line-demand.md`.
 
 | Flow | Direction | How | Status |
 |---|---|---|---|
-| Boardings per line, direction and hour → `TransitLine.metrics.demand` | Prodata → nyx | SQL over the Oracle connection (`apps/api/src/modules/integrations/prodata/`), reconciled with Cittati trips | Implemented (2026-12-18), first real use pending |
+| Boardings per line, direction and hour → `TransitLine.metrics.demand` | Prodata → nyx | SQL over the Oracle connection (`apps/api/src/modules/integrations/prodata/`), reconciled with Cittati trips | In use since 2026-12-18 (Vpar: dia útil, sábado, domingo, férias) |
 | Ad hoc queries (checks, catalog) | Prodata → nyx | SQL over the Oracle connection | Access working (2026-12-18) |
 
 Nothing is written to Prodata: reads only.

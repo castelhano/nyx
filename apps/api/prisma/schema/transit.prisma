@@ -136,7 +136,8 @@ model TransitLine {
   parentLineId String?
   notes     String?
   // shape mirrors LineSchema['metrics'] (packages/schemas/transit/line.schema.ts), plus
-  // `demand` — populated via LineController's POST /transit-line/demand/apply, not yet
+  // `demand` — written by the line demand review (docs/architecture/transit/line-demand.md, through
+  // LineService.applyDemand) or the old file import (POST /transit-line/demand/apply), not yet
   // formalized in the zod schema:
   // {
   //   "extensionKm": {"OUTBOUND":16.5,"INBOUND":16.5,"CIRCULAR"?:number},
@@ -1855,7 +1856,7 @@ enum DemandDecisionAction {
 }
 
 // One reconciliation of an operator's operational day: Prodata boardings matched to Cittati trips
-// (docs/proposal/brainchild/plan_line_demand_review_v1.md). `operator` is a key of
+// (docs/architecture/transit/line-demand.md). `operator` is a key of
 // DEMAND_OPERATORS (modules/transit/demand-review/demand-operators.ts).
 model DemandReview {
   id          String             @id @default(uuid())

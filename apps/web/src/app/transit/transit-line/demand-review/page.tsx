@@ -26,7 +26,7 @@ function defaultPeriod() {
   return { from: isoDay(from), to: isoDay(to) }
 }
 
-// Line demand review (docs/proposal/brainchild/plan_line_demand_review_v1.md): Prodata boardings
+// Line demand review (docs/architecture/transit/line-demand.md): Prodata boardings
 // reconciled with Cittati trips, day by day; confirmed days are averaged into a day type's demand.
 export default function DemandReviewPage() {
   const router    = useRouter()
@@ -261,6 +261,7 @@ export default function DemandReviewPage() {
           <p className="text-xs text-muted-foreground">
             Média dos dias confirmados marcados acima, por linha, sentido e hora, dividida pelos dias em que a linha rodou.
             Substitui a demanda do tipo de dia nas linhas {opLabel ? `da ${opLabel} ` : ''}que aparecem nesses dias.
+            Numa linha compartilhada, entram também os embarques confirmados da outra empresa nos mesmos dias.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-sm text-muted-foreground">Tipo de dia</span>
