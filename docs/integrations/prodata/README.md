@@ -13,7 +13,7 @@ What it records is not always right about *which line and direction*: the valida
 
 | Flow | Direction | How | Status |
 |---|---|---|---|
-| Boardings per line, direction and hour → `TransitLine.metrics.demand` | Prodata → nyx | SQL over the Oracle connection, reconciled with Cittati trips | Planned (2026-12-18) |
+| Boardings per line, direction and hour → `TransitLine.metrics.demand` | Prodata → nyx | SQL over the Oracle connection (`apps/api/src/modules/integrations/prodata/`), reconciled with Cittati trips | Implemented (2026-12-18), first real use pending |
 | Ad hoc queries (checks, catalog) | Prodata → nyx | SQL over the Oracle connection | Access working (2026-12-18) |
 
 Nothing is written to Prodata: reads only.

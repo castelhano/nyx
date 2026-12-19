@@ -176,6 +176,7 @@ model TransitLine {
   operators           LineOperator[]
   crewMembers         CrewMemberLine[]
   revisions           LineRevision[]
+  demandDaily         LineDemandDaily[]
 
   @@map("transit_lines")
 }
@@ -1840,4 +1841,84 @@ model CrewNotification {
   @@unique([crewMemberId, changeLogId])
   @@index([crewMemberId, readAt])
   @@map("transit_crew_notifications")
+}
+
+enum DemandReviewStatus {
+  DRAFT
+  CONFIRMED
+}
+
+enum DemandDecisionAction {
+  TRIP
+  LINE
+  DISCARD
+}
+
+// One reconciliation of an operator's operational day: Prodata boardings matched to Cittati trips
+// (docs/proposal/brainchild/plan_line_demand_review_v1.md). `operator` is a key of
+// DEMAND_OPERATORS (modules/transit/demand-review/demand-operators.ts).
+model DemandReview {
+  id          String             @id @default(uuid())
+  operator    String
+  day         DateTime           @db.Date
+  status      DemandReviewStatus @default(DRAFT)
+  // DemandReviewResult (demand-review.calc.ts) of the last run: the automatic counts per line /
+  // direction / hour, the trips per vehicle and the blocks left for review — no boarding of the
+  // automatic stages is kept one by one
+  result      Json
+  runAt       DateTime
+  confirmedAt DateTime?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  decisions DemandReviewDecision[]
+  daily     LineDemandDaily[]
+
+  @@unique([operator, day])
+  @@map("transit_demand_reviews")
+}
+
+// A manual decision over boardings left by the automatic stages, re-applied on every rerun by
+// their Prodata ids (CUVP_ID).
+model DemandReviewDecision {
+  id            String               @id @default(uuid())
+  reviewId      String
+  validationIds String[]
+  action        DemandDecisionAction
+  // TRIP: the trip is found again by id first, then by its natural key (vehicle + line +
+  // direction + planned start), which a Cittati correction (reason, end point) doesn't change
+  cittatiTripId String?
+  tripVehicle   String?
+  tripPlannedAt Int?                 // planned start, minutes of the operational day
+  // TRIP (copied from the trip) and LINE
+  lineCode      String?
+  direction     RouteDirection?
+  createdAt     DateTime             @default(now())
+
+  review DemandReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId])
+  @@map("transit_demand_review_decisions")
+}
+
+// Confirmed boardings of a line per operational day, direction and hour — what a day type's
+// demand (TransitLine.metrics.demand) is averaged from.
+model LineDemandDaily {
+  id        String         @id @default(uuid())
+  reviewId  String
+  lineId    String
+  day       DateTime       @db.Date
+  direction RouteDirection
+  // 0–23, the boarding hour; after-midnight boardings of the day's trips fall in 0, 1…
+  hour      Int
+  boardings Int
+  // boardings of lines Cittati doesn't track (F01, 032…): line from Prodata, direction from the validator
+  noGps     Boolean        @default(false)
+
+  review DemandReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  line   TransitLine  @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@unique([reviewId, lineId, direction, hour, noGps])
+  @@index([lineId, day])
+  @@map("transit_line_demand_daily")
 }

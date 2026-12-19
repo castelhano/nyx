@@ -211,6 +211,7 @@ Send the `RT` back as `Window.RestartTokens` to get the next page. **The first r
 - Line numbers (`numeroLinha`) and vehicle numbers (`prefixo`) are text with leading zeros (`007`, `008A`). Expect stray values too (`501.` on Caribus).
 - `previstoTP` / `realizadoTP` / `previstoTS` / `realizadoTS` are epoch milliseconds holding **Cuiabá wall-clock time written as UTC**: `1795650253223` = `2026-11-25T23:44:13Z`, shown as `Real_Inicio_sem_segundos = 25/11/2026 23:44`. Read the UTC fields as local time, with no offset.
 - A missing real time is an **empty string** in the `*_sem_segundos` text columns and `null` in the epoch columns.
+- **A trip can come twice.** The query answers one row per distinct combination of the selected columns, so a trip with two values in one of them comes once per value: on 2026-12-16 Vpar's 800 (vehicle 1132) had two `motivo` (`#01` and `#03`). `CittatiTripsSource` keeps one row per `idResumoViagem` and joins the reasons (`#01 - GPS INOPERANTE / #03 - FEZ 50pp TRAJETO`).
 - Flags come in two styles: `viagemRealizada`, `viagemExtra` and `justificaViagem` are text `Sim` / `Não`, while `partidaPerdida` and `problemaHardware` are integers `0` / `1`.
 - Some text values come with a broken encoding (`turno = 'Manh�'`). Compare on a prefix or an accent-stripped form, not on the exact text.
 

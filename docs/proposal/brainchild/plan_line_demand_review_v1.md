@@ -1,7 +1,9 @@
 # Plano — Revisar Demanda (Prodata + Cittati)
 
-**Status: proposta, em discussão.** Nada foi implementado. Acesso à Prodata testado e tabelas mapeadas em
-2026-12-18 (`docs/integrations/prodata/`).
+**Status: etapas 0–5 implementadas em 2026-12-18, sem commit.** Falta usar a tela num dia real do começo
+ao fim e a primeira aplicação a um tipo de dia (etapa 5, não testada pela API para não sobrescrever a
+demanda atual). Depois disso, a etapa 6 (documentação). O que a implementação mudou ou descobriu está em
+[Implementação](#implementação-2026-12-18).
 
 Documento temporário da implantação. Depois de implantado, o fluxo vai para
 `docs/architecture/transit/line-demand.md` e os fatos da fonte ficam em `docs/integrations/prodata/`;
@@ -227,8 +229,12 @@ model DemandReviewDecision {
   reviewId      String
   validationIds String[]           // Prodata CUVP_ID, as text
   action        DemandDecision     // TRIP | LINE | DISCARD
-  cittatiTripId String?            // idResumoViagem, for TRIP
-  lineId        String?            // for TRIP (copied from the trip) and LINE
+  // TRIP: the trip is found again by id first, then by its natural key (vehicle + line + direction +
+  // planned start), which a Cittati correction (reason, end point) doesn't change
+  cittatiTripId String?            // idResumoViagem
+  tripVehicle   String?
+  tripPlannedAt Int?               // planned start, minutes of the operational day
+  lineId        String?            // TRIP (copied from the trip) and LINE
   direction     RouteDirection?
   createdAt     DateTime           @default(now())
 
@@ -257,15 +263,18 @@ model LineDemandDaily {
 ```
 
 - **Reprocessar um dia** (o operador informou um motivo na Cittati depois, por exemplo): lê as fontes
-  de novo, roda A/B/C e reaplica as decisões pelos `CUVP_ID`. Uma decisão cuja viagem sumiu volta a ser
-  pendência e aparece na tela.
+  de novo, roda A/B/C e reaplica as decisões pelos `CUVP_ID`. Uma decisão `TRIP` reencontra a viagem
+  pelo `idResumoViagem` e, se não achar, por carro + linha + sentido + início previsto (o previsto vem
+  da programação, e uma correção na Cittati não o muda). Se nenhum dos dois achar, a decisão volta a ser
+  pendência e aparece na tela: nada se perde em silêncio. Validação que a etapa A ou B passou a
+  atribuir na nova leitura sai da decisão.
 - **Confirmar o dia** grava o `LineDemandDaily` daquele dia, substituindo o anterior.
 - Volume: ~75 mil validações por dia para as duas empresas. Nada disso é guardado por linha;
   `LineDemandDaily` fica com algumas centenas de linhas por dia.
 - `CUVP_ID` é `NUMBER(20)`: vai como texto.
-- Depende de confirmar se o `idResumoViagem` da Cittati é estável entre atualizações do BI (pergunta 7
-  do README da Cittati). Se não for, a decisão `TRIP` guarda também carro, linha, sentido e horário de
-  início, e a viagem é reencontrada por esses campos.
+- A estabilidade do `idResumoViagem` entre atualizações do BI (pergunta 7 do README da Cittati) não
+  bloqueia: com a chave natural guardada, o resultado do teste só decide qual das duas buscas é a
+  principal.
 
 ---
 
@@ -320,6 +329,61 @@ O `DemandImportModal` fica até a primeira aplicação real pelo fluxo novo, e d
 
 ---
 
+## Implementação (2026-12-18)
+
+| Peça | Onde |
+|---|---|
+| Modo do cliente Oracle compartilhado (thick quando há Instant Client, senão thin) | `apps/api/src/modules/integrations/oracle-client.ts`; o `GlobusDbService` passou a usar |
+| Prodata | `modules/integrations/prodata/`: `ProdataDbService` (tenta de novo uma vez se a conexão cair: NJS-500/501 aconteceu duas vezes seguidas em 2026-12-18) e `ProdataValidationsSource` |
+| Cittati | `CittatiTripsSource.demandTrips()`: todas as viagens, com previsto e realizado, em minutos do dia operacional |
+| Motor | `modules/transit/demand-review/demand-review.calc.ts` + `.spec.ts` (`reconcile`, `applyDecisions`) |
+| API | `modules/transit/demand-review/` (`/api/transit/demand-review`: `operators`, lista, `run`, `:id`, `:id/decisions`, `:id/confirm`, `apply`). Permissão: leitura / alteração de linha |
+| Banco | `DemandReview`, `DemandReviewDecision`, `LineDemandDaily` (migração `demand_review`) |
+| Tela | `apps/web/src/app/transit/transit-line/demand-review/`. Menu da tela de linhas: "Revisar Demanda" abre a página nova; o modal antigo ficou como "Importar demanda (arquivo)" |
+
+**Mudanças em relação ao desenho**
+
+- **Empresa:** uma tabela fixa no código (`demand-operators.ts`: Rápido = Prodata 22 = Cittati "Rápido
+  Cuiabá Transporte Urbano"; Vpar = 23 = "VPAR Transportes e Serviços SPE"), não a filial do nyx. A
+  revisão guarda a chave (`RAPIDO`, `VPAR`).
+- **Resultado guardado:** `DemandReview.result` (JSON, ~600 KB por dia) guarda as contagens automáticas
+  por linha, sentido e hora, as viagens do dia e os blocos com os embarques de cada um. A tela e a
+  confirmação trabalham sobre ele, sem ler as fontes de novo; só o "Conciliar" lê.
+- **Decisão por código de linha** (`lineCode`), resolvido para a linha do nyx na confirmação. Linha sem
+  cadastro no nyx (E02 e E03 em 2026-12-17) fica fora e é avisada.
+- **Pré-marcada:** confiança ≥ 70 (o `confiancaAutoSelecionavel` do pax_consolidar), ou omissão com
+  motivo `#01`–`#04` no próprio carro. A regra de densidade do `omissoesComPax` não foi feita: o
+  carro + horário + linha já dá 85 pontos.
+- **Blocos:** além do intervalo de 10 min, um bloco também quebra quando a sugestão muda de viagem, para
+  cada bloco ser uma decisão só. Dividir um bloco corta no maior intervalo; ao recarregar, o bloco é
+  redividido conforme as decisões salvas.
+- **Confirmar com pendências:** permitido; os embarques sem decisão ficam fora, e o aviso diz quantos.
+
+**Carro trocado** (`swappedVehicles()` no motor). Um carro com embarques e sem viagem que os explique
+fez as viagens de outro, que a Cittati mantém como omitidas no carro programado. Uma tabela (linha +
+`posicao`, uma por turno: 02A, 02C…) é candidata quando o carro programado não embarcou ninguém *naquela
+linha* durante as viagens omitidas (embarcando em outra linha, ele estava em outro lugar). Escolha
+gulosa sobre todos os pares carro × tabela: ganha o par com mais embarques dentro das viagens omitidas,
+se forem pelo menos 5 e pelo menos 60 % dos embarques que sobraram do carro naquela linha no horário da
+tabela. Uma tabela vai para um carro só; um carro pode assumir várias, nunca duas ao mesmo tempo nem por
+cima de uma viagem que ele de fato fez. A sugestão vem pré-marcada e a tela mostra "troca do <carro>".
+
+**Rodada com dados reais (2026-12-17)**
+
+| | Rápido | Vpar |
+|---|---|---|
+| Embarques do dia | 34.070 | 40.897 |
+| Automático (A + B + sem GPS) | 64 % | 79 % |
+| + blocos pré-marcados | 95 % | 98 % |
+| Carro trocado | 7.606 embarques, 28 carros | 4.086 embarques, 21 carros |
+| Blocos sem pré-marcação | 112 (1.603 embarques) | 61 (716 embarques) |
+| Linha divergente | 202 | 808 |
+
+Antes do carro trocado, a Rápido ficava em 75 % com 499 blocos sem pré-marcação: a 721 e a 380 tinham
+manhãs e tardes inteiras omitidas na Cittati, rodadas por carros que não aparecem lá (2152, 2187, 2188).
+
+---
+
 ## Evoluções (depois da primeira versão)
 
 - **Completar viagens omitidas** com a demanda de um dia parecido (mesmo tipo de dia, mesma linha,
@@ -335,7 +399,11 @@ O `DemandImportModal` fica até a primeira aplicação real pelo fluxo novo, e d
 
 ## Perguntas em aberto
 
-1. **Estabilidade do `idResumoViagem`** da Cittati entre atualizações do BI (seção 4). Em teste:
+1. **Estabilidade do `idResumoViagem`** da Cittati entre atualizações do BI (seção 4). Não bloqueia
+   (a decisão guarda também a chave natural da viagem). Em teste:
    primeira leitura de 15/12 em 2026-12-18 (6.589 viagens, todas com id único; Rápido 1.095, Vpar
    1.599). Ler o mesmo dia de novo depois da atualização da madrugada de 19/12 e comparar os ids,
    incluindo se uma viagem corrigida no meio-tempo manteve o id.
+2. **Carro trocado:** conferir na tela alguns casos detectados (a sugestão diz "troca do <carro>") antes
+   de aceitar as pré-marcadas em lote. Se acertarem, a regra pode virar automática (etapa B'), sem
+   passar pela revisão.

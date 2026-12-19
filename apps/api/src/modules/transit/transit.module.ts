@@ -7,10 +7,11 @@ import { DailyModule } from './daily/daily.module'
 import { HourBankModule } from './hour-bank/hour-bank.module'
 import { ConsoleModule } from './console/console.module'
 import { PortalModule } from './portal/portal.module'
+import { DemandReviewModule } from './demand-review/demand-review.module'
 import { Domain } from '../../core/domain-registry'
 
 @Domain({ label: 'Operação', icon: 'Route' })
 @Module({
-  imports: [NetworkModule, TimetablingModule, TransitSettingsModule, CrewModule, DailyModule, HourBankModule, ConsoleModule, PortalModule],
+  imports: [NetworkModule, TimetablingModule, TransitSettingsModule, CrewModule, DailyModule, HourBankModule, ConsoleModule, PortalModule, DemandReviewModule],
 })
 export class TransitModule {}

@@ -22,7 +22,9 @@ Connect string for node-oracledb: `ora.cuiaba.prodatamobility.com.br:1521/cuiaba
 
 Unlike Globus, the server accepts **thin mode**: node-oracledb connected from the dev machine with no Oracle Instant Client and no `sqlnet.ora` (2026-12-18). The Python extractor also runs thin. So the API needs only the `oracledb` package already in `apps/api`.
 
-Caveat: `GlobusDbService` switches node-oracledb to thick mode (`initOracleClient`) on its first call, and that mode is **per process**: once it's on, every connection of the API is thick, Prodata's included. Thick also connects to Prodata, it just needs Instant Client on the machine, which Globus already requires. Thin-only would only matter on a server without Globus.
+node-oracledb's mode is **per process** and fixed by the first connection: thick can't be turned on after a thin connection. So every Oracle source of the API asks `oracleMode()` first (`apps/api/src/modules/integrations/oracle-client.ts`): thick when Instant Client loads (Globus needs it), thin otherwise. Prodata works in either mode.
+
+The server sometimes drops a connection in the middle of a read (`NJS-500` / `NJS-501 … ECONNRESET`, twice in a row on 2026-12-18, then fine). `ProdataDbService` reads once more when that happens.
 
 ---
 

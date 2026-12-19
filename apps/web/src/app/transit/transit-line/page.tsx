@@ -46,6 +46,14 @@ export default function TransitLineListPage() {
       label:   'Revisar Demanda',
       icon:    Icons.BarChart2,
       overflow: true,
+      onClick: () => router.push('/transit/transit-line/demand-review'),
+      variant: 'ghost' as const,
+    },
+    // the outside tool's JSON files — until the demand review is in use, then it goes
+    {
+      label:   'Importar demanda (arquivo)',
+      icon:    Icons.Upload,
+      overflow: true,
       onClick: () => setShowDemandModal(true),
       variant: 'ghost' as const,
     },
