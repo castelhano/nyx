@@ -54,9 +54,9 @@ Global operations tied to system-level features. Always available regardless of 
 | Key | Action | Status |
 |-----|--------|--------|
 | `F1` | Open help module | — |
-| `F2` | Show page filters | — |
-| `F3` | Focus module search | — |
-| `F4` | Open global lookup modal | — |
+| `F2` | Operator settings | — |
+| `F3` | Open global lookup modal | — |
+| `F4` | Line settings | — |
 | `F5` | **Reserved by browser** — do not override | — |
 | `F6` | Vacant | — |
 | `F7` | Vacant | — |

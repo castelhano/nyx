@@ -28,6 +28,8 @@
 [ ] Edição da escala diária
 
 ## Medio
+[ ] Na importação do funcionario inserir campo foto (ideia nao eh carregar a imagem em si, mais o nome do arquivo que seria salvo direto na pasta de destino)
+[ ] Implementar o modal de operador e de linha (F2 / F4)
 [ ] Planos gerados guardar parametros de geração? ou logica conseguir inferir para carregar dados do plano
 [ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
 
