@@ -14,13 +14,14 @@ import { Icons } from '@/lib/icons'
 import { Select } from '@/components/ui/select'
 import { MonthInput } from '@/components/ui/month-input'
 import { Button } from '@/components/ui/button'
+import { Dropdown, DropdownItem } from '@/components/ui/dropdown'
 import { AutoBreadcrumb } from '@/core/AutoBreadcrumb'
 import { usePageGuard } from '@/core/usePageGuard'
 import { useShortcut } from '@/lib/keywatch'
 import { apiFetch } from '@/lib/auth'
 import { httpError, httpRetry } from '@/lib/query'
 import { useToast } from '@/lib/toast-context'
-import { cn } from '@/lib/utils'
+import { cn, extractError } from '@/lib/utils'
 import { downloadCsvRows } from '@/lib/csv'
 import {
   fmtKm, fmtPct, fmtSpeed, fmtDateBr, STATUS_CLS, occupancyStatus, CHART_GREEN_CLS, CHART_AMBER_CLS,
@@ -249,6 +250,28 @@ export default function DopPage() {
     const months = (to.getFullYear() - from.getFullYear()) * 12 + (to.getMonth() - from.getMonth())
     if (months > 12) toast.warning('Período maior que 12 meses — a busca segue usando exatamente o intervalo informado.')
     setQuery({ from: fromInput, to: toInput })
+  }
+
+  const [exportingSheet, setExportingSheet] = useState(false)
+  // the managing body's workbook: a whole month, every company of the scope
+  async function handleExportKmSheet() {
+    const sheetMonth = query.from.slice(0, 7)
+    if (query.from !== firstDayOfMonth(sheetMonth) || query.to !== lastDayOfMonth(sheetMonth)) {
+      toast.error('A planilha é mensal — busque um mês completo')
+      return
+    }
+    setExportingSheet(true)
+    try {
+      const res = await apiFetch(`/transit/dop/km-sheet?${new URLSearchParams({ scopeId, month: sheetMonth })}`)
+      if (!res.ok) throw new Error(extractError(await res.json().catch(() => ({}))))
+      const url = URL.createObjectURL(await res.blob())
+      Object.assign(document.createElement('a'), { href: url, download: `dop-amtu-${sheetMonth}.xlsx` }).click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Falha ao exportar a planilha')
+    } finally {
+      setExportingSheet(false)
+    }
   }
 
   useShortcut('alt+v', () => router.push('/transit'), {
@@ -485,9 +508,20 @@ export default function DopPage() {
                     <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-orange-500" />tarde</span>
                   </span>
                 )}
-                <Button size="sm" variant="outline" onClick={() => exportDopCsv(data, dayTypes)}>
-                  <Icons.Download className="w-3.5 h-3.5" />CSV
-                </Button>
+                <div className="inline-flex items-stretch">
+                  <Button size="sm" variant="outline" className="rounded-r-none" onClick={() => exportDopCsv(data, dayTypes)}>
+                    <Icons.Download className="w-3.5 h-3.5" />CSV
+                  </Button>
+                  <Dropdown
+                    trigger={
+                      <Button size="sm" variant="outline" className="rounded-l-none border-l-0 px-1.5" disabled={exportingSheet} aria-label="Mais opções de exportação">
+                        {exportingSheet ? <Icons.Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Icons.ChevronDown className="w-3.5 h-3.5" />}
+                      </Button>
+                    }
+                  >
+                    <DropdownItem className="text-xs" onClick={handleExportKmSheet}>DOP AMTU</DropdownItem>
+                  </Dropdown>
+                </div>
               </div>
             </div>
 
