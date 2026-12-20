@@ -276,7 +276,7 @@ export function PlanningSettingsEditor({ value, reference, onChange, disabled }:
       <div className="flex flex-col gap-3 mt-4">
         <SectionHeader
           label="Critérios de Linha"
-          sub="Score de VehiclePlanLine — só a operação da própria linha, nunca decisões de reaproveitamento entre linhas."
+          sub="Não influenciam o solver: avaliam a tabela horária de cada linha (nota da linha no plano) e alimentam a análise de metas."
         />
         <RangeTable
           data={lineRanges(value.line)}
