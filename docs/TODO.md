@@ -10,6 +10,8 @@
   - A22B: permite parada só na outra ponta (B0512-001) — cadastro invertido ou para mesmo lá? Não ajustado
   - Importa para a regra "Espera Máxima fora de Ponto de Parada" (10 min): ponto sem a marcação obriga o carro a recolher
 
+> Conferir possivel divergência em frota resumo plano x dop
+
 
 ## Prod — 409 compartilhada com a Integração
 [ ] Publicar a versão e rodar a migração (`prisma migrate deploy`)
