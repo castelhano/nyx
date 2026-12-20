@@ -35,6 +35,15 @@ export const scopeOperatorSchema = withMeta(
       className:      'md:w-42',
     }),
 
+    // off: a company of a shared line, planned together but run by others — its vehicles stay out
+    // of the solvers, the crew plans and the plan's figures
+    isControlled: z.boolean().default(true).meta({
+      label:          'Controlada',
+      widget:         'switch',
+      listVisibility: 'visible',
+      defaultValue:   true,
+    }),
+
     createdAt: z.date().meta({ showInForm: false, listVisibility: 'never' }),
     updatedAt: z.date().meta({ showInForm: false, listVisibility: 'never' }),
   }),

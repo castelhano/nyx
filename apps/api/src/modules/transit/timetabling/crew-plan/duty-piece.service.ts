@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { BaseService } from '../../../../core/base.service'
 import { CrewPlanService } from './crew-plan.service'
+import { isUncontrolled, uncontrolledBranchIds } from '../controlled-operators'
 import { loadBlockRelief, isReliefPoint, BlockReliefData } from './relief-points'
 import { assertTimeWindow, assertNoDutyOverlap, overlaps } from './duty-occupancy.utils'
 import { anchorOf, planPieceAdjust } from './piece-adjust'
@@ -171,10 +172,13 @@ export class DutyPieceService extends BaseService<DutyPiece, CreateDutyPieceDto,
     if (!duty) throw new BadRequestException('Jornada não encontrada')
 
     const block = await this.prisma.vehicleBlock.findUnique({
-      where: { id: input.vehicleBlockId }, select: { vehiclePlanId: true },
+      where: { id: input.vehicleBlockId }, select: { vehiclePlanId: true, branchId: true },
     })
     if (!block || block.vehiclePlanId !== duty.crewPlan.vehiclePlanId) {
       throw new BadRequestException('Bloco não pertence ao planejamento desta escala')
+    }
+    if (isUncontrolled(await uncontrolledBranchIds(this.prisma, block.vehiclePlanId), block)) {
+      throw new BadRequestException('Carro de empresa não controlada não entra na escala')
     }
 
     const relief = await this.listReliefPoints(input.vehicleBlockId)

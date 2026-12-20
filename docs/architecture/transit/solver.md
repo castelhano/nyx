@@ -99,6 +99,7 @@ A block = its trips + operator + depot + vehicle type, always held **materialize
 | Stand | a wait longer than `maxNoStandWaitMinutes` (planning setting, default 10; never below the link's own layover — `minLayoverMinutes` or the line's turnaround) stays only where the vehicle may stand — the arriving trip's destination point or the next trip's origin point; elsewhere it goes back to the block's depot and out again, and with no time for that round trip the trips can't follow each other |
 | Leave | a wait of the default interval type's min or more stays as an interval only where the crew may leave the vehicle (leave points, at either end); on any other stand point it goes back to the depot and out again — with no time for that round trip it stays, its crew with it, without an interval |
 | Locked | `VehicleBlock.constraints.locked` blocks always stay as they are |
+| Uncontrolled company | blocks of an operator with `ScopeOperator.isControlled` off always stay as they are and, unlike locked ones, are not in the input at all: no trip, fleet, km, score or depot occupation, and no block is given to that operator (see Uncontrolled companies) |
 | Trip group | a group's members stay together, back to back, in one block — nothing between them (see Trip groups) |
 
 The plan screen's issues (`validateBlock`, packages/schemas/transit/block-validation.ts) flag three of these rules on the persisted blocks, so what the solver would break shows before optimizing: **DEADRUN_TOO_SHORT** — a deadrun faster than the matrix (rounded as the plan editor builds deadruns, `Math.round` — the solver's own matrix minutes too) — and **STAND_NOT_ALLOWED** — a wait longer than `maxNoStandWaitMinutes` (never below `minLayoverMinutes`) where no route lets the vehicle stand — and **STAND_UNATTENDED** — a wait (an interval over it or not) that should have gone to the depot by the Leave rule and had time to. The line schedule generator, the goal generation and "Finalizar Plano" (q+w+g) decide by the same function (`standDecision`). The minimum layover is not flagged: same-place links below it are often on purpose (a trip running on as another line), and starting from the current plan keeps them. **LOCATION_JUMP** takes the same-place rule (`samePlace`): going on from one platform to the other of the same place needs no deadrun — the plan's recalculation and the daily operation check it alike.
@@ -135,6 +136,18 @@ A trip group ("grupo de viagens", `bundleId` — a shared uuid, no table) is a s
 Groups are created and removed on the Gantt (see `gantt-interaction.md`); `applyDiff` checks a new group once (`trip-bundle.utils.ts`): at least one trip and two members on the same vehicle with nothing else between them, within `maxBlockDurationMinutes` (when set) and the crew `maxContinuousDrivingMinutes`, with a common vehicle type. Later edits that break it only flag `BUNDLE_BROKEN` on the block. Removing any trip of a group dissolves the whole group; removing a deadrun or interval only takes it out. Moving a group's trips always takes its deadruns and intervals along; "Reduzir trocas de carro" never cuts a group nor drops one of its members at the junction. Duplicating a plan gives each group a new id.
 
 ---
+
+## Uncontrolled companies
+
+A company that runs part of a shared line but isn't ours (`ScopeOperator.isControlled = false`): the line is planned as a whole, then a vehicle is handed over by setting its company. `timetabling/controlled-operators.ts` is the one place that tells them apart.
+
+- **Out**: both solvers, the crew plans (board, coverage, vehicle swaps — a piece on such a vehicle is stale) and the plan's own score, fleet and km (`recalculate()`).
+- **In**: the Gantt, the OSO and the line's figures (`VehiclePlanLine.summary`: headway, gap, supply), since the passenger sees one service.
+- **One line per vehicle**: more than one flags `UNCONTROLLED_MIXED`.
+- **Line tools**: "Recriar viagens" keeps their vehicles and places only the departures they don't run; Redistribuir leaves them out.
+- No share: the shares split the fleet of the controlled ones.
+
+Not covered yet: the daily operation, the plan summary screen's breakdowns, DOP, goal planning and the schedule generator still count them.
 
 ## Score
 

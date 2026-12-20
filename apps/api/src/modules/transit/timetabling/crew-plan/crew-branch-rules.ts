@@ -3,7 +3,7 @@ import type { PrismaService } from '../../../../prisma/prisma.service'
 
 // What the crew calculation needs about the operators: their active shifts (CrewShift) and who
 // operates each line of the plan (LineOperator) — see CrewCalcContext.shifts / lineOperators —
-// and whether the plan's Scope has more than one operator (CrewCalcContext.sharedScope).
+// and whether the plan's Scope has more than one controlled operator (CrewCalcContext.sharedScope).
 // Shared by CrewPlanService.recalculate, the crew solver's input and the daily operation.
 // `lines`: the lines of a VehiclePlan, or given ones.
 export async function loadCrewBranchRules(prisma: PrismaService, lines: { vehiclePlanId: string } | { lineIds: string[] }): Promise<{
@@ -26,8 +26,8 @@ export async function loadCrewBranchRules(prisma: PrismaService, lines: { vehicl
     }),
     prisma.scopeOperator.count({
       where: 'lineIds' in lines
-        ? { scope: { lines: { some: { id: { in: lines.lineIds } } } } }
-        : { scope: { vehiclePlans: { some: { id: lines.vehiclePlanId } } } },
+        ? { isControlled: true, scope: { lines: { some: { id: { in: lines.lineIds } } } } }
+        : { isControlled: true, scope: { vehiclePlans: { some: { id: lines.vehiclePlanId } } } },
     }),
   ])
   const shifts = new Map<string, ShiftWindow[]>()

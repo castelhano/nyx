@@ -847,6 +847,7 @@ export default function VehiclePlanPage() {
           baseDayType={ganttData.plan.baseDayType ?? null}
           lines={planLines.filter(l => selectedLineIds.has(l.lineId))}
           blocks={ganttData.blocks}
+          uncontrolledBranchIds={ganttData.uncontrolledBranchIds ?? []}
           hasPendingChanges={pendingCount > 0}
           onApplied={async () => { await refetchGantt(); setEditBarOpen(true) }}
           onPendingAdd={handlePendingAdd}
@@ -1228,7 +1229,7 @@ export default function VehiclePlanPage() {
               lineName={line.line.name}
               lineMetrics={line.line.metrics}
               dayTypeCode={cycleDayTypes}
-              blocks={ganttData?.blocks ?? []}
+              blocks={(ganttData?.blocks ?? []).filter(b => !ganttData?.uncontrolledBranchIds?.includes(b.branchId ?? ''))}
               coveringTripIds={new Set(serviceReqs.tripLabels.keys())}
               hasPendingChanges={pendingCount > 0}
               onClose={() => setRedistributeModal(null)}

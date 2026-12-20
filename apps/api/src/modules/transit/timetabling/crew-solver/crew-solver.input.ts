@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { mealPolicy, restPatternWorks, type CrewSettings, type DayTypePattern, type ShiftWindow, type VehiclePlanConstraints } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
+import { controlledBlocks, uncontrolledBranchIds } from '../controlled-operators'
 import { insideBundle, loadBlockRelief } from '../crew-plan/relief-points'
 import { loadCrewWalk } from '../crew-plan/crew-walk'
 import { loadCrewBranchRules } from '../crew-plan/crew-branch-rules'
@@ -34,8 +35,9 @@ export async function loadCrewSolverInput(prisma: PrismaService, crewPlanId: str
     pieces:     { where: { isStale: false }, orderBy: { startMinutes: 'asc' }, select: { id: true, vehicleBlockId: true, startMinutes: true, endMinutes: true, startLocalityId: true, endLocalityId: true } },
     activities: { select: { id: true, type: true, intervalTypeId: true, startMinutes: true, endMinutes: true, intervalType: { select: { isPaid: true } } } },
   } as const
+  const uncontrolled = await uncontrolledBranchIds(prisma, plan.vehiclePlanId)
   const [blockRows, lockedRows, driverRows, mealStops, branchRules] = await Promise.all([
-    prisma.vehicleBlock.findMany({ where: { vehiclePlanId: plan.vehiclePlanId }, select: { id: true } }),
+    prisma.vehicleBlock.findMany({ where: { vehiclePlanId: plan.vehiclePlanId, ...controlledBlocks(uncontrolled) }, select: { id: true } }),
     prisma.duty.findMany({ where: { crewPlanId, constraints: { path: ['locked'], equals: true } }, select: dutySelect }),
     // all of them: a JSON filter for "not locked" would miss the null constraints
     options.current

@@ -22,6 +22,7 @@ export const VEHICLE_BLOCK_ISSUE_CODES = [
   'OVERLAP',               // two events at the same time
   'BUNDLE_BROKEN',         // a trip group split across blocks, or another trip between its trips
   'LINE_NOT_OPERATED',     // a trip of a line the block's empresa doesn't operate (LineOperator)
+  'UNCONTROLLED_MIXED',    // a vehicle of an uncontrolled company runs more than one line
 ] as const
 export type VehicleBlockIssueCode = typeof VEHICLE_BLOCK_ISSUE_CODES[number]
 
@@ -41,6 +42,7 @@ export const VEHICLE_BLOCK_ISSUE_LABEL: Record<VehicleBlockIssueCode, string> = 
   OVERLAP:               'Eventos sobrepostos',
   BUNDLE_BROKEN:         'Grupo de viagens dividido ou intercalado',
   LINE_NOT_OPERATED:     'Viagem de linha não operada pela empresa do carro',
+  UNCONTROLLED_MIXED:    'Carro de empresa não controlada com mais de uma linha',
 }
 
 // 'info' issues are kept in VehicleBlock.issues and shown on the block, but are not pending:
@@ -107,6 +109,9 @@ export interface BlockValidationInput {
   // lineId → branchIds operating it (LineOperator); a line absent or with none is operated by
   // any empresa — absent map skips LINE_NOT_OPERATED
   lineOperators?: Map<string, string[]>
+  // companies planned together but run by others (ScopeOperator.isControlled = false) — absent
+  // skips UNCONTROLLED_MIXED
+  uncontrolledBranchIds?: string[]
   // minutes between two localities in the travel matrix, rounded as the plan editor builds its
   // deadruns — absent skips DEADRUN_TOO_SHORT
   travelMinutes?: (originId: string, destinationId: string) => number | undefined
@@ -187,6 +192,12 @@ export function validateBlock(input: BlockValidationInput): VehicleBlockIssue[] 
       const ops = t.lineId ? input.lineOperators.get(t.lineId) : undefined
       if (ops?.length && !ops.includes(input.branchId)) issues.push({ code: 'LINE_NOT_OPERATED', minutes: t.departureMinutes })
     }
+  }
+  // such a vehicle is handed over whole, as one line's: flagged at its first trip of another line
+  if (input.branchId && input.uncontrolledBranchIds?.includes(input.branchId)) {
+    const trips = [...input.trips].sort((a, b) => a.departureMinutes - b.departureMinutes)
+    const other = trips.find(t => t.lineId !== trips[0].lineId)
+    if (other) issues.push({ code: 'UNCONTROLLED_MIXED', minutes: other.departureMinutes })
   }
   if (input.bundleSizes) issues.push(...bundleIssues([...input.trips, ...input.deadruns, ...input.intervals], input.bundleSizes))
   for (const iv of input.intervals) {

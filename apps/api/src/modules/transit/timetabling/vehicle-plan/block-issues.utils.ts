@@ -91,7 +91,7 @@ export interface IssueBlockRow {
 }
 
 // the optional checks: absent ones are skipped
-export type BlockIssueRules = Pick<BlockValidationInput, 'bundleSizes' | 'lineOperators' | 'travelMinutes' | 'stand' | 'samePlace'>
+export type BlockIssueRules = Pick<BlockValidationInput, 'bundleSizes' | 'lineOperators' | 'uncontrolledBranchIds' | 'travelMinutes' | 'stand' | 'samePlace'>
 
 export function blockIssues(block: IssueBlockRow, maxStandMinutes: number | null, rules: BlockIssueRules = {}): VehicleBlockIssue[] {
   return validateBlock({

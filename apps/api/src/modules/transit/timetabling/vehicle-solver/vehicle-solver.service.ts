@@ -11,6 +11,7 @@ import { PrismaService } from '../../../../prisma/prisma.service'
 import { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 import { VehiclePlanService } from '../vehicle-plan/vehicle-plan.service'
 import { SAVE_MS, SolverRunStore, fingerprintOf, stopReasonOf, type SolverRunPatch } from '../solver-run/solver-run.store'
+import { isUncontrolled, uncontrolledBranchIds } from '../controlled-operators'
 import { loadVehicleSolverInput, type LineTripDraft } from './vehicle-solver.input'
 import { VehicleModel, betterProposal, constructBlocks, expand, toProposalBlocks } from './vehicle-solver.calc'
 import {
@@ -166,12 +167,12 @@ export class VehicleSolverService {
     return { blocks: toProposalBlocks(blocks), arrivals, intervalType }
   }
 
-  // The solver rewrites blocks of every operator of the Scope — only a user with access to all
+  // The solver rewrites blocks of every controlled operator of the Scope — only a user with access to all
   // of them (or an admin) may run it
   async assertCanSolve(planId: string, user: AuthUser | undefined): Promise<void> {
     const plan = await this.prisma.vehiclePlan.findUnique({
       where:  { id: planId },
-      select: { status: true, constraints: true, scope: { select: { operators: { select: { branchId: true } } } } },
+      select: { status: true, constraints: true, scope: { select: { operators: { where: { isControlled: true }, select: { branchId: true } } } } },
     })
     if (!plan) throw new NotFoundException('VehiclePlan not found')
     if (plan.status !== 'DRAFT') throw new BadRequestException('Só um planejamento em rascunho pode ser otimizado — duplique o ativo e otimize a cópia')
@@ -181,10 +182,16 @@ export class VehicleSolverService {
     }
   }
 
-  // What a proposal is built on: the trips (times, routes, groups) and the locked blocks — the
+  // the blocks a proposal leaves alone: locked, or of an uncontrolled company
+  private async keptBlock(planId: string): Promise<(b: { branchId: string | null; constraints: unknown }) => boolean> {
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, planId)
+    return b => !!(b.constraints as { locked?: boolean } | null)?.locked || isUncontrolled(uncontrolled, b)
+  }
+
+  // What a proposal is built on: the trips (times, routes, groups) and the blocks it keeps — the
   // rest of the plan is what the proposal replaces
   private async fingerprint(planId: string): Promise<string> {
-    const [trips, blocks] = await Promise.all([
+    const [trips, blocks, isKept] = await Promise.all([
       this.prisma.transitTrip.findMany({
         where:   { vehiclePlanId: planId },
         select:  { id: true, departureMinutes: true, arrivalMinutes: true, routeId: true, bundleId: true, requiredVehicleType: true },
@@ -192,11 +199,12 @@ export class VehicleSolverService {
       }),
       this.prisma.vehicleBlock.findMany({
         where:   { vehiclePlanId: planId },
-        select:  { id: true, constraints: true, blockTrips: { select: { tripId: true }, orderBy: { tripId: 'asc' } } },
+        select:  { id: true, branchId: true, constraints: true, blockTrips: { select: { tripId: true }, orderBy: { tripId: 'asc' } } },
         orderBy: { id: 'asc' },
       }),
+      this.keptBlock(planId),
     ])
-    const locked = blocks.filter(b => (b.constraints as { locked?: boolean } | null)?.locked).map(b => [b.id, b.blockTrips.map(t => t.tripId)])
+    const locked = blocks.filter(isKept).map(b => [b.id, b.blockTrips.map(t => t.tripId)])
     return fingerprintOf([trips, locked])
   }
 
@@ -324,8 +332,11 @@ export class VehicleSolverService {
   }
 
   private async affectedCrewPlans(planId: string): Promise<number> {
-    const blocks = await this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, select: { id: true, constraints: true } })
-    const replaced = blocks.filter(b => !(b.constraints as { locked?: boolean } | null)?.locked).map(b => b.id)
+    const [blocks, isKept] = await Promise.all([
+      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, select: { id: true, branchId: true, constraints: true } }),
+      this.keptBlock(planId),
+    ])
+    const replaced = blocks.filter(b => !isKept(b)).map(b => b.id)
     if (!replaced.length) return 0
     return this.prisma.crewPlan.count({
       where: { vehiclePlanId: planId, duties: { some: { pieces: { some: { vehicleBlockId: { in: replaced } } } } } },
@@ -415,8 +426,8 @@ export class VehicleSolverService {
     }
   }
 
-  // The proposal replaces the plan's rebuilt blocks in place: the locked ones stay with their
-  // numbers, the rest go — with their trips, deadruns and intervals
+  // The proposal replaces the plan's rebuilt blocks in place: the locked ones (and the
+  // uncontrolled companies') stay with their numbers, the rest go — with their trips, deadruns and intervals
   // — and the proposal's blocks take the free numbers in its order (main line, then start —
   // toProposalBlocks). Then recalculate(). Refused when the plan changed since the generation
   // read it (trips, locked blocks — fingerprint).
@@ -427,13 +438,14 @@ export class VehicleSolverService {
     if (!best) throw new BadRequestException('Nenhuma proposta disponível ainda')
     await this.assertCanSolve(planId, user)
 
-    const [blocks, fingerprint, general] = await Promise.all([
-      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, select: { id: true, blockNumber: true, constraints: true } }),
+    const [blocks, fingerprint, general, isKept] = await Promise.all([
+      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, select: { id: true, blockNumber: true, branchId: true, constraints: true } }),
       this.fingerprint(planId),
       this.generalConfig.get(),
+      this.keptBlock(planId),
     ])
     if (fingerprint !== v.fingerprint) throw new BadRequestException('O planejamento mudou desde a geração — gere novamente')
-    const kept = blocks.filter(b => !!(b.constraints as { locked?: boolean } | null)?.locked)
+    const kept = blocks.filter(isKept)
     const keptIds = new Set(kept.map(b => b.id))
     // a trip group's own intervals keep their type
     if (best.blocks.some(b => b.intervals.some(iv => !iv.intervalTypeId)) && !general.defaultIntervalTypeId) {

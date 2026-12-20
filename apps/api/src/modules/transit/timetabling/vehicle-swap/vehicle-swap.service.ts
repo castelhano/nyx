@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { CrewPlanService } from '../crew-plan/crew-plan.service'
 import { VehiclePlanService } from '../vehicle-plan/vehicle-plan.service'
+import { controlledBlocks, uncontrolledBranchIds } from '../controlled-operators'
 import { loadBlockRelief } from '../crew-plan/relief-points'
 import { analyzeVehicleSwaps, type SwapBlock, type SwapCandidate, type SwapWrite, type MatrixEntry } from './vehicle-swap.calc'
 
@@ -87,9 +88,10 @@ export class VehicleSwapService {
     if (!plan) throw new NotFoundException('crewPlan not found')
     if (plan.status !== 'ACTIVE') throw new BadRequestException('Disponível apenas na escala ativa')
 
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, plan.vehiclePlanId)
     const [blockRows, pieceRows, activities] = await Promise.all([
       this.prisma.vehicleBlock.findMany({
-        where:  { vehiclePlanId: plan.vehiclePlanId },
+        where:  { vehiclePlanId: plan.vehiclePlanId, ...controlledBlocks(uncontrolled) },
         select: {
           id: true, blockNumber: true, branchId: true, vehicleType: true, depotId: true,
           blockTrips: {

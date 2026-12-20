@@ -29,7 +29,7 @@ interface Fixture {
   dayTypes: Array<{ code: string; name: string; description?: string | null; pattern: unknown; priority: number; sortOrder: number }>
   intervalTypes: Array<{ code: string; name: string; isPaid: boolean; minMinutes: number | null; maxMinutes: number | null; notes: string | null }>
   // osoConfig: fixtures exported before the rename to serviceMetadata
-  scopes: Array<{ name: string; description: string | null; serviceMetadata?: unknown; osoConfig?: unknown; logo: { path: string; data: string } | null; operators: Array<{ branchTaxId: string; abbr: string; share: number }> }>
+  scopes: Array<{ name: string; description: string | null; serviceMetadata?: unknown; osoConfig?: unknown; logo: { path: string; data: string } | null; operators: Array<{ branchTaxId: string; abbr: string; share: number; isControlled?: boolean }> }>
   lines: Array<{ code: string; name: string; type: string; isActive: boolean; scopeName: string | null; parentLineCode: string | null; notes: string | null; metrics: unknown; vehicleTypes?: unknown; externalCodes?: unknown; operatorTaxIds?: string[] }>
   routes: Array<{ lineCode: string; direction: string; ordinal: number; name: string; originCode: string; destinationCode: string; isActive: boolean; isPrimary: boolean; color?: string | null; homeDepotCode?: string | null }>
   routeLocalities: Array<{ lineCode: string; direction: string; routeOrdinal: number; routeName: string; sequence: number; localityCode: string | null; lat: number | null; lng: number | null; deltaMinutes: number | null; deltaKm: number | null; deltaSource: string; geometry: unknown; allowsCrewChange: boolean; allowsMealBreak?: boolean; allowsVehicleStand?: boolean; allowsLineChange?: boolean; includeInOso?: boolean }>
@@ -108,8 +108,8 @@ async function main() {
       }
       await prisma.scopeOperator.upsert({
         where:  { scopeId_branchId: { scopeId: scope.id, branchId: branch.id } },
-        update: { abbr: op.abbr, share: op.share },
-        create: { scopeId: scope.id, branchId: branch.id, abbr: op.abbr, share: op.share },
+        update: { abbr: op.abbr, share: op.share, isControlled: op.isControlled ?? true },
+        create: { scopeId: scope.id, branchId: branch.id, abbr: op.abbr, share: op.share, isControlled: op.isControlled ?? true },
       })
     }
   }

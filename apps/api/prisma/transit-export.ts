@@ -110,7 +110,7 @@ async function main() {
     scopes: scopes.map(s => ({
       name: s.name, description: s.description, serviceMetadata: s.serviceMetadata,
       logo: readLogo(s.logoUrl),
-      operators: s.operators.map(o => ({ branchTaxId: o.branch.taxId, abbr: o.abbr, share: o.share })),
+      operators: s.operators.map(o => ({ branchTaxId: o.branch.taxId, abbr: o.abbr, share: o.share, isControlled: o.isControlled })),
     })),
     lines: lines.map(l => ({
       code: l.code, name: l.name, type: l.type, isActive: l.isActive,

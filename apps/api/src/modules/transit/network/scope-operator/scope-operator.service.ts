@@ -10,16 +10,25 @@ export class ScopeOperatorService extends BaseService<ScopeOperator, CreateScope
   }
 
   override async create(dto: CreateScopeOperatorDto): Promise<ScopeOperator> {
+    this.assertControlledShare(dto.isControlled, dto.share)
     await this.assertShareTotal(dto.scopeId, null, dto.share)
     return super.create(dto)
   }
 
   override async update(id: string, dto: UpdateScopeOperatorDto): Promise<ScopeOperator> {
-    if (dto.share !== undefined) {
+    if (dto.share !== undefined || dto.isControlled !== undefined) {
       const current = await this.findOne(id)
-      await this.assertShareTotal(current.scopeId, id, dto.share)
+      this.assertControlledShare(dto.isControlled ?? current.isControlled, dto.share === undefined ? current.share : dto.share)
+      if (dto.share !== undefined) await this.assertShareTotal(current.scopeId, id, dto.share)
     }
     return super.update(id, dto)
+  }
+
+  // an uncontrolled company's vehicles are out of the fleet the shares split
+  private assertControlledShare(isControlled: boolean | undefined, share: unknown): void {
+    if (isControlled === false && Number(share ?? 0) > 0) {
+      throw new BadRequestException('Empresa não controlada não entra na participação — deixe o campo vazio')
+    }
   }
 
   // the Scope's operators share its fleet (vehicle solver) — the shares set can't pass 100%

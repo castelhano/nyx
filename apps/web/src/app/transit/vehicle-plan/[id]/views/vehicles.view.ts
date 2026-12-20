@@ -149,6 +149,9 @@ export interface VehiclePlanGanttData {
     }>
   }
   blocks: GanttBlock[]
+  // companies planned together but run by others (ScopeOperator.isControlled off): the line tools
+  // leave their vehicles as they are
+  uncontrolledBranchIds?: string[]
   // Trip ids whose {routeId, departureMinutes} don't match any LineDeparture of
   // their line's pinned OSO — only populated for lines currently isDrifted (see
   // useOsoCoverage). Optional: absent while the coverage fetch hasn't resolved yet.

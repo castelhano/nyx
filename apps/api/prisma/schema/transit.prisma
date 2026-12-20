@@ -644,6 +644,10 @@ model ScopeOperator {
   branchId  String
   abbr      String
   share     Float?
+  // false: a company of a shared line we only plan together with — its vehicles stay on the plan
+  // and the OSO, out of the solvers, the crew plans and the plan's own figures
+  // (timetabling/controlled-operators.ts)
+  isControlled Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

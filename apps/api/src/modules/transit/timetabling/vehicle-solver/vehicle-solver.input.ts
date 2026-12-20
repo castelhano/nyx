@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common'
 import { depotConfigSchema, lineVehicleTypesSchema, resolveCycleWindow, cycleWindowsFor, type LineMetrics, type PlanningSettings, type VehicleTypeValue } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import type { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
+import { controlledBlocks, uncontrolledBranchIds } from '../controlled-operators'
 import { buildAggregateFromPersisted } from '../vehicle-plan/scoring/block-aggregate'
 import { operatorShares } from '../vehicle-plan/scoring/plan-scoring.calc'
 import { DEADRUN_GAP, summarizeBlocks, type LockedBlock, type Rows, type SeedBlock, type SolverDepot, type SolverTrip, type VehicleSolverInput } from './vehicle-solver.calc'
@@ -30,15 +31,16 @@ export async function loadVehicleSolverInput(
 ): Promise<{ input: VehicleSolverInput; baseline: VehicleSolverSummary }> {
   const plan = await prisma.vehiclePlan.findUnique({
     where:  { id: planId },
-    select: { scope: { select: { operators: { select: { branchId: true, share: true } } } }, dayType: { select: { code: true } }, baseDayType: { select: { code: true } } },
+    select: { scope: { select: { operators: { where: { isControlled: true }, select: { branchId: true, share: true } } } }, dayType: { select: { code: true } }, baseDayType: { select: { code: true } } },
   })
   if (!plan) throw new NotFoundException('VehiclePlan not found')
 
-  const general = await generalConfig.get()
+  // the uncontrolled companies' vehicles and their trips aren't the solver's: not in its input at all
+  const [general, uncontrolled] = await Promise.all([generalConfig.get(), uncontrolledBranchIds(prisma, planId)])
   const lineSelect = { select: { code: true, metrics: true, vehicleTypes: true, parentLineId: true } } as const
   const [tripRows, blockRows, matrixRows, depotRows, standRows, noLineChangeRows, intervalType, operatorRows] = await Promise.all([
     only ? draftTrips(prisma, only.lineId, only.trips, lineSelect) : prisma.transitTrip.findMany({
-      where:  { vehiclePlanId: planId },
+      where:  { vehiclePlanId: planId, ...(uncontrolled.length ? { blockTrips: { none: { vehicleBlock: { branchId: { in: uncontrolled } } } } } : {}) },
       select: {
         id: true, departureMinutes: true, arrivalMinutes: true, requiredVehicleType: true,
         routeId: true, bundleId: true,
@@ -46,7 +48,7 @@ export async function loadVehicleSolverInput(
       },
     }),
     prisma.vehicleBlock.findMany({
-      where:  { vehiclePlanId: planId },
+      where:  { vehiclePlanId: planId, ...controlledBlocks(uncontrolled) },
       select: {
         depotId: true, branchId: true, vehicleType: true, constraints: true, hasIssues: true,
         blockTrips: {

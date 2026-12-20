@@ -16,7 +16,8 @@ import type { CrewPlanSummary } from '@nyx/schemas'
 import type { VehiclePlanDiff } from '@nyx/schemas'
 import type { PreviewLineScoreDto, PlanActivationPreview } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
-import { buildAggregateFromPersisted } from './scoring/block-aggregate'
+import { controlledBlocks, isUncontrolled, uncontrolledBranchIds } from '../controlled-operators'
+import { buildAggregateFromPersisted, type BlockAggregate } from './scoring/block-aggregate'
 import { scoreFromAggregates, buildLineAggregates, computeLineSummary, operatorShares, planPeakFleets, peakFleetByLine, type LineAggregateBlockInput } from './scoring/plan-scoring.calc'
 import { attributeIdleKmByLine, type IdleTripInput, type IdleDeadrunInput } from './scoring/idle-km-rateio.calc'
 import { applyAddAccess, applyAddReturn, applyMoveTrip, type DeadrunWindow } from './block-mutation.utils'
@@ -226,7 +227,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // Accepts an optional transaction client so applyDiff can run this as the closing
   // step of its own atomic batch instead of opening a second transaction.
   async recalculate(planId: string, db: any = this.prisma): Promise<void> {
-    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, samePlace] = await Promise.all([
+    const [plan, blocks, matrix, planLines, { settings: planningCfg }, maxStandMinutes, bundleSizes, lineOperators, samePlace, uncontrolled] = await Promise.all([
       db.vehiclePlan.findUnique({
         where:  { id: planId },
         select: { validTo: true, dayType: { select: { code: true } }, baseDayType: { select: { code: true } }, scope: { select: { operators: { select: { branchId: true, share: true } } } } },
@@ -242,6 +243,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       planBundleSizes(db, planId),
       planLineOperators(db, planId),
       samePlaceRule(db, this.generalConfig),
+      uncontrolledBranchIds(db, planId),
     ])
     const stand = await vehicleStandRule(db, this.generalConfig, planningCfg)
 
@@ -318,21 +320,25 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       lineSummaries.set(lineId, computeLineSummary(lineAgg.get(lineId), resolvedCfg.line, idleKmByLine.get(lineId) ?? 0, byBranch))
     }
 
-    const planTrips = blocksWithTrips.flatMap((b: any) =>
+    // the plan's own figures leave out the uncontrolled companies' vehicles; the lines' keep them
+    // (the passenger sees one service)
+    const ownBlocks = blocksWithTrips.filter((b: any) => !isUncontrolled(uncontrolled, b))
+    const planTrips = ownBlocks.flatMap((b: any) =>
       b.blockTrips.map((bt: any) => ({
         departureMinutes: bt.trip.departureMinutes,
         arrivalMinutes:   bt.trip.arrivalMinutes,
       })),
     )
     const aggregates = blocksWithTrips.map((b: any) => buildAggregateFromPersisted(b, matrixKm))
-    const scored      = scoreFromAggregates(aggregates, planTrips, resolvedCfg, operatorShares(plan.scope.operators))
+    const ownAggregates = aggregates.filter((a: BlockAggregate) => !isUncontrolled(uncontrolled, a))
+    const scored      = scoreFromAggregates(ownAggregates, planTrips, resolvedCfg, operatorShares(plan.scope.operators))
 
     const peakInput = (b: any) => ({
       trips:     b.blockTrips.map((bt: any) => ({ departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes, lineId: bt.trip.route.lineId })),
       deadruns:  b.blockDeadruns,
       intervals: b.blockIntervals,
     })
-    const peakFleets = planPeakFleets(blocksWithTrips.map(peakInput))
+    const peakFleets = planPeakFleets(ownBlocks.map(peakInput))
     const blocksByBranch = new Map<string | null, any[]>()
     for (const b of blocksWithTrips) {
       const key = b.branchId ?? null
@@ -343,8 +349,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       return { branchId, peakFleetMorning, peakFleetAfternoon, byLine: peakFleetByLine(bs.map(peakInput)) }
     })
     const planSummary: VehiclePlanSummary = {
-      ...scored, fleetCount: blocksWithTrips.length, ...peakFleets,
-      peakFleetByLine: peakFleetByLine(blocksWithTrips.map(peakInput)), peakFleetByBranch,
+      ...scored, fleetCount: ownBlocks.length, ...peakFleets,
+      peakFleetByLine: peakFleetByLine(ownBlocks.map(peakInput)), peakFleetByBranch,
     }
 
     await Promise.all([
@@ -368,7 +374,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
           productiveKm:      a.productiveKm,
           deadrunKm:         a.deadrunKm,
         }
-        const issues = blockIssues(block, maxStandMinutes, { bundleSizes, lineOperators, travelMinutes, stand, samePlace })
+        const issues = blockIssues(block, maxStandMinutes, { bundleSizes, lineOperators, uncontrolledBranchIds: uncontrolled, travelMinutes, stand, samePlace })
         return db.vehicleBlock.update({ where: { id: block.id }, data: { summary, isStale: false, issues, hasIssues: issues.some(isVehicleBlockIssuePending) } })
       }),
       ...blocks
@@ -1790,7 +1796,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       },
     })
 
-    return { plan: planWithLines, blocks }
+    return { plan: planWithLines, blocks, uncontrolledBranchIds: await uncontrolledBranchIds(this.prisma, planId) }
   }
 
   // The plan starts on `startDate` and becomes the
@@ -2082,12 +2088,13 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // The plan's score under `cfg` instead of its own settings — same scoring as
   // recalculate(), nothing written.
   private async inheritedPlanScore(planId: string, cfg: PlanningSettings): Promise<number | null> {
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, planId)
     const [plan, blocks, matrix] = await Promise.all([
       this.prisma.vehiclePlan.findUnique({
         where:  { id: planId },
         select: { scope: { select: { operators: { select: { branchId: true, share: true } } } } },
       }),
-      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId }, include: SCORING_BLOCK_INCLUDE }),
+      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId: planId, ...controlledBlocks(uncontrolled) }, include: SCORING_BLOCK_INCLUDE }),
       this.prisma.travelTimeMatrix.findMany(),
     ])
     const withTrips = blocks.filter(b => b.blockTrips.length > 0)

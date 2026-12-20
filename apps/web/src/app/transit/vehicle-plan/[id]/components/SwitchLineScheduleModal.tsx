@@ -75,6 +75,8 @@ interface Props {
   baseDayType?:      { id: string; name: string; code?: string } | null
   lines:             PlanLineInfo[]
   blocks:            GanttBlock[]
+  // their vehicles keep their trips when a line's are recreated
+  uncontrolledBranchIds: string[]
   hasPendingChanges: boolean
   onClose:           () => void
   onApplied:         () => void | Promise<void>
@@ -97,7 +99,7 @@ const STATUS_CLASSES: Record<string, string> = {
 const ANALISE_CLASSES = 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800'
 
 export function SwitchLineScheduleModal({
-  planId, dayTypeId, dayTypeCode, dayTypeName, baseDayType, lines, blocks, hasPendingChanges, onClose, onApplied,
+  planId, dayTypeId, dayTypeCode, dayTypeName, baseDayType, lines, blocks, uncontrolledBranchIds, hasPendingChanges, onClose, onApplied,
   onPendingAdd, onQueueTripDeletes, onScheduleSwitchStaged,
 }: Props) {
   useShortcutContext('switch_schedule_md')
@@ -264,8 +266,10 @@ export function SwitchLineScheduleModal({
     }
   }
 
-  function lineTrips(lineId: string) {
-    return blocks.flatMap(b => b.blockTrips).filter(bt => bt.trip.route.line.id === lineId).map(bt => bt.trip)
+  const isUncontrolled = (b: GanttBlock) => !!b.branchId && uncontrolledBranchIds.includes(b.branchId)
+
+  function lineTrips(lineId: string, from = blocks) {
+    return from.flatMap(b => b.blockTrips).filter(bt => bt.trip.route.line.id === lineId).map(bt => bt.trip)
   }
 
   // Links a line to another OSO — never writes directly. When the OSO has exactly the
@@ -312,8 +316,17 @@ export function SwitchLineScheduleModal({
       const routeById  = new Map(routes.map(r => [r.id, r]))
       const localityById = new Map(localities.map(loc => [loc.id, loc.name]))
 
+      // the uncontrolled companies' vehicles stay: the departures they already run are theirs, the
+      // trips the OSO no longer has go
+      const keyOf  = (d: { routeId: string; departureMinutes: number }) => `${d.routeId}:${d.departureMinutes}`
+      const theirs = new Map<string, string[]>()
+      for (const t of lineTrips(l.lineId, blocks.filter(isUncontrolled))) theirs.set(keyOf(t), [...(theirs.get(keyOf(t)) ?? []), t.id])
+      const kept = new Set<string>()
+
       const departures: LineDepartureForSwitch[] = []
       for (const d of rows) {
+        const own = theirs.get(keyOf(d))?.shift()
+        if (own) { kept.add(own); continue }
         const route = routeById.get(d.routeId)
         if (!route) continue
         departures.push({
@@ -325,10 +338,10 @@ export function SwitchLineScheduleModal({
           route: { direction: route.direction, originLocalityId: route.originLocalityId, destinationLocalityId: route.destinationLocalityId },
         })
       }
-      if (departures.length === 0) throw new Error('OSO selecionada não tem partidas com rota reconhecida')
+      if (departures.length === 0 && kept.size === 0) throw new Error('OSO selecionada não tem partidas com rota reconhecida')
 
       const { trips: scheduleTrips, warnings } = await computeScheduleSwitch(departures, l.line.metrics, [dayTypeCode, baseDayType?.code])
-      if (scheduleTrips.length === 0) throw new Error(warnings[0] ?? 'Nenhuma partida pôde ser posicionada')
+      if (scheduleTrips.length === 0 && kept.size === 0) throw new Error(warnings[0] ?? 'Nenhuma partida pôde ser posicionada')
 
       // the blocks as the solver's line stage builds them: the fewest vehicles — a one-way line
       // goes back empty (reserved) when that saves one —, with depot, access / return and intervals
@@ -341,11 +354,13 @@ export function SwitchLineScheduleModal({
           requiredVehicleType: t.requiredVehicleType ?? null, stopPattern: t.stopPattern, minLayover: t.intervalMinutes,
         }
       })
-      const proposal = await proposeLineBlocks(planId, l.lineId, drafts)
-      stageLineBlocks(proposal, proposal.blocks, drafts, { lineId: l.lineId, lineCode: l.line.code, lineName: l.line.name, lineMetrics: l.line.metrics },
-        id => localityById.get(id) ?? '', onPendingAdd)
+      if (drafts.length > 0) {
+        const proposal = await proposeLineBlocks(planId, l.lineId, drafts)
+        stageLineBlocks(proposal, proposal.blocks, drafts, { lineId: l.lineId, lineCode: l.line.code, lineName: l.line.name, lineMetrics: l.line.metrics },
+          id => localityById.get(id) ?? '', onPendingAdd)
+      }
 
-      const currentTripIds = lineTrips(l.lineId).map(t => t.id)
+      const currentTripIds = lineTrips(l.lineId).map(t => t.id).filter(id => !kept.has(id))
       if (currentTripIds.length > 0) onQueueTripDeletes(currentTripIds)
 
       onScheduleSwitchStaged(l.lineId, targetId)

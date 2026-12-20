@@ -8,6 +8,7 @@ import type { PlanActivationPreview, VehicleBlockIssue } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { BaseService } from '../../../../core/base.service'
 import { TransitCrewConfigService } from '../../settings/transit-crew-config.service'
+import { controlledBlocks, uncontrolledBranchIds } from '../controlled-operators'
 import { loadBlockRelief } from './relief-points'
 import { planPieceAdjust, resolveAnchor } from './piece-adjust'
 import { loadCrewWalk } from './crew-walk'
@@ -263,6 +264,7 @@ export class CrewPlanService extends BaseService<CrewPlan, CreateCrewPlanDto, Up
     })
     if (!plan) throw new NotFoundException('crewPlan not found')
 
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, plan.vehiclePlanId)
     const [versions, blockRows, duties, operators, shifts, { settings, isCustom }] = await Promise.all([
       this.prisma.crewPlan.findMany({
         where:   { vehiclePlanId: plan.vehiclePlanId },
@@ -270,7 +272,7 @@ export class CrewPlanService extends BaseService<CrewPlan, CreateCrewPlanDto, Up
         select:  { id: true, description: true, status: true, createdAt: true },
       }),
       this.prisma.vehicleBlock.findMany({
-        where:   { vehiclePlanId: plan.vehiclePlanId },
+        where:   { vehiclePlanId: plan.vehiclePlanId, ...controlledBlocks(uncontrolled) },
         orderBy: { blockNumber: 'asc' },
         select: {
           id: true, blockNumber: true, branchId: true, issues: true,
@@ -297,7 +299,7 @@ export class CrewPlanService extends BaseService<CrewPlan, CreateCrewPlanDto, Up
         },
       }),
       this.prisma.scopeOperator.findMany({
-        where:  { scopeId: plan.vehiclePlan.scopeId },
+        where:  { scopeId: plan.vehiclePlan.scopeId, isControlled: true },
         select: { branchId: true, abbr: true, branch: { select: { name: true } } },
       }),
       // the shifts of the Scope's operators — inactive ones too, a duty may be pinned to one
@@ -450,8 +452,10 @@ export class CrewPlanService extends BaseService<CrewPlan, CreateCrewPlanDto, Up
   // The plan's derived state (duty summaries/issues, piece staleness, plan summary) under
   // `settings` — recalculate() writes it, baseScore() only reads its score
   private async evaluate(id: string, vehiclePlanId: string, dayTypePattern: unknown, settings: CrewSettings) {
+    // nobody of ours drives an uncontrolled company's vehicle: nothing to cover on it
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, vehiclePlanId)
     const [blockRows, duties, branchRules] = await Promise.all([
-      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId }, select: { id: true } }),
+      this.prisma.vehicleBlock.findMany({ where: { vehiclePlanId, ...controlledBlocks(uncontrolled) }, select: { id: true } }),
       this.prisma.duty.findMany({
         where:  { crewPlanId: id },
         select: {

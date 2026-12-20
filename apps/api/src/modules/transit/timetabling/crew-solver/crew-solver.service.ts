@@ -11,6 +11,7 @@ import { PrismaService } from '../../../../prisma/prisma.service'
 import { TransitGeneralConfigService } from '../../settings/transit-general-config.service'
 import { CrewPlanService } from '../crew-plan/crew-plan.service'
 import { SAVE_MS, SolverRunStore, fingerprintOf, stopReasonOf, type SolverRunPatch } from '../solver-run/solver-run.store'
+import { controlledBlocks, uncontrolledBranchIds } from '../controlled-operators'
 import { loadCrewSolverInput } from './crew-solver.input'
 import { solverRank } from '../crew-plan/crew-scoring.calc'
 import {
@@ -130,9 +131,10 @@ export class CrewSolverService {
   private async fingerprint(crewPlanId: string, params: CrewSolverParams): Promise<string> {
     const plan = await this.prisma.crewPlan.findUnique({ where: { id: crewPlanId }, select: { vehiclePlanId: true } })
     if (!plan) throw new NotFoundException('crewPlan not found')
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, plan.vehiclePlanId)
     const [blocks, duties] = await Promise.all([
       this.prisma.vehicleBlock.findMany({
-        where:   { vehiclePlanId: plan.vehiclePlanId },
+        where:   { vehiclePlanId: plan.vehiclePlanId, ...controlledBlocks(uncontrolled) },
         orderBy: { id: 'asc' },
         select: {
           id: true, depotId: true, branchId: true,
