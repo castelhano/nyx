@@ -35,7 +35,7 @@ export async function loadConsoleInput(
   const operated = await prisma.scopeOperator.findMany({
     where:   { branchId },
     orderBy: { scope: { name: 'asc' } },
-    select:  { scope: { select: { id: true, name: true, _count: { select: { operators: true } } } } },
+    select:  { scope: { select: { id: true, name: true, _count: { select: { operators: { where: { isControlled: true } } } } } } },
   })
   if (!operated.length) throw new BadRequestException('A empresa não opera nenhum escopo')
   // an empresa should operate one scope: its crew isn't split per scope, so a second one counts

@@ -141,13 +141,13 @@ Groups are created and removed on the Gantt (see `gantt-interaction.md`); `apply
 
 A company that runs part of a shared line but isn't ours (`ScopeOperator.isControlled = false`): the line is planned as a whole, then a vehicle is handed over by setting its company. `timetabling/controlled-operators.ts` is the one place that tells them apart.
 
-- **Out**: both solvers, the crew plans (board, coverage, vehicle swaps — a piece on such a vehicle is stale) and the plan's own score, fleet and km (`recalculate()`).
+- **Out**: both solvers, the crew plans (board, coverage, vehicle swaps — a piece on such a vehicle is stale) the plan's own score, fleet and km (`recalculate()`), the plan summary and comparison screens, the daily operation (`materializeDay` doesn't copy their vehicles) and both DOP views. On a shared line the summary screens take our part of the demand, by supply, and DOP our part of its trips, km and fleet.
 - **In**: the Gantt, the OSO and the line's figures (`VehiclePlanLine.summary`: headway, gap, supply), since the passenger sees one service.
 - **One line per vehicle**: more than one flags `UNCONTROLLED_MIXED`.
 - **Line tools**: "Recriar viagens" keeps their vehicles and places only the departures they don't run; Redistribuir leaves them out.
 - No share: the shares split the fleet of the controlled ones.
 
-Not covered yet: the daily operation, the plan summary screen's breakdowns, DOP, goal planning and the schedule generator still count them.
+Not covered yet: goal planning and the schedule generator still count them.
 
 ## Score
 

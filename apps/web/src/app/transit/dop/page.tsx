@@ -46,7 +46,7 @@ function useScopes() {
   })
 }
 
-interface OperatorOption { branchId: string; abbr: string; branch?: { name: string } }
+interface OperatorOption { branchId: string; abbr: string; isControlled: boolean; branch?: { name: string } }
 
 function useScopeOperators(scopeId: string) {
   return useQuery<OperatorOption[]>({
@@ -335,7 +335,7 @@ export default function DopPage() {
             <label className="block text-[10px] text-muted-foreground mb-1">Empresa</label>
             <Select size="sm" className="h-[30px] w-44" value={branchId} onChange={e => setBranchId(e.target.value)}>
               <option value="">Todas</option>
-              {(operators ?? []).map(o => <option key={o.branchId} value={o.branchId}>{o.branch?.name ?? o.abbr}</option>)}
+              {(operators ?? []).filter(o => o.isControlled).map(o => <option key={o.branchId} value={o.branchId}>{o.branch?.name ?? o.abbr}</option>)}
             </Select>
           </div>
           <div>

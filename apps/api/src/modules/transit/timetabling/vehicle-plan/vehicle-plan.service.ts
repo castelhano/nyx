@@ -1971,7 +1971,8 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // data — VehiclePlan.summary/VehicleBlock.summary are written by recalculate(), so
   // unsaved Gantt edits aren't reflected (the client flags that). With `branchId` both sides
   // are narrowed to that operator's vehicles (see planOverview); `branches` always lists every
-  // operator with vehicles in either plan.
+  // controlled operator with vehicles in either plan (the uncontrolled companies' are out of
+  // the summary).
   async getPlanComparison(planId: string, branchId?: string) {
     const plan = await this.prisma.vehiclePlan.findUnique({
       where:  { id: planId },
@@ -1985,11 +1986,12 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     })
 
     const planIds = activePlan ? [planId, activePlan.id] : [planId]
+    const uncontrolled = await uncontrolledBranchIds(this.prisma, planId)
     const [draft, active, branchBlocks] = await Promise.all([
       this.planOverview(planId, branchId),
       activePlan ? this.planOverview(activePlan.id, branchId) : null,
       this.prisma.vehicleBlock.findMany({
-        where:    { vehiclePlanId: { in: planIds }, blockTrips: { some: {} } },
+        where:    { vehiclePlanId: { in: planIds }, blockTrips: { some: {} }, ...controlledBlocks(uncontrolled) },
         distinct: ['branchId'],
         select:   { branch: { select: { id: true, name: true } } },
       }),
@@ -2110,10 +2112,11 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // One side of getPlanComparison: the persisted plan summary plus the breakdowns the
   // summary doesn't carry (fleet/km by depot, vehicle type and empresa, vehicles in a
   // trip per hour, pending counts). With `branchId`, everything is over that operator's
-  // vehicles only: its lines are the ones it runs, its summary is branchSummary's and a line
-  // it shares has its demand split by each operator's part of the supply.
+  // vehicles only: its lines are the ones it runs, its summary is branchSummary's. Without it,
+  // over every vehicle but the uncontrolled companies'. Either way a line shared with vehicles
+  // left out has its demand split by each side's part of the supply.
   private async planOverview(planId: string, branchId?: string) {
-    const [plan, blocks, { settings: planningCfg }] = await Promise.all([
+    const [plan, blocks, { settings: planningCfg }, uncontrolled] = await Promise.all([
       this.prisma.vehiclePlan.findUnique({
         where:  { id: planId },
         select: {
@@ -2136,11 +2139,14 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         },
       }),
       this.resolveSettings(planId),
+      uncontrolledBranchIds(this.prisma, planId),
     ])
     if (!plan) throw new NotFoundException('VehiclePlan not found')
 
     const allWithTrips = blocks.filter(b => b.blockTrips.length > 0)
-    const withTrips    = branchId ? allWithTrips.filter(b => (b.branch?.id ?? UNASSIGNED_BRANCH) === branchId) : allWithTrips
+    const withTrips    = allWithTrips.filter(b => branchId
+      ? (b.branch?.id ?? UNASSIGNED_BRANCH) === branchId
+      : !isUncontrolled(uncontrolled, { branchId: b.branch?.id ?? null }))
     const lineIds      = new Set(withTrips.flatMap(b => b.blockTrips.map(bt => bt.trip.route.lineId)))
     const lines        = branchId ? plan.lines.filter(l => lineIds.has(l.lineId)) : plan.lines
     const storedSummary = (plan.summary as VehiclePlanSummary | null) ?? null
@@ -2186,13 +2192,14 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         return this.computeHourlySeries(dayTypes, pl.line.metrics, trips, lineBlocks.map(b => b.vehicleType), planningCfg.vehicleCapacity)
       }
       const series = seriesOf(withTrips)
-      const whole  = branchId ? seriesOf(allWithTrips) : series
-      // the operator's part of the line's supply — in the hour, or over the day in an hour nobody serves
-      const part = (own: number, all: number) => all > 0 ? own / all : 0
+      const whole  = withTrips.length < allWithTrips.length ? seriesOf(allWithTrips) : series
+      // these vehicles' part of the line's supply — in the hour, or over the day in an hour nobody
+      // serves; all of it on a line without a trip
+      const part = (own: number, all: number) => all > 0 ? own / all : 1
       const dayPart = part(series.kpis.totalDailySupply, whole.kpis.totalDailySupply)
       for (const h of series.hours) {
         const supply = whole.hours[h.hour].supply
-        supplyDemand[h.hour].demand += branchId ? h.demand * (supply > 0 ? part(h.supply, supply) : dayPart) : h.demand
+        supplyDemand[h.hour].demand += h.demand * (supply > 0 ? part(h.supply, supply) : dayPart)
         supplyDemand[h.hour].supply += h.supply
       }
       demandLines++

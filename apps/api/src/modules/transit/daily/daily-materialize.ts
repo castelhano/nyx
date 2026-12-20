@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client'
 import type { DailySource } from '@nyx/schemas'
 import type { PrismaService } from '../../../prisma/prisma.service'
 import type { DayTypeService } from '../timetabling/day-type/day-type.service'
+import { controlledBlocks } from '../timetabling/controlled-operators'
 import { findActivePlan, inForce, parseDay } from '../timetabling/dop/dop-resolution'
 import { toDbDate, type Day } from '../timetabling/plan-validity'
 
@@ -15,10 +16,11 @@ import { toDbDate, type Day } from '../timetabling/plan-validity'
 // (lines under different day types) copies, from each plan, the blocks holding trips of its own
 // lines, keeping only those trips; the duties touching a copied block come along, a piece on a
 // block that didn't come is stale. Blocks/duties of the secondary plans are renumbered after the
-// primary's (the plan of the date's own day type).
+// primary's (the plan of the date's own day type). The uncontrolled companies' vehicles
+// (ScopeOperator.isControlled off) don't come: someone else runs them.
 export async function materializeDay(prisma: PrismaService, dayTypes: DayTypeService, scopeId: string, day: Day): Promise<string> {
   const date = parseDay(day)!
-  const [lines, plans, base] = await Promise.all([
+  const [lines, plans, base, uncontrolled] = await Promise.all([
     prisma.transitLine.findMany({ where: { scopeId, isActive: true }, select: { id: true } }),
     prisma.vehiclePlan.findMany({
       where:  { scopeId, status: { in: ['ACTIVE', 'SUPERSEDED'] } },
@@ -29,6 +31,7 @@ export async function materializeDay(prisma: PrismaService, dayTypes: DayTypeSer
       },
     }),
     dayTypes.resolveByPattern(date).catch(() => { throw new BadRequestException('Nenhum tipo de dia cobre a data') }),
+    prisma.scopeOperator.findMany({ where: { scopeId, isControlled: false }, select: { branchId: true } }).then(rows => rows.map(r => r.branchId)),
   ])
 
   // lines per plan in force
@@ -67,7 +70,7 @@ export async function materializeDay(prisma: PrismaService, dayTypes: DayTypeSer
     const lineIds = new Set(source.lineIds)
     const [planBlocks, looseTrips, planDuties] = await Promise.all([
       prisma.vehicleBlock.findMany({
-        where:   { vehiclePlanId: source.vehiclePlanId },
+        where:   { vehiclePlanId: source.vehiclePlanId, ...controlledBlocks(uncontrolled) },
         orderBy: { blockNumber: 'asc' },
         select: {
           id: true, blockNumber: true, branchId: true, depotId: true, vehicleType: true,

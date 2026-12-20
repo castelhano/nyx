@@ -52,7 +52,7 @@ export async function loadRosterInput(
   const periodStart = loadPeriodStart(from, settings.loadPeriodStartDay)
   const historyFrom = [periodStart, addDays(from, -HISTORY_DAYS)].sort()[0]
 
-  const operators = await prisma.scopeOperator.findMany({ where: { branchId }, select: { scopeId: true, scope: { select: { _count: { select: { operators: true } } } } } })
+  const operators = await prisma.scopeOperator.findMany({ where: { branchId }, select: { scopeId: true, scope: { select: { _count: { select: { operators: { where: { isControlled: true } } } } } } } })
   const scopeIds  = operators.map(o => o.scopeId)
   const aloneIn   = operators.filter(o => o.scope._count.operators === 1).map(o => o.scopeId)
   const crewSettings = await crewConfig.get(scopeIds[0])

@@ -13,6 +13,7 @@ import { TransitCrewConfigService } from '../../settings/transit-crew-config.ser
 import { VACATION_SHARE } from '../../console/console.calc'
 import { TransitRosterConfigService } from '../../settings/transit-roster-config.service'
 import { regimeOn, requiredCrew } from './dop-staffing'
+import { controlledBlocks } from '../controlled-operators'
 import { periodDates, findActivePlan, findPlanGaps, inForce, formatDay } from './dop-resolution'
 
 // DOP, visão Escala. Same (day, line) resolution as the
@@ -65,7 +66,7 @@ export class DopCrewService {
         },
       }),
       this.dayTypeService.getCalendarComposition(from, to, scopeId),
-      this.prisma.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, branch: { select: { name: true } } } }),
+      this.prisma.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, isControlled: true, branch: { select: { name: true } } } }),
       this.prisma.dayType.findMany({ where: { pattern: { not: Prisma.DbNull } }, select: { id: true, pattern: true }, orderBy: { priority: 'asc' } }),
       this.crewCost.get(scopeId),
       this.crew.get(scopeId),
@@ -164,12 +165,12 @@ export class DopCrewService {
     const dutiesOf = (s: Summary, branch: string | null, role: string) =>
       (s?.byBranch ?? []).filter(b => b.branchId === branch && b.role === role).reduce((n, b) => n + b.dutyCount, 0)
     // null: duties with no empresa
-    const branches: (string | null)[] = branchId ? [branchId] : [...scopeOperators.map(so => so.branchId), null]
+    const branches: (string | null)[] = branchId ? [branchId] : [...scopeOperators.filter(so => so.isControlled).map(so => so.branchId), null]
     const regimes  = new Map(await Promise.all(branches.map(async b => [b, (await this.roster.get(b ?? undefined)).staffingRegimes] as const)))
 
     const staffing: Record<string, DopCrewStaffing> = Object.fromEntries(CREW_ROLES.map(r => [r, { estimate: 0, weekday: 0, saturday: 0, sunday: 0, workDays: null }]))
     const staffDays: Record<string, number> = Object.fromEntries(CREW_ROLES.map(r => [r, 0]))   // Σ over the days of the staffing in force
-    const fleetOf = await this.fleetByPlan(vehiclePlans.filter(p => p.dayTypeId === referenceDayTypeId).map(p => p.id), branchId)
+    const fleetOf = await this.fleetByPlan(vehiclePlans.filter(p => p.dayTypeId === referenceDayTypeId).map(p => p.id), branchId, scopeOperators.filter(so => !so.isControlled).map(so => so.branchId))
     // Σ over the days with a fleet and the weekday's crew plan — without it the week is only its
     // weekend, too few crew for the fleet
     const util = { days: 0, operational: 0, vacation: 0, absence: 0, fleet: 0 }
@@ -304,11 +305,11 @@ export class DopCrewService {
     }
   }
 
-  // vehicles with trips per plan — of one empresa's, with branchId
-  private async fleetByPlan(planIds: string[], branchId?: string): Promise<Map<string, number>> {
+  // vehicles with trips per plan — of one empresa's, with branchId; else all but the uncontrolled ones'
+  private async fleetByPlan(planIds: string[], branchId: string | undefined, uncontrolled: string[]): Promise<Map<string, number>> {
     const rows = await this.prisma.vehicleBlock.groupBy({
       by:     ['vehiclePlanId'],
-      where:  { vehiclePlanId: { in: planIds }, blockTrips: { some: {} }, ...(branchId ? { branchId } : {}) },
+      where:  { vehiclePlanId: { in: planIds }, blockTrips: { some: {} }, ...(branchId ? { branchId } : controlledBlocks(uncontrolled)) },
       _count: { _all: true },
     })
     return new Map(rows.map(r => [r.vehiclePlanId, r._count._all]))

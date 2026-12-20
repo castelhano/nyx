@@ -47,7 +47,7 @@ export class RosterBoardService {
 
     const scopeOps = await this.prisma.scopeOperator.findMany({
       where:  { branchId },
-      select: { scopeId: true, scope: { select: { name: true, _count: { select: { operators: true } } } } },
+      select: { scopeId: true, scope: { select: { name: true, _count: { select: { operators: { where: { isControlled: true } } } } } } },
     })
     const scopeIds = scopeOps.map(s => s.scopeId)
     const aloneIn  = scopeOps.filter(s => s.scope._count.operators === 1).map(s => s.scopeId)
@@ -284,7 +284,7 @@ export class RosterBoardService {
       select: { role: true, branchId: true, rosterEntries: { select: { crewMemberId: true } }, operation: { select: { date: true, scopeId: true } } },
     })
     if (!duty) throw new NotFoundException('Tabela não encontrada')
-    const branchId = duty.branchId ?? (await this.prisma.scopeOperator.findMany({ where: { scopeId: duty.operation.scopeId }, select: { branchId: true } }))
+    const branchId = duty.branchId ?? (await this.prisma.scopeOperator.findMany({ where: { scopeId: duty.operation.scopeId, isControlled: true }, select: { branchId: true } }))
       .map(o => o.branchId).find((_, __, all) => all.length === 1)
     if (!branchId) return []
     const date = dayOf(duty.operation.date)

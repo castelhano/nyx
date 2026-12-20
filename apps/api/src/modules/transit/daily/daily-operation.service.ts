@@ -63,7 +63,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
   async syncReserves(id: string): Promise<boolean> {
     const op = await this.prisma.dailyOperation.findUnique({ where: { id }, select: { id: true, scopeId: true, dayTypeId: true, status: true } })
     if (!op || op.status !== 'PLANNED') return false
-    const branches = await this.prisma.scopeOperator.findMany({ where: { scopeId: op.scopeId }, select: { branchId: true } })
+    const branches = await this.prisma.scopeOperator.findMany({ where: { scopeId: op.scopeId, isControlled: true }, select: { branchId: true } })
     const existing = await this.prisma.dailyDuty.findMany({
       where:  { dailyOperationId: id, kind: 'STANDBY', sourceDutyId: null, standbyExtra: null },
       select: {
@@ -171,7 +171,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
     })
     const planned = ops.filter(o => o.status === 'PLANNED')
     const locked = await this.prisma.rosterEntry.count({ where: { locked: true, dailyDuty: { dailyOperationId: { in: planned.map(o => o.id) } } } })
-    const operators = await this.prisma.scopeOperator.findMany({ where: { scopeId: { in: scopes.map(s => s.scopeId) } }, select: { abbr: true } })
+    const operators = await this.prisma.scopeOperator.findMany({ where: { scopeId: { in: scopes.map(s => s.scopeId) }, isControlled: true }, select: { abbr: true } })
     const branches = [...new Set(operators.map(o => o.abbr))].sort()
     const result = { from, to: q.to, days: planned.length, skipped: ops.length - planned.length, locked, branches }
     if (q.dryRun) return result
@@ -653,7 +653,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
     const sources = op.sources as unknown as DailySource[]
 
     const operators = await this.prisma.scopeOperator.findMany({
-      where:  { scopeId: op.scopeId },
+      where:  { scopeId: op.scopeId, isControlled: true },
       select: { branchId: true, abbr: true, branch: { select: { name: true } } },
     })
     const branchIds = operators.map(o => o.branchId)
@@ -785,7 +785,7 @@ export class DailyOperationService extends BaseService<DailyOperation, CreateDai
 // request, still REQUESTED) are approved — the day off becomes the request's — and the crew
 // member is told in the portal
 async function approveMetRequests(tx: Prisma.TransactionClient, scopeId: string, day: Day): Promise<void> {
-  const branches = (await tx.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true } })).map(o => o.branchId)
+  const branches = (await tx.scopeOperator.findMany({ where: { scopeId, isControlled: true }, select: { branchId: true } })).map(o => o.branchId)
   const met = await tx.rosterEntry.findMany({
     where:  {
       date: toDbDate(day), kind: 'COMP_OFF', occurrence: { status: 'REQUESTED' },

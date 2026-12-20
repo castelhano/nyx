@@ -4,6 +4,7 @@ import { dopSchema } from '@nyx/schemas'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { resourceRegistry } from '../../../../core/resource-registry'
 import { DayTypeService } from '../day-type/day-type.service'
+import { isUncontrolled } from '../controlled-operators'
 import { periodDates, findActivePlan, findPlanGaps, formatDay } from './dop-resolution'
 
 // DOP has no Prisma model and no CRUD — computed on-the-fly from whatever VehiclePlan is
@@ -20,7 +21,8 @@ export class DopService {
     resourceRegistry.push({ domain: 'transit', resource: 'dop', schema: dopSchema })
   }
 
-  // branchId: only that operator's share — its blocks' km, trips and vehicles on each line
+  // branchId: only that operator's share — its blocks' km, trips and vehicles on each line.
+  // Without it, every operator but the uncontrolled companies (ScopeOperator.isControlled off)
   async getPeriodSummary(scopeId: string, from: Date, to: Date, branchId?: string): Promise<DopPeriodSummary> {
     const db = this.prisma as any
 
@@ -44,10 +46,13 @@ export class DopService {
         },
       }),
       this.dayTypeService.getCalendarComposition(from, to, scopeId),
-      db.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, branch: { select: { name: true } } } }),
+      db.scopeOperator.findMany({ where: { scopeId }, select: { branchId: true, isControlled: true, branch: { select: { name: true } } } }),
     ])
 
     const branchNameById = new Map<string, string>(scopeOperators.map((so: any) => [so.branchId, so.branch.name]))
+
+    const uncontrolled: string[] = scopeOperators.filter((so: any) => !so.isControlled).map((so: any) => so.branchId)
+    const counts = (b: { branchId: string | null }) => branchId ? b.branchId === branchId : !isUncontrolled(uncontrolled, b)
 
     const lineIds        = lines.map((l: any) => l.id)
     const resolveDayType = await this.dayTypeService.buildDayTypeResolver(from, to, lineIds)
@@ -64,6 +69,7 @@ export class DopService {
       // a summary per day type — the snapshot values come from the predominant one
       const snapshotByDayType = new Map<string, VehiclePlanLineSummary>()
       const coveredDays       = new Map<string, number>()
+      const partialDayTypes   = new Set<string>()
 
       for (const date of dates) {
         const dayType = resolveDayType(date, line.id)
@@ -82,17 +88,19 @@ export class DopService {
         }
         entry.days++
 
-        // with a branch filter, the line only counts where that branch runs it
-        const share = branchId ? (summary?.byBranch ?? []).find(b => b.branchId === branchId) : undefined
-        if (summary && (!branchId || share)) {
+        // with a branch filter, or a line shared with an uncontrolled company, only the part of the
+        // operators that count — none of it theirs: the line isn't there
+        const partial = !!branchId || (summary?.byBranch ?? []).some(b => !counts(b))
+        const shares  = partial ? (summary?.byBranch ?? []).filter(counts) : []
+        if (summary && (!partial || shares.length)) {
           // idleKm is new (this same change) — a plan generated before it exists
           // still has a JSON summary without the field, so it needs a fallback;
           // the other fields here have always been part of the shape.
           // byBranch trips/fleet are newer still — missing until the plan is recalculated.
-          const fleet  = share ? share.fleet ?? 0 : summary.fleetSize
-          const trips  = share ? share.trips ?? 0 : summary.dailyTrips
-          const km     = share ? share.kmProdutiva : summary.dailyKm
-          const idleKm = share ? share.kmOciosa : summary.idleKm ?? 0
+          const fleet  = partial ? shares.reduce((n, s) => n + (s.fleet ?? 0), 0) : summary.fleetSize
+          const trips  = partial ? shares.reduce((n, s) => n + (s.trips ?? 0), 0) : summary.dailyTrips
+          const km     = partial ? shares.reduce((n, s) => n + s.kmProdutiva, 0) : summary.dailyKm
+          const idleKm = partial ? shares.reduce((n, s) => n + s.kmOciosa, 0) : summary.idleKm ?? 0
           // the line's vehicles at the plan's peak minute, each vehicle on one line only — the
           // lines then sum to the peak; the per-line count above until the plan is recalculated
           const ps     = plan.summary as VehiclePlanSummary | null
@@ -105,11 +113,12 @@ export class DopService {
           kmProdutivaMes    += km
           kmOciosaMes       += idleKm
           snapshotByDayType.set(dayType.id, summary)
+          if (partial) partialDayTypes.add(dayType.id)
           coveredDays.set(dayType.id, (coveredDays.get(dayType.id) ?? 0) + 1)
 
           // byBranch is new (same change as idleKm) — a plan summary generated
           // before it exists just contributes nothing to the empresa breakdown.
-          for (const b of (summary.byBranch ?? []).filter(b => !branchId || b.branchId === branchId)) {
+          for (const b of (summary.byBranch ?? []).filter(counts)) {
             const key = b.branchId ?? 'unassigned'
             const cur = branchAcc.get(key) ?? { branchId: b.branchId, kmProdutiva: 0, kmOciosa: 0 }
             cur.kmProdutiva += b.kmProdutiva
@@ -125,9 +134,9 @@ export class DopService {
       const snap = dominant ? snapshotByDayType.get(dominant.dayTypeId)! : null
       // with a branch filter, lines that operator never runs are noise
       if (branchId && !snap) return null
-      // with an operator filter the peaks have no per-operator split — its fleet on the day stands in
+      // the line's peaks have no per-operator split — with only part of it, its fleet on the day stands in
       const fleetOperacional = !snap ? null
-        : branchId ? dominant!.fleet
+        : partialDayTypes.has(dominant!.dayTypeId) ? dominant!.fleet
         : Math.max(snap.peakFleetMorning ?? 0, snap.peakFleetAfternoon ?? 0)
 
       return {
@@ -174,7 +183,7 @@ export class DopService {
         // summary written before peakFleetByBranch: the operator's vehicles, none at peak excluded
         else fleet += blocks.filter(b => b.branchId === branchId && (b.summary?.totalMinutes ?? 0) > 0).length
         for (const b of blocks) {
-          if (!branchId || b.branchId === branchId) totals.vehicleHoursMes += (b.summary?.totalMinutes ?? 0) / 60
+          if (counts(b)) totals.vehicleHoursMes += (b.summary?.totalMinutes ?? 0) / 60
         }
       }
       if (fleet > 0) fleetByDay.push(fleet)
