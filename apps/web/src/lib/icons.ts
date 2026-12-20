@@ -133,6 +133,7 @@ const iconNames = [
   'ZoomOut',
   'Target',
   'Minus',
+  'Calculator',
 ] as const
 
 export const Icons = Object.fromEntries(

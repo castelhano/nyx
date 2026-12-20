@@ -53,6 +53,25 @@ export class CittatiTripsSource {
     return rows.map(r => String(r.company ?? '').trim()).filter(Boolean).sort()
   }
 
+  // trips on the timetable per company and operational day (YYYY-MM-DD, both included)
+  async plannedCounts(from: string, to: string): Promise<{ company: string; day: string; trips: number }[]> {
+    const start = parseDay(from)
+    const end   = parseDay(to)
+    if (!start || !end || end < start) throw new BadRequestException('Período inválido')
+    const rows = await this.bi.query('FT_ViagensBI', {
+      company: { column: 'nomeEmpresa' },
+      day:     { column: 'Data_Sem_Hora' },
+      n:       { measure: '_Previstos' },
+    }, [
+      { column: 'Data', op: '>=', value: start },
+      { column: 'Data', op: '<',  value: new Date(end.getTime() + DAY_MS) },
+    ])
+    return rows.flatMap(r => {
+      const day = isoDay(String(r.day ?? ''))
+      return day ? [{ company: String(r.company ?? '').trim(), day, trips: Number(r.n ?? 0) }] : []
+    })
+  }
+
   // from/to: YYYY-MM-DD, both included
   async trips(company: string, from: string, to: string): Promise<CittatiTrip[]> {
     const start = parseDay(from)

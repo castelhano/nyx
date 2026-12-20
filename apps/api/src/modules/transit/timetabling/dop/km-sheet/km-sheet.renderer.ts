@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import type { BaseGroup, ConsortiumCompany } from '../month-plans'
 import type { KmSheetCell } from './km-sheet.calc'
 import { LOGO_BASE64, LOGO_SIZE } from './km-sheet.logo'
 
@@ -25,8 +26,7 @@ export interface KmSheetData {
   companies: Partial<Record<KmSheetTab, KmSheetCompanyData>>
 }
 
-export type BaseGroup  = 'DU' | 'SAB' | 'DOM'
-export type KmSheetTab = 'RC' | 'CB' | 'IT' | 'VPAR'
+export type KmSheetTab = ConsortiumCompany
 
 export const BASE_GROUPS: { key: BaseGroup; label: string; short: string }[] = [
   { key: 'DU', label: 'DU', short: 'Úteis' }, { key: 'SAB', label: 'SAB', short: 'Sáb' }, { key: 'DOM', label: 'DOM', short: 'Dom' },

@@ -1,19 +1,13 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import type ExcelJS from 'exceljs'
-import type { DayType, VehiclePlanLineSummary } from '@nyx/schemas'
+import type { VehiclePlanLineSummary } from '@nyx/schemas'
 import { PrismaService } from '../../../../../prisma/prisma.service'
 import { DayTypeService } from '../../day-type/day-type.service'
 import { peakFleetByLine } from '../../vehicle-plan/scoring/plan-scoring.calc'
 import { DopService } from '../dop.service'
-import { findActivePlan, periodDates } from '../dop-resolution'
+import { consortiumCompany, monthDays, monthRange } from '../month-plans'
 import { kmSheetCells, lineWorkMinutes, mostCommonDay, type KmSheetCell, type KmSheetLineDay } from './km-sheet.calc'
-import { BASE_GROUPS, renderKmSheet, type BaseGroup, type KmSheetCompanyData, type KmSheetGroup, type KmSheetTab } from './km-sheet.renderer'
-
-// ScopeOperator.abbr → the workbook's tab
-const TAB_BY_ABBR: Record<string, KmSheetTab> = {
-  RC: 'RC', RAPIDO: 'RC', CB: 'CB', CARIBUS: 'CB', IT: 'IT', INTEGRACAO: 'IT', VP: 'VPAR', VPAR: 'VPAR',
-}
-const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
+import { BASE_GROUPS, renderKmSheet, type KmSheetCompanyData, type KmSheetGroup, type KmSheetTab } from './km-sheet.renderer'
 
 interface PlanRow {
   id: string; dayTypeId: string; validFrom: Date | null; validTo: Date | null
@@ -33,41 +27,26 @@ export class KmSheetService {
   // `month`: YYYY-MM
   async build(scopeId: string, month: string): Promise<ExcelJS.Workbook> {
     const db = this.prisma as any
-    const [year, m] = month.split('-').map(Number)
-    const from = new Date(year, m - 1, 1), to = new Date(year, m, 0)
+    const { from, to } = monthRange(month)
 
-    const [lines, plans, operators, scopeDays, dop] = await Promise.all([
+    const [lines, plans, operators, dop] = await Promise.all([
       db.transitLine.findMany({ where: { scopeId, isActive: true }, select: { id: true, code: true, type: true }, orderBy: { code: 'asc' } }),
       db.vehiclePlan.findMany({
         where:  { scopeId, status: { in: ['ACTIVE', 'SUPERSEDED'] } },
         select: { id: true, dayTypeId: true, validFrom: true, validTo: true, lines: { select: { lineId: true, summary: true } } },
       }) as Promise<PlanRow[]>,
       db.scopeOperator.findMany({ where: { scopeId, isControlled: true }, select: { branchId: true, abbr: true } }),
-      this.dayTypeService.resolveScopeDays(from, to, scopeId),
       this.dop.getPeriodSummary(scopeId, from, to),
     ])
-    const resolveDayType = await this.dayTypeService.buildDayTypeResolver(from, to, lines.map((l: any) => l.id))
 
     const tabs = new Map<KmSheetTab, string>()
     for (const o of operators as { branchId: string; abbr: string }[]) {
-      const tab = TAB_BY_ABBR[normalize(o.abbr)]
+      const tab = consortiumCompany(o.abbr)
       if (!tab || tabs.has(tab)) throw new BadRequestException(`A sigla "${o.abbr}" do escopo não corresponde a uma aba da planilha (RC, CB, IT, VPAR)`)
       tabs.set(tab, o.branchId)
     }
 
-    // which plan each line runs, day by day — as DOP resolves it
-    const days = periodDates(from, to).map((date, i) => {
-      const planOf = new Map<string, PlanRow>()
-      for (const line of lines) {
-        const plan = findActivePlan(plans, resolveDayType(date, line.id).id, line.id, date)
-        if (plan) planOf.set(line.id, plan)
-      }
-      const { dayType, pattern } = scopeDays[i]
-      return {
-        key: groupKey(dayType), base: baseGroup(dayType) ?? baseGroup(pattern) ?? 'DU', dayType, planOf,
-        signature: [...planOf].map(([lineId, p]) => `${lineId}:${p.id}`).join(),
-      }
-    })
+    const days    = await monthDays(this.dayTypeService, scopeId, month, lines.map((l: any) => l.id), plans)
     const inForce = new Set(days.flatMap(d => [...d.planOf.values()]))
     if (!inForce.size) throw new BadRequestException('Nenhum plano vigente no mês')
 
@@ -157,13 +136,3 @@ export class KmSheetService {
 }
 
 const isBase = (key: string) => BASE_GROUPS.some(g => g.key === key)
-
-// the sheet's group of a day type, by the weekdays it covers; null: none of the three
-function baseGroup(dayType: DayType): BaseGroup | null {
-  const pattern = dayType.pattern
-  if (pattern?.type !== 'weekdays') return null
-  if (pattern.days.some(d => d <= 5)) return 'DU'
-  return pattern.days.includes(6) ? 'SAB' : 'DOM'
-}
-
-const groupKey = (dayType: DayType): string => baseGroup(dayType) ?? dayType.id

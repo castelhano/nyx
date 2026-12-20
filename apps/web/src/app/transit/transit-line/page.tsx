@@ -5,12 +5,14 @@ import { useRouter }            from 'next/navigation'
 import { AutoList }             from '@/core/AutoList'
 import { AutoBreadcrumb }       from '@/core/AutoBreadcrumb'
 import { usePageGuard }         from '@/core/usePageGuard'
+import { useMetadata }          from '@/core/useMetadata'
 import { useTopbarActions }     from '@/components/layout/topbar-actions-context'
 import { useShortcut }          from '@/lib/keywatch'
 import { Icons }                from '@/lib/icons'
 import { apiFetch }             from '@/lib/auth'
 import { downloadCsv }          from '@/lib/csv'
 import { DemandImportModal }    from './DemandImportModal'
+import { FuGeipotModal }        from './FuGeipotModal'
 import { ImportModal }          from '@/core/ImportModal'
 
 export default function TransitLineListPage() {
@@ -18,6 +20,10 @@ export default function TransitLineListPage() {
   const { guardNode, meta } = usePageGuard('transit', 'transit-line')
   const [showDemandModal, setShowDemandModal] = useState(false)
   const [importing,       setImporting]       = useState(false)
+  const [showFu,          setShowFu]          = useState(false)
+  // the FU reads what DOP shows: same permission
+  const { data: dopMeta } = useMetadata('transit', 'dop')
+  const canFu = !!dopMeta?.permissions?.read
 
   async function handleDownloadCsv() {
     if (!meta) return
@@ -64,7 +70,14 @@ export default function TransitLineListPage() {
       onClick: () => router.push('/transit/transit-line/cycle-map'),
       variant: 'ghost' as const,
     },
-    ...(meta?.allowCsv ? [{ separator: true, overflow: true }] : []),
+    ...(canFu || meta?.allowCsv ? [{ separator: true, overflow: true }] : []),
+    ...(canFu ? [{
+      label:   'Calcular FU',
+      icon:    Icons.Calculator,
+      overflow: true,
+      onClick: () => setShowFu(true),
+      variant: 'ghost' as const,
+    }] : []),
     ...(meta?.allowCsv ? [{
       label:   'CSV',
       icon:    Icons.Download,
@@ -72,7 +85,7 @@ export default function TransitLineListPage() {
       onClick: handleDownloadCsv,
       variant: 'ghost' as const,
     }] : []),
-  ], [meta?.permissions?.create, meta?.permissions?.update, meta?.allowCsv, !!meta?.import])
+  ], [meta?.permissions?.create, meta?.permissions?.update, meta?.allowCsv, !!meta?.import, canFu])
 
   useShortcut('alt+n', () => {
     if (meta?.permissions?.create !== false) router.push('/transit/transit-line/new')
@@ -103,6 +116,7 @@ export default function TransitLineListPage() {
           onApplied={() => setShowDemandModal(false)}
         />
       )}
+      {showFu && <FuGeipotModal onClose={() => setShowFu(false)} />}
       {importing && <ImportModal domain="transit" resource="transit-line" onClose={() => setImporting(false)} />}
     </div>
   )

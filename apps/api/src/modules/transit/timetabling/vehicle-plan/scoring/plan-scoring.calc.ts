@@ -179,7 +179,7 @@ export interface PeakFleetBlockInput {
 
 // A vehicle's time out of the depot: from each ACCESS (or its first movement) until the
 // following RETURN (or its last movement), minus its pauses.
-function blockServiceSpans(block: PeakFleetBlockInput): Span[] {
+export function blockServiceSpans(block: PeakFleetBlockInput): Span[] {
   const events = [
     ...block.trips.map(t => ({ kind: 'TRIP', ...t })),
     ...block.deadruns.map(d => ({ kind: d.type, departureMinutes: d.departureMinutes, arrivalMinutes: d.arrivalMinutes })),
