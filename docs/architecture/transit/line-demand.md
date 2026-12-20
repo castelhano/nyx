@@ -41,7 +41,7 @@ Only **Conciliar** reads the sources (a few seconds per day: ~2 s Cittati, ~1–
 
 ## Sources
 
-**Operators** — `demand-operators.ts`, a fixed table (not the nyx branch): `RAPIDO` = Prodata `TP_ID 22` = Cittati "Rápido Cuiabá Transporte Urbano"; `VPAR` = 23 = "VPAR Transportes e Serviços SPE". A review stores the key.
+**Operators** — `demand-operators.ts`, a fixed table (not the nyx branch): `RAPIDO` = Prodata `TP_ID 22` = Cittati "Rápido Cuiabá Transporte Urbano"; `VPAR` = 23 = "VPAR Transportes e Serviços SPE". A review stores the key. `INTEGRACAO` (19, "Integração Transporte") isn't ours: it shares the 409, so its entry has `lines: ['409']`. All its trips and boardings are read and matched, then only those lines stay in the result, the review and `LineDemandDaily`.
 
 **Prodata** (`modules/integrations/prodata/`): valid passenger uses (`CUT_ID = 1`, `BS_ID` normal / integration / passe social) with id (`CUVP_ID`), time, vehicle, line code and the validator's direction. Dates travel as text so the server's time zone never touches them. The query and the tables: `docs/integrations/prodata/`.
 
@@ -122,7 +122,7 @@ A decision covers a set of boardings (by Prodata id) and is one of:
 
 The person picks confirmed days and a day type (suggested from the days' weekday pattern, `suggestDayTypeCode()`). Per line, direction and hour: the sum of the chosen days' boardings **divided by the days the line ran** among them (not by the days that hour had boardings — the old import's average inflated weak hours). Written through `LineService.applyDemand()`, which replaces `metrics.demand[dayTypeCode]` of each line and keeps every other key.
 
-The lines are those with boardings in the operator's confirmed days. On a **line shared** by both operators (A07), the other operator's confirmed boardings of the same days are added, so applying one operator never drops the other's part. A line with no boardings on the chosen days keeps its previous demand for that day type.
+The lines are those with boardings in the operator's confirmed days. On a **line shared** by both operators (A07), the other operator's confirmed boardings of the same days are added, so applying one operator never drops the other's part. A day confirmed for fewer companies than the line has registered (`LineOperator`) is averaged all the same and comes back in `incomplete`: the screen warns that the line's demand is low. A line with no boardings on the chosen days keeps its previous demand for that day type.
 
 ---
 
@@ -144,7 +144,7 @@ No boarding of the automatic stages is stored one by one; they come from the sou
 
 | Endpoint | Does |
 |---|---|
-| `GET operators` | The operators table |
+| `GET operators` | The operators table (`lines`: the only ones reviewed, or null) |
 | `GET ?operator&from&to` | Reviews of the period (≤ 31 days): status, summary, decided / discarded / pending |
 | `POST run` `{ operator, days[] }` | Reconciles the days (the screen sends one day per call to show progress) |
 | `GET :id` | Result, decisions (with `stale`), decided counts |

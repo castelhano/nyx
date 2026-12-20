@@ -52,7 +52,7 @@ export class DemandReviewService {
   ) {}
 
   operators() {
-    return DEMAND_OPERATORS.map(({ key, label }) => ({ key, label }))
+    return DEMAND_OPERATORS.map(({ key, label, lines }) => ({ key, label, lines: lines ?? null }))
   }
 
   async list(operatorKey: string, from: string, to: string): Promise<ReviewListItem[]> {
@@ -80,7 +80,7 @@ export class DemandReviewService {
       const validations: CalcValidation[] = raw.map(v => ({
         id: v.id, t: minutesFrom(day, v.at), vehicle: v.vehicle, line: v.line, direction: v.direction,
       }))
-      const result = reconcile(day, validations, tripsAround(day, trips))
+      const result = reconcile(day, validations, tripsAround(day, trips), op.lines)
       const review = await this.prisma.demandReview.upsert({
         where:   { operator_day: { operator: op.key, day: asDate(day) } },
         create:  { operator: op.key, day: asDate(day), result: result as unknown as Prisma.InputJsonValue, runAt: new Date() },
@@ -147,7 +147,10 @@ export class DemandReviewService {
 
     const unknown = new Map<string, number>()
     const rows = new Map<string, { lineId: string; direction: Direction; hour: number; boardings: number; noGps: boolean }>()
+    const only = demandOperator(review.operator)?.lines
     for (const c of decided.counts) {
+      // a decision may send a boarding to another line of a company reviewed on some lines only
+      if (only && !only.includes(c.line)) continue
       const lineId = byCode.get(c.line)
       if (!lineId) { unknown.set(c.line, (unknown.get(c.line) ?? 0) + c.n); continue }
       const key = `${lineId}|${c.direction}|${c.hour}|${c.noGps}`
@@ -171,7 +174,8 @@ export class DemandReviewService {
   // average of the confirmed days, per line / direction / hour, divided by the days the line ran.
   // The lines are the operator's (those with boardings in its confirmed days); a line shared with
   // another operator (A07) also counts that operator's confirmed boardings of the same days, so
-  // applying one operator never drops the other's part.
+  // applying one operator never drops the other's part. A day with fewer companies confirmed than
+  // the line has (LineOperator) comes out low: it's averaged all the same and reported (incomplete).
   async apply(operatorKey: string, dayTypeCode: string, days: string[]) {
     const op = this.operator(operatorKey)
     if (!dayTypeCode) throw new BadRequestException('Escolha o tipo de dia')
@@ -187,15 +191,20 @@ export class DemandReviewService {
     if (own.length === 0) throw new BadRequestException('Nenhum dia confirmado entre os escolhidos')
     const rows = await this.prisma.lineDemandDaily.findMany({
       where:  { day: { in: days.map(asDate) }, lineId: { in: own.map(r => r.lineId) }, review: { status: 'CONFIRMED' } },
-      select: { lineId: true, day: true, direction: true, hour: true, boardings: true },
+      select: { lineId: true, day: true, direction: true, hour: true, boardings: true, review: { select: { operator: true } } },
     })
 
     const ran  = new Map<string, Set<string>>()
+    // line → day → the companies confirmed on it
+    const confirmed = new Map<string, Map<string, Set<string>>>()
     const sums = new Map<string, Map<string, Map<number, number>>>()
     for (const r of rows) {
       const day = isoOf(r.day)
       if (!ran.has(r.lineId)) ran.set(r.lineId, new Set())
       ran.get(r.lineId)!.add(day)
+      const byDay = confirmed.get(r.lineId) ?? new Map<string, Set<string>>()
+      byDay.set(day, (byDay.get(day) ?? new Set<string>()).add(r.review.operator))
+      confirmed.set(r.lineId, byDay)
       const dirs = sums.get(r.lineId) ?? new Map<string, Map<number, number>>()
       const hours = dirs.get(r.direction) ?? new Map<number, number>()
       hours.set(r.hour, (hours.get(r.hour) ?? 0) + r.boardings)
@@ -213,7 +222,16 @@ export class DemandReviewService {
       return { lineId, demand }
     })
     const res = await this.lines.applyDemand(dayTypeCode, updates)
-    return { ...res, days: new Set(rows.map(r => isoOf(r.day))).size }
+    const shared = await this.prisma.transitLine.findMany({
+      where:   { id: { in: [...confirmed.keys()] } },
+      select:  { id: true, code: true, _count: { select: { operators: true } } },
+      orderBy: { code: 'asc' },
+    })
+    const incomplete = shared.flatMap(l => {
+      const missing = [...confirmed.get(l.id)!].filter(([, ops]) => ops.size < l._count.operators).map(([day]) => day).sort()
+      return missing.length ? [{ line: l.code, days: missing }] : []
+    })
+    return { ...res, days: new Set(rows.map(r => isoOf(r.day))).size, incomplete }
   }
 
   private operator(key: string): DemandOperator {

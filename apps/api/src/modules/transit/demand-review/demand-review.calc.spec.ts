@@ -39,6 +39,25 @@ describe('reconcile', () => {
     expect(r.trips.find(t => t.id === 'out')?.boardings).toBe(1)
   })
 
+  it('kept to some lines: matched against every trip, then only theirs stay', () => {
+    const all = [
+      trip({ id: 'ours',  line: '409', start: 360, end: 420 }),
+      trip({ id: 'other', line: '500', start: 430, end: 490 }),
+    ]
+    const vals = [
+      val('1', 380, { line: '500' }),                     // on the 409's trip, whatever Prodata says
+      val('2', 460, { line: '409' }),                     // on the other line's trip: not ours
+      val('3', 700, { line: '409', vehicle: '9' }),       // left over, registered as 409
+      val('4', 700, { line: '500', vehicle: '8' }),       // left over of another line
+    ]
+    const r = reconcile('2026-12-17', vals, all, ['409'])
+    expect(r.counts).toEqual([{ line: '409', direction: 'OUTBOUND', hour: 6, n: 1, noGps: false }])
+    expect(r.summary).toMatchObject({ total: 2, stageA: 1, pending: 1 })
+    expect(r.blocks.map(b => b.id)).toEqual(['3'])
+    expect(r.trips.map(t => t.id)).toEqual(['ours'])
+    expect(r.lines.map(l => l.line)).toEqual(['409'])
+  })
+
   it('stage B: a boarding at the terminal goes to the trip leaving, not to the one that arrived', () => {
     const r = reconcile('2026-12-17', [val('1', 425), val('2', 340)], trips)
     expect(r.summary).toMatchObject({ stageA: 0, stageB: 2 })

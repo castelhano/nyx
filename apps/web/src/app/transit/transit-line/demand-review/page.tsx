@@ -16,7 +16,8 @@ import { suggestDayTypeCode, type DayTypeOption } from '../cycle-map/cycle-utils
 import { DayReview }           from './DayReview'
 import { dayLabel, daysBetween, isoDay, pct, type ReviewListItem } from './types'
 
-interface Operator { key: string; label: string }
+// lines: only these are reviewed (a company of a shared line that isn't ours)
+interface Operator { key: string; label: string; lines: string[] | null }
 interface DayType extends DayTypeOption { name: string }
 
 // the week up to yesterday: the Cittati BI is refreshed overnight
@@ -110,6 +111,10 @@ export default function DemandReviewPage() {
       const body = await res.json().catch(() => ({}))
       if (!res.ok) { toast.error(extractError(body, 'Erro ao aplicar a demanda')); return }
       toast.success(`Demanda de ${body.updated} linhas atualizada (${dayTypeCode}, média de ${body.days} ${body.days === 1 ? 'dia' : 'dias'})`)
+      const incomplete = (body.incomplete ?? []) as { line: string; days: string[] }[]
+      if (incomplete.length > 0) {
+        toast.error(`Demanda abaixo da real — falta confirmar outra empresa da linha: ${incomplete.map(i => `${i.line} (${i.days.map(dayLabel).join(', ')})`).join('; ')}`)
+      }
     } finally {
       setApplying(false)
     }
@@ -165,7 +170,7 @@ export default function DemandReviewPage() {
             <span className="text-sm text-muted-foreground">Empresa</span>
             <Select value={operator} onChange={e => { setOperator(e.target.value); setSelected(new Set()) }} size="sm" className="w-48">
               {operators.length === 0 && <option value="">Carregando…</option>}
-              {operators.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+              {operators.map(o => <option key={o.key} value={o.key}>{o.label}{o.lines ? ` (só ${o.lines.join(', ')})` : ''}</option>)}
             </Select>
           </div>
           <div className="flex items-center gap-2">

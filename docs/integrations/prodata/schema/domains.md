@@ -56,7 +56,7 @@ No circular value.
 |---|---|---|
 | **22** | `RAPIDO CUIABA` | Rápido, in scope |
 | **23** | `VPAR TRANSPORTES` | Vpar, in scope |
-| 19 | `INTEGRAÇÃO TRANSPORTES` | maybe later |
+| 19 | `INTEGRAÇÃO TRANSPORTES` | only its part of the 409 (shared with Vpar) |
 | 21 | `CARIBUS TRANSPORTES E SERVIÇOS` | maybe later |
 | 8 | `CMT URBANO` | |
 | 18 | `CONSORCIO METROPOLITANO TRANSP` | |

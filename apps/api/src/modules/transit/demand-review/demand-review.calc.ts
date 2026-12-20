@@ -123,7 +123,12 @@ type Window = { from: number; to: number }
 
 interface Ready extends CalcTrip { win: Window; cut: boolean }
 
-export function reconcile(day: string, validations: CalcValidation[], trips: CalcTrip[]): DemandReviewResult {
+// `only`: keep the result to these lines. Everything is still matched against every trip — a
+// boarding of another line's trip must not end up here — and then what isn't theirs is dropped:
+// what stays is the boardings placed on a trip of theirs, and the leftovers suggested to one or
+// registered as theirs.
+export function reconcile(day: string, validations: CalcValidation[], trips: CalcTrip[], only?: string[]): DemandReviewResult {
+  const mine = (...lines: string[]) => !only || lines.some(l => only.includes(l))
   const ready = trips.map(t => ({ ...t, win: windowOf(t), cut: false })).filter((t): t is Ready => t.win !== null)
   markCutTrips(ready)
 
@@ -151,6 +156,7 @@ export function reconcile(day: string, validations: CalcValidation[], trips: Cal
     const trip   = inside ?? matchTolerance(v.t, done)
 
     if (trip) {
+      if (!mine(trip.line)) continue
       if (trip.dayOffset !== 0) { summary.otherDay++; continue }
       summary.total++
       if (inside) summary.stageA++
@@ -163,6 +169,7 @@ export function reconcile(day: string, validations: CalcValidation[], trips: Cal
     }
 
     if (!gpsLines.has(v.line) && v.direction) {
+      if (!mine(v.line)) continue
       if (!ownsDay(v.t)) { summary.otherDay++; continue }
       summary.total++
       summary.noGps++
@@ -177,6 +184,7 @@ export function reconcile(day: string, validations: CalcValidation[], trips: Cal
   const suggested: Array<{ v: CalcValidation; s: Suggestion | null }> = []
   for (const v of left) {
     const best = swaps.get(v.id) ?? suggest(v, ready)
+    if (!mine(v.line, best?.trip.line ?? v.line)) continue
     if (best && best.trip.dayOffset !== 0) { summary.otherDay++; continue }
     if (!best && !ownsDay(v.t)) { summary.otherDay++; continue }
     summary.total++
@@ -185,12 +193,15 @@ export function reconcile(day: string, validations: CalcValidation[], trips: Cal
     suggested.push({ v, s: best ? best.suggestion : null })
   }
 
-  const dayTrips = ready.filter(t => t.dayOffset === 0)
+  // a vehicle left for review keeps all its trips: the person decides by what it was doing
+  const inReview = new Set(suggested.map(({ v }) => v.vehicle))
+  const pointed  = new Set(suggested.map(({ s }) => s?.tripId))
+  const dayTrips = ready.filter(t => t.dayOffset === 0 && (mine(t.line) || inReview.has(t.vehicle) || pointed.has(t.id)))
   return {
     day,
     counts: [...counts.values()].sort((a, b) => a.line.localeCompare(b.line) || a.direction.localeCompare(b.direction) || a.hour - b.hour),
     summary,
-    lines:  lineStats(dayTrips),
+    lines:  lineStats(dayTrips.filter(t => mine(t.line))),
     trips:  dayTrips
       .sort((a, b) => a.vehicle.localeCompare(b.vehicle) || a.win.from - b.win.from)
       .map(t => ({
