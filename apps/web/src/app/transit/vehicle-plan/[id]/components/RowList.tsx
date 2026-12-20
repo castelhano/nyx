@@ -3,7 +3,7 @@
 import { Icons } from '@/lib/icons'
 import { vehicleBlockIssueText } from '@nyx/schemas'
 import type { LayoutRow } from '../engine/layout/layout.types'
-import type { GanttBlock } from '../views/vehicles.view'
+import { uncontrolledOperatorOf, type GanttBlock, type UncontrolledOperator } from '../views/vehicles.view'
 
 interface Props {
   rows:              LayoutRow[]
@@ -17,6 +17,8 @@ interface Props {
   showPinToggle?:    boolean
   pinnedBlockIds?:   Set<string>
   onTogglePin?:      (blockId: string) => void
+  // their vehicles get the company's tag
+  uncontrolledOperators?: UncontrolledOperator[]
 }
 
 function fmtMinutes(m: number): string {
@@ -25,7 +27,7 @@ function fmtMinutes(m: number): string {
   return r > 0 ? `${h}h${String(r).padStart(2, '0')}` : `${h}h`
 }
 
-export function RowList({ rows, scrollY, height, focusedRowId, onInfoClick, showPinToggle, pinnedBlockIds, onTogglePin }: Props) {
+export function RowList({ rows, scrollY, height, focusedRowId, onInfoClick, showPinToggle, pinnedBlockIds, onTogglePin, uncontrolledOperators }: Props) {
   return (
     <div
       className="overflow-hidden select-none shrink-0"
@@ -38,18 +40,30 @@ export function RowList({ rows, scrollY, height, focusedRowId, onInfoClick, show
           const trips   = block?.blockTrips?.length ?? 0
           const locked  = block?.constraints?.locked === true
           const issues  = block?.issues ?? []
+          const other   = block ? uncontrolledOperatorOf(block, uncontrolledOperators) : null
 
           return (
             <div
               key={row.id}
               className={[
                 'absolute left-0 right-0 flex items-center px-2 border-b border-border/40',
+                other ? 'bg-slate-500/10 dark:bg-slate-400/[0.12]' : '',
                 row.id === focusedRowId ? 'bg-primary/10 dark:bg-primary/15 shadow-[inset_3px_0_0_var(--color-primary)]' : '',
               ].join(' ')}
               style={{ top: row.y, height: row.height }}
             >
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-medium text-foreground truncate">{row.label}</div>
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="text-xs font-medium text-foreground truncate">{row.label}</span>
+                  {other && (
+                    <span
+                      className="shrink-0 max-w-[3.5rem] truncate px-1 rounded-sm border border-slate-400/60 text-[9px] leading-[14px] font-semibold text-slate-600 dark:text-slate-300"
+                      title={`${other.name}: empresa não controlada. Fora do solver, da escala e dos totais do plano.`}
+                    >
+                      {other.abbr}
+                    </span>
+                  )}
+                </div>
                 <div className="text-[10px] text-muted-foreground mt-0.5 truncate">
                   {trips}v{summary ? ` · ${fmtMinutes(summary.totalMinutes)}` : ''}
                 </div>

@@ -11,6 +11,15 @@ export async function uncontrolledBranchIds(db: any, vehiclePlanId: string): Pro
   return rows.map(r => r.branchId)
 }
 
+// the same companies, named — what the Gantt tags their vehicles with
+export async function uncontrolledOperators(db: any, vehiclePlanId: string): Promise<{ branchId: string; abbr: string; name: string }[]> {
+  const rows: { branchId: string; abbr: string; branch: { name: string } }[] = await db.scopeOperator.findMany({
+    where:  { isControlled: false, scope: { vehiclePlans: { some: { id: vehiclePlanId } } } },
+    select: { branchId: true, abbr: true, branch: { select: { name: true } } },
+  })
+  return rows.map(r => ({ branchId: r.branchId, abbr: r.abbr, name: r.branch.name }))
+}
+
 // VehicleBlock filter: every vehicle but the uncontrolled companies' — the ones without a company
 // stay (a plain notIn would drop them: SQL null)
 export function controlledBlocks(uncontrolled: string[]) {

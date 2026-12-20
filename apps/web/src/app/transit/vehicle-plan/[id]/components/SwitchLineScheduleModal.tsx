@@ -9,7 +9,7 @@ import { extractError } from '@/lib/utils'
 import { useToast } from '@/lib/toast-context'
 import { useConfirm } from '@/lib/confirm-context'
 import { useShortcutContext } from '@/lib/keywatch'
-import type { GanttBlock } from '../views/vehicles.view'
+import { uncontrolledOperatorOf, type GanttBlock, type UncontrolledOperator } from '../views/vehicles.view'
 import type { LineMetrics } from '@nyx/schemas'
 import type { PendingAddEntry } from './AddTripModal'
 import { compareDepartures, computeScheduleSwitch, type LineDepartureForSwitch } from '../switch-schedule-logic'
@@ -76,7 +76,7 @@ interface Props {
   lines:             PlanLineInfo[]
   blocks:            GanttBlock[]
   // their vehicles keep their trips when a line's are recreated
-  uncontrolledBranchIds: string[]
+  uncontrolledOperators: UncontrolledOperator[]
   hasPendingChanges: boolean
   onClose:           () => void
   onApplied:         () => void | Promise<void>
@@ -99,7 +99,7 @@ const STATUS_CLASSES: Record<string, string> = {
 const ANALISE_CLASSES = 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800'
 
 export function SwitchLineScheduleModal({
-  planId, dayTypeId, dayTypeCode, dayTypeName, baseDayType, lines, blocks, uncontrolledBranchIds, hasPendingChanges, onClose, onApplied,
+  planId, dayTypeId, dayTypeCode, dayTypeName, baseDayType, lines, blocks, uncontrolledOperators, hasPendingChanges, onClose, onApplied,
   onPendingAdd, onQueueTripDeletes, onScheduleSwitchStaged,
 }: Props) {
   useShortcutContext('switch_schedule_md')
@@ -266,7 +266,7 @@ export function SwitchLineScheduleModal({
     }
   }
 
-  const isUncontrolled = (b: GanttBlock) => !!b.branchId && uncontrolledBranchIds.includes(b.branchId)
+  const isUncontrolled = (b: GanttBlock) => !!uncontrolledOperatorOf(b, uncontrolledOperators)
 
   function lineTrips(lineId: string, from = blocks) {
     return from.flatMap(b => b.blockTrips).filter(bt => bt.trip.route.line.id === lineId).map(bt => bt.trip)

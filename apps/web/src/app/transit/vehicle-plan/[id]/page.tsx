@@ -48,7 +48,7 @@ import { SyncFromOsoModal }           from './components/SyncFromOsoModal'
 import { OsoSavePromptModal }         from './components/OsoSavePromptModal'
 import { SummaryView }                from './components/SummaryView'
 import type { VehiclePlanGanttData, GanttBlockTrip, GanttBlockDeadrun, GanttBlockInterval } from './views/vehicles.view'
-import { computeHeadway } from './views/vehicles.view'
+import { computeHeadway, uncontrolledOperatorOf } from './views/vehicles.view'
 import { BusyOverlay } from '@/components/ui/busy-overlay'
 import { Badge } from '@/components/ui/badge'
 import { vigenceBadge } from '@/lib/plan-vigence'
@@ -847,7 +847,7 @@ export default function VehiclePlanPage() {
           baseDayType={ganttData.plan.baseDayType ?? null}
           lines={planLines.filter(l => selectedLineIds.has(l.lineId))}
           blocks={ganttData.blocks}
-          uncontrolledBranchIds={ganttData.uncontrolledBranchIds ?? []}
+          uncontrolledOperators={ganttData.uncontrolledOperators ?? []}
           hasPendingChanges={pendingCount > 0}
           onApplied={async () => { await refetchGantt(); setEditBarOpen(true) }}
           onPendingAdd={handlePendingAdd}
@@ -1229,7 +1229,7 @@ export default function VehiclePlanPage() {
               lineName={line.line.name}
               lineMetrics={line.line.metrics}
               dayTypeCode={cycleDayTypes}
-              blocks={(ganttData?.blocks ?? []).filter(b => !ganttData?.uncontrolledBranchIds?.includes(b.branchId ?? ''))}
+              blocks={(ganttData?.blocks ?? []).filter(b => !uncontrolledOperatorOf(b, ganttData?.uncontrolledOperators))}
               coveringTripIds={new Set(serviceReqs.tripLabels.keys())}
               hasPendingChanges={pendingCount > 0}
               onClose={() => setRedistributeModal(null)}

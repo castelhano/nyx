@@ -16,7 +16,7 @@ import type { CrewPlanSummary } from '@nyx/schemas'
 import type { VehiclePlanDiff } from '@nyx/schemas'
 import type { PreviewLineScoreDto, PlanActivationPreview } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
-import { controlledBlocks, isUncontrolled, uncontrolledBranchIds } from '../controlled-operators'
+import { controlledBlocks, isUncontrolled, uncontrolledBranchIds, uncontrolledOperators } from '../controlled-operators'
 import { buildAggregateFromPersisted, type BlockAggregate } from './scoring/block-aggregate'
 import { scoreFromAggregates, buildLineAggregates, computeLineSummary, operatorShares, planPeakFleets, peakFleetByLine, type LineAggregateBlockInput } from './scoring/plan-scoring.calc'
 import { attributeIdleKmByLine, type IdleTripInput, type IdleDeadrunInput } from './scoring/idle-km-rateio.calc'
@@ -1796,7 +1796,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       },
     })
 
-    return { plan: planWithLines, blocks, uncontrolledBranchIds: await uncontrolledBranchIds(this.prisma, planId) }
+    return { plan: planWithLines, blocks, uncontrolledOperators: await uncontrolledOperators(this.prisma, planId) }
   }
 
   // The plan starts on `startDate` and becomes the

@@ -7,6 +7,7 @@ export interface LayoutRow {
   height: number   // CSS pixels
   lanes:  number   // parallel lanes (1 for sequential)
   data:   unknown
+  tinted?: boolean
 }
 
 export interface LayoutSegment {
@@ -24,6 +25,7 @@ export interface LayoutSegment {
   label:       string
   color:       string
   colorDark?:  string
+  outlined?:   boolean
   data:        unknown
   shape?:      'block' | 'pill'
   fillStyle?:  'solid' | 'outline'

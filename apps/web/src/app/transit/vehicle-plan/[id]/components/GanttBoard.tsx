@@ -452,6 +452,7 @@ export const GanttBoard = memo(forwardRef<GanttBoardHandle, Props>(function Gant
             showPinToggle={filterBarOpen}
             pinnedBlockIds={pinnedBlockIds}
             onTogglePin={onTogglePin}
+            uncontrolledOperators={data?.uncontrolledOperators}
           />
         </div>
 

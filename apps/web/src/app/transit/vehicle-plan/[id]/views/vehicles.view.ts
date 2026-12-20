@@ -125,6 +125,13 @@ export function computeIntervalIrregularity(
   return null
 }
 
+export interface UncontrolledOperator { branchId: string; abbr: string; name: string }
+
+// the uncontrolled company running the block — null when the vehicle is ours (or has no company)
+export function uncontrolledOperatorOf(block: GanttBlock, operators: UncontrolledOperator[] | undefined): UncontrolledOperator | null {
+  return operators?.find(o => o.branchId === block.branchId) ?? null
+}
+
 export interface VehiclePlanGanttData {
   plan: {
     id:      string
@@ -150,8 +157,8 @@ export interface VehiclePlanGanttData {
   }
   blocks: GanttBlock[]
   // companies planned together but run by others (ScopeOperator.isControlled off): the line tools
-  // leave their vehicles as they are
-  uncontrolledBranchIds?: string[]
+  // leave their vehicles as they are, and the board draws them outlined
+  uncontrolledOperators?: UncontrolledOperator[]
   // Trip ids whose {routeId, departureMinutes} don't match any LineDeparture of
   // their line's pinned OSO — only populated for lines currently isDrifted (see
   // useOsoCoverage). Optional: absent while the coverage fetch hasn't resolved yet.
@@ -240,6 +247,7 @@ export const vehiclesView: GanttView<VehiclePlanGanttData> = {
       id:    b.id,
       label: `Bloco ${b.blockNumber}`,
       data:  b,
+      tinted: !!uncontrolledOperatorOf(b, data.uncontrolledOperators),
     }))
   },
 
@@ -250,6 +258,7 @@ export const vehiclesView: GanttView<VehiclePlanGanttData> = {
       _colorCacheMap    = lineColorMap(data.blocks)
     }
     const colors = _colorCacheMap!
+    const outlined = row.tinted
     const segs: GanttSegment[] = []
 
     for (const bt of block.blockTrips) {
@@ -270,6 +279,7 @@ export const vehiclesView: GanttView<VehiclePlanGanttData> = {
         servesRequirement: data.serviceTripLabels?.has(bt.trip.id) ?? false,
         stopPattern: bt.trip.stopPattern,
         label:       bt.trip.route.line.code,
+        outlined,
         color:       segColor,
         colorDark:   segDark,
         data:        bt,
@@ -284,6 +294,7 @@ export const vehiclesView: GanttView<VehiclePlanGanttData> = {
         endMinute:   d.arrivalMinutes,
         kind:        'deadhead',
         label:       '',
+        outlined,
         color:       DEADHEAD_COLOR,
         colorDark:   DEADHEAD_COLOR_DARK,
         data:        d,

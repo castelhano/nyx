@@ -344,6 +344,8 @@ The current implementation is `vehiclesView` in `views/vehicles.view.ts`, which 
 
 Line color comes from the shared muted palette (`apps/web/src/lib/palette.ts`, 12 hues, one tone per theme), indexed by the line's code order among all of the Scope's lines — stable across line selection and identical to the crew plan screen. OUTBOUND trips use the `strong` tone, INBOUND the lighter `mid` tone. Canvas can't read CSS variables, so segments carry both `color` and `colorDark` and the renderer picks by the active theme.
 
+**Uncontrolled companies** (`ScopeOperator.isControlled` off, solver.md › Uncontrolled companies): their vehicles' trips and deadruns are `outlined` — border in the line's color over a faint fill, text in a neutral ink, so the line still reads but the vehicle isn't ours — the row is `tinted`, and `RowList` tags the block with the company's `abbr`. The lock dot and the white marks (stop pattern, marking) take that ink there.
+
 ---
 
 ## Key Design Decisions

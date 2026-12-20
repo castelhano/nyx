@@ -30,6 +30,14 @@ const REQ_STRIPE_COLOR_DARK  = '#a3a3a3'  // neutral-400 — no hue at all, so i
 const REQ_STRIPE_MIN_WIDTH   = 12  // skip below this segment width, same threshold as lock/marked
 const TIME_HIGHLIGHT_FILL    = 'rgba(245, 158, 11, 0.14)'  // amber-500 — a window being pointed at (e.g. an uncovered requirement)
 const TIME_HIGHLIGHT_EDGE    = 'rgba(245, 158, 11, 0.8)'
+// outlined segment (an uncontrolled company's vehicle) — hollow, so it never reads as one of ours
+const OUTLINE_WIDTH          = 1.5
+const OUTLINE_FILL_ALPHA     = 0.12
+// its text and marks: neutral — in the line's tones they fade into the faint fill
+const OUTLINE_INK            = '#475569'  // slate-600
+const OUTLINE_INK_DARK       = '#cbd5e1'  // slate-300
+const ROW_TINT_COLOR         = 'rgba(100, 116, 139, 0.10)'  // slate-500
+const ROW_TINT_COLOR_DARK    = 'rgba(148, 163, 184, 0.12)'  // slate-400
 const MOVE_TARGET_COLOR      = '#3b82f6'
 const MOVE_TARGET_FILL       = 'rgba(59, 130, 246, 0.08)'
 const MOVE_TARGET_WIDTH      = 2
@@ -163,6 +171,10 @@ export class Renderer {
         ctx.fillStyle = bandColor
         ctx.fillRect(0, canvasY, viewport.width, row.height)
       }
+      if (row.tinted) {
+        ctx.fillStyle = this.isDark() ? ROW_TINT_COLOR_DARK : ROW_TINT_COLOR
+        ctx.fillRect(0, canvasY, viewport.width, row.height)
+      }
     }
   }
 
@@ -229,11 +241,13 @@ export class Renderer {
 
     // collect selected rects for the ring pass and locked positions for the dot pass
     const rings: Array<{ x: number; y: number; w: number; h: number; radius: number }> = []
-    const dots:  Array<{ cx: number; cy: number; dimmed: boolean }>     = []
+    // color: the marks' usual ones don't show on an outlined segment
+    const outlineInk = dark ? OUTLINE_INK_DARK : OUTLINE_INK
+    const dots:  Array<{ cx: number; cy: number; color: string; dimmed: boolean }> = []
     const driftRibbons: Array<{ x: number; y: number; w: number; h: number; radius: number; dimmed: boolean }> = []
-    const markDashes: Array<{ x: number; y: number; dimmed: boolean }> = []
+    const markDashes: Array<{ x: number; y: number; color: string; dimmed: boolean }> = []
     const reqStripes: Array<{ x: number; y: number; w: number; h: number; radius: number; dimmed: boolean }> = []
-    const stopPatternMarks: Array<{ x: number; y: number; pattern: 'LIMITED' | 'EXPRESS'; dimmed: boolean }> = []
+    const stopPatternMarks: Array<{ x: number; y: number; pattern: 'LIMITED' | 'EXPRESS'; color: string; dimmed: boolean }> = []
     let focusRect: { x: number; y: number; w: number; h: number; radius: number } | null = null
 
     for (const seg of segments) {
@@ -253,6 +267,7 @@ export class Renderer {
       const isSelected = selectedSegIds.has(seg.id)
       const hovered  = seg.id === hoveredSegId
       const dimmed   = hasSelect && !isSelected
+      const color    = dark && seg.colorDark ? seg.colorDark : seg.color
 
       if (seg.kind === 'deadhead') {
         ctx.globalAlpha = dimmed ? DIM_ALPHA * 0.6 : DEADHEAD_PATTERN_ALPHA
@@ -279,10 +294,24 @@ export class Renderer {
         ctx.lineTo(x + w, centerY + tickHalf)
         ctx.stroke()
         ctx.restore()
+      } else if (seg.outlined) {
+        const alpha = ctx.globalAlpha
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, radius)
+        ctx.fillStyle   = color
+        ctx.globalAlpha = alpha * OUTLINE_FILL_ALPHA
+        ctx.fill()
+        // the border inside the bar, so back-to-back trips don't run into each other
+        ctx.globalAlpha = alpha
+        ctx.strokeStyle = color
+        ctx.lineWidth   = OUTLINE_WIDTH
+        ctx.beginPath()
+        ctx.roundRect(x + OUTLINE_WIDTH / 2, y + OUTLINE_WIDTH / 2, Math.max(0.5, w - OUTLINE_WIDTH), h - OUTLINE_WIDTH, radius)
+        ctx.stroke()
       } else {
         ctx.beginPath()
         ctx.roundRect(x, y, w, h, radius)
-        ctx.fillStyle = dark && seg.colorDark ? seg.colorDark : seg.color
+        ctx.fillStyle = color
         ctx.fill()
       }
 
@@ -311,7 +340,7 @@ export class Renderer {
           ctx.restore()
         }
       } else if (w > 30) {
-        ctx.fillStyle = seg.kind === 'deadhead' ? '#6b7280' : '#fff'
+        ctx.fillStyle = seg.kind === 'deadhead' ? '#6b7280' : seg.outlined ? outlineInk : '#fff'
         const labelAlpha = dimmed ? DIM_ALPHA : 1
         if (labelAlpha < 1) ctx.globalAlpha = labelAlpha
         // 'middle' baseline centers on the font's em-box (which reserves room for
@@ -333,6 +362,7 @@ export class Renderer {
         dots.push({
           cx:     x + w - LOCK_DOT_RADIUS - 3,
           cy:     y + LOCK_DOT_RADIUS + 3,
+          color:  seg.outlined ? outlineInk : LOCK_DOT_COLOR,
           dimmed,
         })
       }
@@ -346,13 +376,14 @@ export class Renderer {
       }
 
       if (seg.stopPattern && seg.stopPattern !== 'LOCAL' && seg.kind === 'trip' && w > STOP_PATTERN_MIN_WIDTH) {
-        stopPatternMarks.push({ x, y, pattern: seg.stopPattern, dimmed })
+        stopPatternMarks.push({ x, y, pattern: seg.stopPattern, color: seg.outlined ? outlineInk : STOP_PATTERN_COLOR, dimmed })
       }
 
       if (seg.marked && seg.kind === 'trip' && w > MARK_DASH_MIN_WIDTH) {
         markDashes.push({
           x: x + 3,
           y: y + h - MARK_DASH_HEIGHT - 3,
+          color: seg.outlined ? outlineInk : MARK_DASH_COLOR,
           dimmed,
         })
       }
@@ -380,8 +411,8 @@ export class Renderer {
 
     // dot pass: lock indicator (slate-900, avoids palette color conflicts)
     if (dots.length > 0) {
-      ctx.fillStyle = LOCK_DOT_COLOR
-      for (const { cx, cy, dimmed } of dots) {
+      for (const { cx, cy, color, dimmed } of dots) {
+        ctx.fillStyle   = color
         ctx.globalAlpha = dimmed ? DIM_ALPHA : 1
         ctx.beginPath()
         ctx.arc(cx, cy, LOCK_DOT_RADIUS, 0, Math.PI * 2)
@@ -431,8 +462,8 @@ export class Renderer {
     // bar regardless of how many markings the trip has, bottom-left corner (never shares a
     // corner with lock's dot or drift's ribbon).
     if (markDashes.length > 0) {
-      ctx.fillStyle = MARK_DASH_COLOR
-      for (const { x, y, dimmed } of markDashes) {
+      for (const { x, y, color, dimmed } of markDashes) {
+        ctx.fillStyle   = color
         ctx.globalAlpha = dimmed ? DIM_ALPHA : 1
         ctx.beginPath()
         ctx.roundRect(x, y, MARK_DASH_WIDTH, MARK_DASH_HEIGHT, MARK_DASH_HEIGHT / 2)
@@ -446,11 +477,11 @@ export class Renderer {
     // line identity already owns color (see vehiclesView) — one chevron for LIMITED,
     // two for EXPRESS, none for LOCAL (the common case, kept unmarked to avoid clutter).
     if (stopPatternMarks.length > 0) {
-      ctx.strokeStyle = STOP_PATTERN_COLOR
       ctx.lineWidth   = 1.4
       ctx.lineCap     = 'round'
       ctx.lineJoin    = 'round'
-      for (const { x, y, pattern, dimmed } of stopPatternMarks) {
+      for (const { x, y, pattern, color, dimmed } of stopPatternMarks) {
+        ctx.strokeStyle = color
         ctx.globalAlpha = dimmed ? DIM_ALPHA : 1
         const cy = y + 8
         const chevron = (cx: number) => {
