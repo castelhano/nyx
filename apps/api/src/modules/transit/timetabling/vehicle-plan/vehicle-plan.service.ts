@@ -39,6 +39,9 @@ function touchesSyncedAttributes(u: VehiclePlanDiff['tripUpdates'][number]): boo
 }
 
 // The block rows recalculate() scores — shared with inheritedPlanScore()
+// stands for "no operator" where blocks are keyed by branchId
+const UNASSIGNED_BRANCH = 'unassigned'
+
 const SCORING_BLOCK_INCLUDE = {
   blockTrips: {
     orderBy: { sequence: 'asc' },
@@ -1960,8 +1963,10 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
   // The plan-level comparativo: this plan's overview next to the ACTIVE plan's for the
   // same scope+dayType (none when this plan IS the active one). Reads only persisted
   // data — VehiclePlan.summary/VehicleBlock.summary are written by recalculate(), so
-  // unsaved Gantt edits aren't reflected (the client flags that).
-  async getPlanComparison(planId: string) {
+  // unsaved Gantt edits aren't reflected (the client flags that). With `branchId` both sides
+  // are narrowed to that operator's vehicles (see planOverview); `branches` always lists every
+  // operator with vehicles in either plan.
+  async getPlanComparison(planId: string, branchId?: string) {
     const plan = await this.prisma.vehiclePlan.findUnique({
       where:  { id: planId },
       select: { status: true, scopeId: true, dayTypeId: true },
@@ -1973,10 +1978,19 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       select: { id: true, description: true, validFrom: true },
     })
 
-    const [draft, active] = await Promise.all([
-      this.planOverview(planId),
-      activePlan ? this.planOverview(activePlan.id) : null,
+    const planIds = activePlan ? [planId, activePlan.id] : [planId]
+    const [draft, active, branchBlocks] = await Promise.all([
+      this.planOverview(planId, branchId),
+      activePlan ? this.planOverview(activePlan.id, branchId) : null,
+      this.prisma.vehicleBlock.findMany({
+        where:    { vehiclePlanId: { in: planIds }, blockTrips: { some: {} } },
+        distinct: ['branchId'],
+        select:   { branch: { select: { id: true, name: true } } },
+      }),
     ])
+    const branches = branchBlocks
+      .map(b => b.branch ?? { id: UNASSIGNED_BRANCH, name: 'Sem empresa' })
+      .sort((a, b) => Number(a.id === UNASSIGNED_BRANCH) - Number(b.id === UNASSIGNED_BRANCH) || a.name.localeCompare(b.name, 'pt-BR'))
 
     return {
       peakBands: {
@@ -1984,6 +1998,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         afternoon: this.PEAK_AFTERNOON,
         offPeak:   [this.PEAK_MORNING[1], this.PEAK_AFTERNOON[0]] as [number, number],
       },
+      branches,
       draft:  { planId, planStatus: plan.status, ...draft },
       active: activePlan && active ? { planId: activePlan.id, description: activePlan.description, validFrom: activePlan.validFrom, ...active } : null,
     }
@@ -2087,8 +2102,10 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
 
   // One side of getPlanComparison: the persisted plan summary plus the breakdowns the
   // summary doesn't carry (fleet/km by depot, vehicle type and empresa, vehicles in a
-  // trip per hour, pending counts).
-  private async planOverview(planId: string) {
+  // trip per hour, pending counts). With `branchId`, everything is over that operator's
+  // vehicles only: its lines are the ones it runs, its summary is branchSummary's and a line
+  // it shares has its demand split by each operator's part of the supply.
+  private async planOverview(planId: string, branchId?: string) {
     const [plan, blocks, { settings: planningCfg }] = await Promise.all([
       this.prisma.vehiclePlan.findUnique({
         where:  { id: planId },
@@ -2115,7 +2132,11 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     ])
     if (!plan) throw new NotFoundException('VehiclePlan not found')
 
-    const withTrips = blocks.filter(b => b.blockTrips.length > 0)
+    const allWithTrips = blocks.filter(b => b.blockTrips.length > 0)
+    const withTrips    = branchId ? allWithTrips.filter(b => (b.branch?.id ?? UNASSIGNED_BRANCH) === branchId) : allWithTrips
+    const lineIds      = new Set(withTrips.flatMap(b => b.blockTrips.map(bt => bt.trip.route.lineId)))
+    const lines        = branchId ? plan.lines.filter(l => lineIds.has(l.lineId)) : plan.lines
+    const storedSummary = (plan.summary as VehiclePlanSummary | null) ?? null
 
     type Bucket = { key: string; label: string; fleet: number; km: number }
     const group = (keyOf: (b: typeof withTrips[number]) => { key: string; label: string }): Bucket[] => {
@@ -2146,38 +2167,81 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     const dayTypes: DayTypeCodes = [plan.dayType?.code, plan.baseDayType?.code]
     const supplyDemand = Array.from({ length: 24 }, (_, hour) => ({ hour, demand: 0, supply: 0 }))
     let demandLines = 0, demandFromBaseLines = 0
-    for (const pl of plan.lines) {
+    for (const pl of lines) {
       const { demand, fromFallback } = lineDemandFor(pl.line.metrics as LineGenMetrics | null, dayTypes)
       if (Object.keys(demand).length === 0) continue
       if (fromFallback) demandFromBaseLines++
-      const lineBlocks = withTrips.filter(b => b.blockTrips.some(bt => bt.trip.route.lineId === pl.lineId))
-      const trips = lineBlocks.flatMap(b => b.blockTrips
-        .filter(bt => bt.trip.route.lineId === pl.lineId)
-        .map(bt => ({ departureMinutes: bt.trip.departureMinutes, vehicleType: b.vehicleType as string, direction: bt.trip.route.direction as string })))
-      const series = this.computeHourlySeries(dayTypes, pl.line.metrics, trips, lineBlocks.map(b => b.vehicleType), planningCfg.vehicleCapacity)
+      const seriesOf = (from: typeof withTrips) => {
+        const lineBlocks = from.filter(b => b.blockTrips.some(bt => bt.trip.route.lineId === pl.lineId))
+        const trips = lineBlocks.flatMap(b => b.blockTrips
+          .filter(bt => bt.trip.route.lineId === pl.lineId)
+          .map(bt => ({ departureMinutes: bt.trip.departureMinutes, vehicleType: b.vehicleType as string, direction: bt.trip.route.direction as string })))
+        return this.computeHourlySeries(dayTypes, pl.line.metrics, trips, lineBlocks.map(b => b.vehicleType), planningCfg.vehicleCapacity)
+      }
+      const series = seriesOf(withTrips)
+      const whole  = branchId ? seriesOf(allWithTrips) : series
+      // the operator's part of the line's supply — in the hour, or over the day in an hour nobody serves
+      const part = (own: number, all: number) => all > 0 ? own / all : 0
+      const dayPart = part(series.kpis.totalDailySupply, whole.kpis.totalDailySupply)
       for (const h of series.hours) {
-        supplyDemand[h.hour].demand += h.demand
+        const supply = whole.hours[h.hour].supply
+        supplyDemand[h.hour].demand += branchId ? h.demand * (supply > 0 ? part(h.supply, supply) : dayPart) : h.demand
         supplyDemand[h.hour].supply += h.supply
       }
       demandLines++
     }
+    for (const h of supplyDemand) h.demand = Math.round(h.demand)
 
     return {
-      summary:             (plan.summary as VehiclePlanSummary | null) ?? null,
-      lineCount:           plan.lines.length,
+      // a plan never calculated has no summary for its operators either
+      summary:             branchId && storedSummary ? await this.branchSummary(planId, branchId, planningCfg) : storedSummary,
+      lineCount:           lines.length,
       tripCount:           withTrips.reduce((sum, b) => sum + b.blockTrips.length, 0),
       issueBlocks:         withTrips.filter(b => b.hasIssues).length,
       staleBlocks:         withTrips.filter(b => b.isStale).length,
-      driftedLines:        plan.lines.filter(l => l.isDrifted || l.hasAttributeDrift).length,
+      driftedLines:        lines.filter(l => l.isDrifted || l.hasAttributeDrift).length,
       byDepot:             group(b => ({ key: b.depot.id, label: b.depot.name })),
       byVehicleType:       group(b => ({ key: b.vehicleType, label: VEHICLE_TYPE_LABELS[b.vehicleType] ?? b.vehicleType })),
-      byBranch:            group(b => ({ key: b.branch?.id ?? 'unassigned', label: b.branch?.name ?? 'Sem empresa' })),
+      byBranch:            group(b => ({ key: b.branch?.id ?? UNASSIGNED_BRANCH, label: b.branch?.name ?? 'Sem empresa' })),
       fleetByHour:         [...fleetByHour.entries()].sort((a, b) => a[0] - b[0]).map(([hour, fleet]) => ({ hour, fleet })),
       supplyDemandByHour:  supplyDemand,
       demandLines,
       // lines whose demand is the base day type's (special plan), and that day type's name
       demandFromBaseLines,
       baseDayTypeName:     plan.baseDayType?.name ?? null,
+    }
+  }
+
+  // The plan summary over one operator's vehicles. Km and minutes are the blocks' stored ones, so
+  // the operators add up to the plan. The score is the plan's calculation over these vehicles
+  // alone: the minimum fleet is the one their own trips need, and the operator shares are left
+  // out (they compare operators). null: no vehicles of this operator in the plan
+  private async branchSummary(planId: string, branchId: string, cfg: PlanningSettings): Promise<VehiclePlanSummary | null> {
+    const [blocks, matrix] = await Promise.all([
+      this.prisma.vehicleBlock.findMany({
+        where:   { vehiclePlanId: planId, branchId: branchId === UNASSIGNED_BRANCH ? null : branchId, blockTrips: { some: {} } },
+        include: SCORING_BLOCK_INCLUDE,
+      }),
+      this.prisma.travelTimeMatrix.findMany(),
+    ])
+    if (blocks.length === 0) return null
+
+    const matrixKm: Record<string, number> = {}
+    for (const m of matrix) matrixKm[`${m.originId}:${m.destinationId}`] = m.distanceKm
+    const tripsOf = (b: typeof blocks[number]) => b.blockTrips.map(bt => ({ departureMinutes: bt.trip.departureMinutes, arrivalMinutes: bt.trip.arrivalMinutes }))
+    const { score } = scoreFromAggregates(blocks.map(b => buildAggregateFromPersisted(b, matrixKm)), blocks.flatMap(tripsOf), cfg)
+    const sum = (key: keyof VehicleBlockSummary) => blocks.reduce((s, b) => s + ((b.summary as VehicleBlockSummary | null)?.[key] ?? 0), 0)
+
+    return {
+      score,
+      fleetCount:        blocks.length,
+      deadrunKm:         sum('deadrunKm'),
+      productiveKm:      sum('productiveKm'),
+      totalKm:           sum('totalKm'),
+      deadrunMinutes:    sum('deadrunMinutes'),
+      productiveMinutes: sum('productiveMinutes'),
+      totalMinutes:      sum('totalMinutes'),
+      ...planPeakFleets(blocks.map(b => ({ trips: tripsOf(b), deadruns: b.blockDeadruns, intervals: b.blockIntervals }))),
     }
   }
 

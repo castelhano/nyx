@@ -202,9 +202,10 @@ export class VehiclePlanController extends BaseController<VehiclePlan, CreateVeh
     return this.vehiclePlanService.getOsoDepartures(id, lineIds ? lineIds.split(',') : undefined)
   }
 
+  // ?branchId= — only that operator's vehicles ('unassigned': the ones without an operator)
   @Get(':id/comparison')
-  getPlanComparison(@Param('id') id: string) {
-    return this.vehiclePlanService.getPlanComparison(id)
+  getPlanComparison(@Param('id') id: string, @Query('branchId') branchId?: string) {
+    return this.vehiclePlanService.getPlanComparison(id, branchId || undefined)
   }
 
   @Get(':id/lines/:lineId/comparison')

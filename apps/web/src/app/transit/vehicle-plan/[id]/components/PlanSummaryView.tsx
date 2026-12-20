@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, Fragment, type ReactNode } from 'react'
+import { useEffect, useState, Fragment, type ReactNode } from 'react'
 import { Badge } from '@/components/ui/badge'
-import { useQuery } from '@tanstack/react-query'
+import { Select } from '@/components/ui/select'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
 import type { VehiclePlanSummary } from '@nyx/schemas'
 import { apiFetch } from '@/lib/auth'
@@ -40,6 +41,8 @@ export interface PlanOverview {
 
 interface PlanComparisonResponse {
   peakBands: PeakBands
+  // every operator with vehicles in either plan, whatever the filter
+  branches:  { id: string; name: string }[]
   draft:     PlanOverview & { planId: string; planStatus: 'DRAFT' | 'ACTIVE' | 'SUPERSEDED' }
   active:    (PlanOverview & { planId: string; description: string | null; validFrom: string | null }) | null
 }
@@ -133,6 +136,8 @@ interface Props {
 
 export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }: Props) {
   useShortcutContext('summary')
+  // '' = every operator
+  const [branchId, setBranchId] = useState('')
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose() }
@@ -140,14 +145,16 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const { data, isLoading, error } = useQuery<PlanComparisonResponse>({
+  const { data, isLoading, isPlaceholderData, error } = useQuery<PlanComparisonResponse>({
     // refetches when a save/discard clears the pending edits while the view is open
-    queryKey: ['transit', 'vehicle-plan', planId, 'comparison', !!hasPendingChanges],
+    queryKey: ['transit', 'vehicle-plan', planId, 'comparison', !!hasPendingChanges, branchId],
     queryFn:  async () => {
-      const res = await apiFetch(`/transit/vehicle-plan/${planId}/comparison`)
+      const res = await apiFetch(`/transit/vehicle-plan/${planId}/comparison${branchId ? `?branchId=${branchId}` : ''}`)
       if (!res.ok) throw new Error('Erro ao carregar resumo do plano')
       return res.json()
     },
+    // the previous operator's numbers stay (dimmed) while the next one's load
+    placeholderData: keepPreviousData,
   })
 
   const hasReference = !!data && data.draft.planStatus !== 'ACTIVE'
@@ -184,6 +191,12 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
             {PLAN_STATUS_LABEL[draft.planStatus].toUpperCase()}
           </span>
         )}
+        {data && (data.branches.length > 1 || branchId) && (
+          <Select size="sm" aria-label="Empresa" value={branchId} onChange={e => setBranchId(e.target.value)} wrapperClassName="w-56">
+            <option value="">Todas as empresas</option>
+            {data.branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Select>
+        )}
         <button
           onClick={onClose}
           title="Voltar ao Gantt"
@@ -200,7 +213,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
       ) : isLoading || !data || !draft ? (
         <div className="flex-1 flex items-center justify-center p-10 text-sm text-muted-foreground">Carregando…</div>
       ) : (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className={cn('flex-1 overflow-y-auto p-6 transition-opacity', isPlaceholderData && 'opacity-50')}>
           <div className="max-w-[1400px] mx-auto space-y-5">
 
             {hasPendingChanges && (
@@ -213,7 +226,9 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
             {!draft.summary && (
               <div className="flex items-center gap-2 px-4 py-2.5 rounded-lg border text-sm bg-muted/40 text-muted-foreground border-border">
                 <Icons.Info className="w-4 h-4 shrink-0" />
-                Este plano ainda não foi calculado — salve ou valide o plano para gerar o resumo.
+                {branchId && draft.tripCount === 0
+                  ? 'Esta empresa não tem carros neste plano.'
+                  : 'Este plano ainda não foi calculado — salve ou valide o plano para gerar o resumo.'}
               </div>
             )}
 
@@ -222,8 +237,10 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
               {hasReference ? (
                 <div className="bg-muted/30 border border-border rounded-xl p-5 space-y-3">
                   <span className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">Atual</span>
-                  {active ? (
-                    <CardBody o={active} />
+                  {active && branchId && active.tripCount === 0 ? (
+                    <p className="text-sm text-muted-foreground py-2">Esta empresa não tem carros no plano ativo.</p>
+                  ) : active ? (
+                    <CardBody o={active} filtered={!!branchId} />
                   ) : (
                     <p className="text-sm text-muted-foreground py-2">Nenhum plano ativo para este escopo/dia ainda.</p>
                   )}
@@ -249,7 +266,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
                   <span className="text-xs font-semibold uppercase tracking-widest text-primary">{PLAN_STATUS_LABEL[draft.planStatus]}</span>
                   {scoreG && !scoreG.neutral && <DeltaPill g={scoreG} />}
                 </div>
-                <CardBody o={draft} primary reference={active} />
+                <CardBody o={draft} primary reference={branchId && active?.tripCount === 0 ? null : active} filtered={!!branchId} />
               </div>
             </div>
 
@@ -290,6 +307,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
                 <h3 className="font-semibold text-sm">Oferta × Demanda por hora</h3>
                 <span className="text-xs text-muted-foreground">
                   demanda de {draft.demandLines} de {draft.lineCount} {draft.lineCount === 1 ? 'linha' : 'linhas'}
+                  {branchId && ' · em linha compartilhada, proporcional à oferta da empresa'}
                 </span>
                 {draft.demandFromBaseLines > 0 && (
                   <Badge
@@ -377,10 +395,10 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
             </div>
 
             {/* breakdowns */}
-            <div className="grid gap-4 grid-cols-1 lg:grid-cols-3">
+            <div className={cn('grid gap-4 grid-cols-1', branchId ? 'lg:grid-cols-2' : 'lg:grid-cols-3')}>
               <BreakdownTable title="Por garagem"         icon={<Icons.Warehouse className="w-4 h-4 text-primary" />} draft={draft.byDepot}       active={active?.byDepot ?? null} />
               <BreakdownTable title="Por tipo de veículo" icon={<Icons.Bus className="w-4 h-4 text-primary" />}       draft={draft.byVehicleType} active={active?.byVehicleType ?? null} />
-              <BreakdownTable title="Por empresa"         icon={<Icons.Building2 className="w-4 h-4 text-primary" />} draft={draft.byBranch}      active={active?.byBranch ?? null} />
+              {!branchId && <BreakdownTable title="Por empresa" icon={<Icons.Building2 className="w-4 h-4 text-primary" />} draft={draft.byBranch} active={active?.byBranch ?? null} />}
             </div>
 
             {/* pending items — this plan only */}
@@ -396,7 +414,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
   )
 }
 
-function CardBody({ o, primary, reference }: { o: PlanOverview; primary?: boolean; reference?: PlanOverview | null }) {
+function CardBody({ o, primary, reference, filtered }: { o: PlanOverview; primary?: boolean; reference?: PlanOverview | null; filtered?: boolean }) {
   const s = o.summary
   const r = reference?.summary ?? null
   const g = (a: number | null | undefined, p: number | null | undefined, inverse?: boolean, points?: boolean) =>
@@ -408,7 +426,12 @@ function CardBody({ o, primary, reference }: { o: PlanOverview; primary?: boolea
         <p className={cn('font-bold text-4xl leading-none tracking-tight tabular-nums', primary ? 'text-primary' : 'text-foreground')}>
           {(s?.score ?? 0).toLocaleString('pt-BR')}
         </p>
-        <p className="text-sm text-muted-foreground mt-1.5">score do plano</p>
+        <p
+          className="text-sm text-muted-foreground mt-1.5"
+          title={filtered ? 'Calculado só com os carros da empresa — sem os critérios de participação entre empresas' : undefined}
+        >
+          {filtered ? 'score da empresa' : 'score do plano'}
+        </p>
       </div>
       <div className="grid grid-cols-2 gap-2 pt-1">
         <Stat label="Frota"        value={`${s?.fleetCount ?? 0} veíc.`}                                 goodness={g(r?.fleetCount, s?.fleetCount, true)} />
