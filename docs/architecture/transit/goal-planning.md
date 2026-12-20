@@ -87,7 +87,7 @@ A line's fleet in a band is `cycle ÷ headway`, rounded up. Interlining and bloc
 - **Fleet curve.** Per half hour, a line's vehicles on the road are the round trips started within the last cycle: Σ band rate × overlap minutes. In a band longer than the cycle this equals `cycle ÷ headway`. At a peak shorter than the cycle it counts the vehicles still out from the lower frequency before it.
   - Summing `cycle ÷ headway` per band overestimated the weekday plan at 215 vs 184 blocks. The window model gave 181.
   - The plan curve is the sum over lines, rounded. A line without a registered cycle uses its in-service vehicles.
-- **Empresas.** A band's fleet is split among empresas in proportion to their trips (`splitBandFleet`, largest remainder). With an empresa filter, the curve, the reference and the km count only those empresas. A shared line is always changed as a whole, with an alert about the other empresas.
+- **Empresas.** A band's fleet is split among empresas in proportion to their trips (`splitBandFleet`, largest remainder). With an empresa filter, the curve, the reference and the km count only those empresas. A shared line is always changed as a whole, with an alert about the other empresas. A line shared with an uncontrolled company (solver.md › Uncontrolled companies) is regenerated with its trips too and its part follows the same proportion, so it may get more or fewer cars: the line's card says it's shared and to check the split on the Gantt afterwards. Without a filter that company counts in the goal.
 - **Km.** A band's km is its round trips × the line's round-trip km. The round-trip km is `metrics.extensionKm` per direction, else the matrix distance of the primary route. The reference km is the plan's actual productive km.
 
 ### Levers

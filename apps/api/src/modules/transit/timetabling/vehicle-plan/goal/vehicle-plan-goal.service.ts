@@ -16,7 +16,8 @@ export interface GoalOptions {
   plan:     { id: string; description: string | null; status: string; dayTypeName: string }
   // branchIds: the empresas whose blocks run the line in this plan
   lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
-  branches: { id: string; name: string; abbr: string }[]
+  // isControlled off: planned together but run by others (ScopeOperator)
+  branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
 }
 
 export interface GoalAnalysis {
@@ -107,7 +108,7 @@ export class VehiclePlanGoalService {
         id: true, description: true, status: true,
         dayType: { select: { name: true } },
         lines:   { select: { lineId: true, line: { select: { code: true, name: true } } } },
-        scope:   { select: { operators: { select: { branchId: true, abbr: true, branch: { select: { name: true } } } } } },
+        scope:   { select: { operators: { select: { branchId: true, abbr: true, isControlled: true, branch: { select: { name: true } } } } } },
       },
     }), this.prisma.vehicleBlock.findMany({
       where:  { vehiclePlanId: planId, branchId: { not: null } },
@@ -129,7 +130,7 @@ export class VehiclePlanGoalService {
         .map(l => ({ lineId: l.lineId, code: l.line.code, name: l.line.name, branchIds: [...(branchesByLine.get(l.lineId) ?? [])] }))
         .sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true })),
       branches: plan.scope.operators
-        .map(o => ({ id: o.branchId, name: o.branch.name, abbr: o.abbr }))
+        .map(o => ({ id: o.branchId, name: o.branch.name, abbr: o.abbr, isControlled: o.isControlled }))
         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
     }
   }

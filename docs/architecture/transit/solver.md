@@ -147,7 +147,7 @@ A company that runs part of a shared line but isn't ours (`ScopeOperator.isContr
 - **Line tools**: "Recriar viagens" keeps their vehicles and places only the departures they don't run; Redistribuir leaves them out.
 - No share: the shares split the fleet of the controlled ones.
 
-Not covered yet: goal planning and the schedule generator still count them.
+Goal planning regenerates a shared line whole, theirs included, and only warns about it (goal-planning.md). The schedule generator still counts them.
 
 ## Score
 

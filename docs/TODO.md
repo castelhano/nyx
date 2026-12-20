@@ -21,7 +21,7 @@
 [ ] Planos (útil, férias, sábado, domingo): criar o carro dela com essas viagens, empresa e garagem da Integração — não precisa travar
 [ ] Operação diária: refazer os dias planejados já criados
 [ ] Revisar Demanda: conciliar e confirmar a Integração nos mesmos dias da VPAR e aplicar ao tipo de dia
-[ ] Não usar análise de metas e gerador de tabelas na 409 (ainda contam o carro dela)
+[ ] Planejar por meta: filtrar por VPAR e Rápido (sem filtro conta o carro dela) e, se gerar a 409, conferir a distribuição no Gantt; não usar o gerador de tabelas na 409
 
 ## Alto
 [ ] Relatorio linha (horarios corridos)

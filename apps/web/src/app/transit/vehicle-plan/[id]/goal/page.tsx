@@ -35,7 +35,7 @@ const FORM_ID = 'vehicle-plan-goal-form'
 interface GoalOptions {
   plan:     { id: string; description: string | null; status: string; dayTypeName: string }
   lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
-  branches: { id: string; name: string; abbr: string }[]
+  branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
 }
 
 interface GoalAnalysis {
@@ -223,6 +223,12 @@ export default function VehiclePlanGoalPage() {
 
   const branchAbbr = (key: string) =>
     key === GOAL_NO_BRANCH ? 'Sem empresa' : options?.branches.find(b => b.id === key)?.abbr ?? key.slice(0, 6)
+
+  // the uncontrolled companies with vehicles on the line: generating it remakes their trips too
+  const sharedWith = (lineId: string) => {
+    const ids = options?.lines.find(l => l.lineId === lineId)?.branchIds ?? []
+    return (options?.branches ?? []).filter(b => !b.isControlled && ids.includes(b.id)).map(b => b.abbr)
+  }
 
   async function analyze(e?: React.FormEvent) {
     e?.preventDefault()
@@ -460,6 +466,7 @@ export default function VehiclePlanGoalPage() {
             onComplete={completeGoal}
             onCut={setCut}
             branchAbbr={branchAbbr}
+            sharedWith={sharedWith}
             filteredBranches={analysis.goal.branchIds}
             goal={analysis.goal}
           />
@@ -764,7 +771,7 @@ function CurveTable({ evaluation }: { evaluation: GoalEvaluation }) {
 
 function LeverList({
   context, evaluation, levers, extraLines, excludedLines, substituteLines,
-  onAddLine, onToggleLine, onComplete, onCut, branchAbbr, filteredBranches, goal,
+  onAddLine, onToggleLine, onComplete, onCut, branchAbbr, sharedWith, filteredBranches, goal,
 }: {
   goal:             VehiclePlanGoal
   context:          GoalContext
@@ -778,6 +785,7 @@ function LeverList({
   onComplete:       () => void
   onCut:            (lineId: string, bandIndex: number, cut: number) => void
   branchAbbr:       (key: string) => string
+  sharedWith:       (lineId: string) => string[]
   filteredBranches: string[]
 }) {
   const shownIds = [...new Set([...levers.map(l => l.lineId), ...extraLines])]
@@ -833,6 +841,7 @@ function LeverList({
           onToggle={() => onToggleLine(line.lineId)}
           onCut={onCut}
           branchAbbr={branchAbbr}
+          sharedWith={sharedWith(line.lineId)}
           filteredBranches={filteredBranches}
           reduce={isReduceGoal(goal.kind)}
           maxChange={goal.maxCutPerBand}
@@ -842,7 +851,7 @@ function LeverList({
   )
 }
 
-function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut, branchAbbr, filteredBranches, reduce, maxChange }: {
+function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut, branchAbbr, sharedWith, filteredBranches, reduce, maxChange }: {
   // reduce goals take cars out of a band, increase goals add them (a lever's cut < 0)
   reduce:           boolean
   maxChange:        number | null
@@ -854,6 +863,8 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
   onToggle:         () => void
   onCut:            (lineId: string, bandIndex: number, cut: number) => void
   branchAbbr:       (key: string) => string
+  // uncontrolled companies that run part of the line
+  sharedWith:       string[]
   filteredBranches: string[]
 }) {
   const [showAll, setShowAll]     = useState(false)
@@ -887,6 +898,7 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
         {collapsed && <span className="text-xs text-muted-foreground">{adjusted} {adjusted === 1 ? 'faixa ajustada' : 'faixas ajustadas'}</span>}
         {excluded && <Badge label="Desconsiderada" color="muted" />}
         {substitute && !excluded && <Badge label="Substituta" color="info" />}
+        {sharedWith.length > 0 && <Badge label={`Linha compartilhada · ${sharedWith.join(', ')}`} color="info" />}
         {line.alerts.map(a => (
           <span key={a} title={LINE_ALERT[a]} className="inline-flex items-center gap-1 text-xs text-yellow-700 dark:text-yellow-300">
             <Icons.AlertTriangle className="w-3.5 h-3.5" />{LINE_ALERT[a].split(':')[0]}
@@ -898,6 +910,11 @@ function LineCard({ line, levers, details, excluded, substitute, onToggle, onCut
           </button>
         )}
       </div>
+      {!collapsed && sharedWith.length > 0 && (
+        <p className="px-4 py-2 text-xs text-muted-foreground border-b border-border">
+          As viagens de {sharedWith.join(', ')} também serão refeitas. Após gerar, confira no Gantt a distribuição dos carros entre as empresas.
+        </p>
+      )}
       {!collapsed && <table className="w-full text-sm tabular-nums">
         <thead>
           <tr className="text-xs text-muted-foreground">
