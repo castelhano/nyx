@@ -18,6 +18,8 @@ interface OsoLine {
   // special plans (Férias, Especial): the line, or a variant printed on its sheet, runs on an
   // OSO of the plan's own day type instead of the base's
   isSpecial: boolean
+  // the OSO pinned to the line in this plan — names the file when the line is exported alone
+  approvalRef: string | null
 }
 
 interface LineGroup {
@@ -113,7 +115,9 @@ export function ExportOsoModal({ planId, dayType, onClose }: Props) {
       }
       const blob = await res.blob()
       const url  = URL.createObjectURL(blob)
-      const a    = Object.assign(document.createElement('a'), { href: url, download: `oso.${format}` })
+      const only = selected.size === 1 ? lines.find(l => selected.has(l.id)) : undefined
+      const name = only ? (only.approvalRef ?? only.code) : 'oso'
+      const a    = Object.assign(document.createElement('a'), { href: url, download: `${name}.${format}` })
       document.body.appendChild(a)
       a.click()
       a.remove()

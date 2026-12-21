@@ -35,7 +35,7 @@ export function computeOsoObservations(assembled: OsoAssembled): OsoObservations
   }
   for (const member of assembled.family) {
     const variant = variantOf.get(member.code)
-    if (variant !== undefined) lines.push({ legendText: member.code, variant })
+    if (variant !== undefined) lines.push({ legendText: `${member.code} - ${member.name}`, variant })
   }
 
   for (const carro of assembled.carros) {

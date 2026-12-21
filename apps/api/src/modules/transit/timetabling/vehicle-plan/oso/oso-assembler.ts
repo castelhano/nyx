@@ -98,6 +98,7 @@ export interface OsoCarro {
 export interface OsoLineFamilyMember {
   id:   string
   code: string
+  name: string
 }
 
 export interface OsoAssembled {
@@ -118,22 +119,24 @@ export async function resolveLineFamily(prisma: PrismaService, lineId: string): 
 
   const line = await db.transitLine.findUniqueOrThrow({
     where:  { id: lineId },
-    select: { id: true, code: true, parentLineId: true },
+    select: { id: true, code: true, name: true, parentLineId: true },
   })
   const rootId = line.parentLineId ?? line.id
 
   const [root, children] = await Promise.all([
     rootId === line.id
-      ? Promise.resolve({ id: line.id, code: line.code })
-      : db.transitLine.findUniqueOrThrow({ where: { id: rootId }, select: { id: true, code: true } }),
-    db.transitLine.findMany({ where: { parentLineId: rootId }, select: { id: true, code: true } }),
+      ? Promise.resolve({ id: line.id, code: line.code, name: line.name })
+      : db.transitLine.findUniqueOrThrow({ where: { id: rootId }, select: { id: true, code: true, name: true } }),
+    db.transitLine.findMany({ where: { parentLineId: rootId }, select: { id: true, code: true, name: true } }),
   ])
 
   return [root, ...children.filter((c: OsoLineFamilyMember) => c.id !== root.id)]
 }
 
 // tags what isn't the base line and places it on the sheet — a variant whose trip leaves from
-// the base line's terminal of the opposite direction prints on that side
+// the base line's terminal of the opposite direction prints on that side, and so does one that
+// leaves from neither terminal but ends where its own direction leaves from: that's the way back
+// (A22C's Ambev -> Sucuri ends at the A22B's ida terminal, so it reads in the volta column)
 // the variant's code when every family trip of the carro runs that one child line (A06 carros
 // operating solely as A06B) — undefined for a base-line or mixed carro. Needs markVariantTrips'
 // childLineCode already set on the trips.
@@ -163,10 +166,13 @@ async function markVariantTrips(db: any, carros: OsoCarro[], family: OsoLineFami
     if (exclusiveVariantCode(carro.events)) continue
     for (const e of carro.events) {
       if (e.kind !== 'trip' || e.childLineCode === undefined) continue
+      if (e.direction === 'CIRCULAR') continue
       const opposite: OsoDirection = e.direction === 'OUTBOUND' ? 'INBOUND' : 'OUTBOUND'
-      if (e.direction !== 'CIRCULAR' && baseOrigin.get(e.direction) !== e.originLocalityId && baseOrigin.get(opposite) === e.originLocalityId) {
-        e.sheetDirection = opposite
-      }
+      const own      = baseOrigin.get(e.direction)
+      const other    = baseOrigin.get(opposite)
+      const leavesOpposite = own !== e.originLocalityId && other === e.originLocalityId
+      const returnsHome    = own !== e.originLocalityId && other !== e.originLocalityId && own === e.destinationLocalityId
+      if (leavesOpposite || returnsHome) e.sheetDirection = opposite
     }
   }
 

@@ -11,7 +11,7 @@ const carro = (blockId: string, events: OsoTripEvent[]): OsoCarro => ({
 })
 const assembled = (carros: OsoCarro[], baseLineId = 'base'): OsoAssembled => ({
   vehiclePlanId: 'p', scopeId: 's', baseLineId, carros,
-  family: [{ id: 'base', code: '206' }, { id: 'child', code: '206B' }],
+  family: [{ id: 'base', code: '206', name: 'Base' }, { id: 'child', code: '206B', name: 'Child' }],
 })
 
 describe('buildFrequencyPanels', () => {
