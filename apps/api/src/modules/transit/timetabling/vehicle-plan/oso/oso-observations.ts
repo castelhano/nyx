@@ -35,7 +35,8 @@ export function computeOsoObservations(assembled: OsoAssembled): OsoObservations
   }
   for (const member of assembled.family) {
     const variant = variantOf.get(member.code)
-    if (variant !== undefined) lines.push({ legendText: `${member.code} - ${member.name}`, variant })
+    // the sheet's own legends print in uppercase; a user's marking keeps the text as typed
+    if (variant !== undefined) lines.push({ legendText: `${member.code} - ${member.name}`.toUpperCase(), variant })
   }
 
   for (const carro of assembled.carros) {
