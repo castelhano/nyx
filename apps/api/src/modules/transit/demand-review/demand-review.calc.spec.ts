@@ -65,6 +65,37 @@ describe('reconcile', () => {
     expect(r.counts.find(c => c.direction === 'OUTBOUND')?.n).toBe(1)
   })
 
+  describe('turning point: the last stretch of an outbound trip counts on the inbound', () => {
+    // boardings of a vehicle on an outbound of `minutes` followed by `next`, by direction
+    const split = (minutes: number, times: number[], next: Partial<CalcTrip> = {}) => {
+      const r = reconcile('2026-12-17', times.map((t, i) => val(String(i), t)), [
+        trip({ id: 'out', start: 600, end: 600 + minutes }),
+        trip({ id: 'next', start: 601 + minutes, end: 660 + minutes, direction: 'INBOUND', ...next }),
+      ])
+      return [r.trips.find(t => t.id === 'out')?.boardings, r.trips.find(t => t.id === 'next')?.boardings]
+    }
+
+    it('takes 10 % of the trip, from 1 to 5 minutes', () => {
+      expect(split(8,   [606, 607, 608])).toEqual([1, 2])          // 1 min
+      expect(split(30,  [626, 627, 630])).toEqual([1, 2])          // 3 min
+      expect(split(100, [694, 695, 700])).toEqual([1, 2])          // capped at 5 min
+    })
+
+    it('only when the vehicle turns back on the same line soon after', () => {
+      expect(split(30, [630], { line: '721' })).toEqual([1, 0])
+      expect(split(30, [630], { direction: 'OUTBOUND' })).toEqual([1, 0])
+      expect(split(30, [630], { start: 651, end: 700 })).toEqual([1, 0])
+    })
+
+    it('leaves the end of an inbound trip alone', () => {
+      const r = reconcile('2026-12-17', [val('1', 630)], [
+        trip({ id: 'in',  start: 600, end: 630, direction: 'INBOUND' }),
+        trip({ id: 'out', start: 631, end: 660 }),
+      ])
+      expect(r.trips.find(t => t.id === 'in')?.boardings).toBe(1)
+    })
+  })
+
   it('a boarding after midnight on a trip of D counts in D, hour 0; one on a trip of D-1 belongs to D-1', () => {
     const r = reconcile('2026-12-17', [val('1', 1450), val('2', 30)], [
       trip({ id: 'late', start: 1420, end: 1480 }),

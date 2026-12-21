@@ -68,6 +68,7 @@ Times are minutes from midnight of D. Parameters are constants at the top of `de
 | Stage | Rule | Result |
 |---|---|---|
 | **A** | Boarding inside a **done** trip of its vehicle (overlapping windows: the trip started last) | Automatic. Different Prodata line → counted as *linha divergente* |
+| **A, turning point** | In A, in the last stretch of an **outbound** trip (10 % of its duration, 1 to 5 min), when the vehicle's next trip is the same line's inbound leaving within 20 min; not on a cut trip | Counts on that inbound trip: Cittati often ends the outbound only as the inbound leaves, so the return's passengers fall inside the outbound |
 | **B** | Not in A; within 20 min before / after a done trip of its vehicle; the trip whose **start** is closest wins (a terminal boarding goes to the trip leaving, not the one arriving) | Automatic |
 | **Sem GPS** | Not in A/B; the boarding's line has no Cittati trip at all (F01, 032, 033, 034) | Automatic: Prodata line + validator direction, flagged `noGps` |
 | **Carro trocado** | See below | Suggestion, pre-marked |

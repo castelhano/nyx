@@ -104,6 +104,12 @@ export interface DemandReviewResult {
 
 export const TOLERANCE_BEFORE   = 20    // stage B: before the GPS departure (terminal boarding)
 export const TOLERANCE_AFTER    = 20    // stage B: after the recorded arrival
+// turning point: whoever boards in the last stretch of an outbound trip is already travelling back
+// (Cittati often ends the outbound only as the inbound leaves). The stretch is a share of the trip,
+// so a short feeder and a long line are both covered
+export const TURN_SHARE         = 0.1
+export const TURN_MIN           = 1     // minutes
+export const TURN_MAX           = 5
 export const SUGGEST_RADIUS     = 30    // stage C: candidate trips this close to the window
 export const SUGGEST_SHORT      = 15
 export const MIN_CONFIDENCE     = 50
@@ -152,7 +158,7 @@ export function reconcile(day: string, validations: CalcValidation[], trips: Cal
 
   for (const v of validations) {
     const done   = (byVehicle.get(v.vehicle) ?? []).filter(t => t.done)
-    const inside = matchInside(v.t, done)
+    const inside = turning(v.t, matchInside(v.t, done), done)
     const trip   = inside ?? matchTolerance(v.t, done)
 
     if (trip) {
@@ -240,6 +246,17 @@ function matchInside(t: number, trips: Ready[]): Ready | null {
   let best: Ready | null = null
   for (const trip of trips) if (t >= trip.win.from && t <= trip.win.to && (!best || trip.win.from > best.win.from)) best = trip
   return best
+}
+
+// a boarding in the last stretch of an outbound trip goes to the vehicle's next trip, when that is
+// the same line's inbound leaving soon after; a trip cut short doesn't reach the turning point
+function turning(t: number, trip: Ready | null, trips: Ready[]): Ready | null {
+  if (!trip || trip.direction !== 'OUTBOUND' || trip.end == null || trip.cut) return trip
+  const stretch = Math.min(TURN_MAX, Math.max(TURN_MIN, Math.round((trip.win.to - trip.win.from) * TURN_SHARE)))
+  if (t < trip.win.to - stretch) return trip
+  const next = trips.find(n => n.win.from > trip.win.from)   // sorted by start
+  const turns = next && next.line === trip.line && next.direction === 'INBOUND' && next.win.from <= trip.win.to + TOLERANCE_BEFORE
+  return turns ? next : trip
 }
 
 // stage B: within the tolerance; the trip whose start is closest wins, so a boarding at the
