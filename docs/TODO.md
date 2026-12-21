@@ -13,19 +13,8 @@
 > Conferir possivel divergência em frota resumo plano x dop
 
 
-## Prod — 409 compartilhada com a Integração
-[ ] Publicar a versão e rodar a migração (`prisma migrate deploy`)
-[ ] Criar empresa e filial da Integração
-[ ] Escopo: adicionar como operador, sigla IT, "Controlada" desligada, sem participação
-[ ] Linha 409: incluir nas empresas operadoras (junto com a VPAR)
-[ ] Garagem da Integração: operadora só ela, com os tempos até Praeiro e Correios 13
-[ ] OSO da 409: incluir as partidas dela (útil 31; sábado e domingo conferir)
-[ ] Planos (útil, férias, sábado, domingo): criar o carro dela com essas viagens, empresa e garagem da Integração — não precisa travar
-[ ] Operação diária: refazer os dias planejados já criados
-[ ] Revisar Demanda: conciliar e confirmar a Integração nos mesmos dias da VPAR e aplicar ao tipo de dia
-[ ] Planejar por meta: filtrar por VPAR e Rápido (sem filtro conta o carro dela) e, se gerar a 409, conferir a distribuição no Gantt; não usar o gerador de tabelas na 409
-
 ## Alto
+[ ] Ao editar feriado, alt+g parece nao estar ativo para gravar (confirmar)
 [ ] Relatorio linha (horarios corridos)
 [ ] Edição da escala diária
 
