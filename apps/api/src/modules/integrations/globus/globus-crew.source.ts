@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import type { ContractType } from '@prisma/client'
 import { GlobusDbService } from './globus-db.service'
-import type { CrewSource, SourceCrewRecord } from '../../transit/crew/crew-sync/crew-sync.source'
+import type { CrewSource, SourceBoardRow, SourceCrewRecord } from '../../transit/crew/crew-sync/crew-sync.source'
 import { maskCpf, normalizeName } from '../../transit/crew/crew-sync/crew-sync.normalize'
 
 // Globus's staff register as a crew source. Tables and rules: docs/integrations/globus/employees.md;
@@ -51,6 +51,27 @@ left join globus45.flp_documentos cpf on cpf.codintfunc = f.codintfunc and cpf.t
 left join globus45.t_esc_paramfunc p on p.cod_func = f.codintfunc
 where f.codigoempresa in (${companies.join(', ')})`
 
+interface BoardRow { EMPRESA: number; CHAPA: string; NOME: string; TURNO: string | null; FOLGA: number | null }
+
+// The active crew with the day-off code in force on :day: T_ESC_SEQUENCIAFOLGAFUNC is dated and
+// holds changes scheduled ahead, so the latest row is not always the current one
+const BOARD_SQL = (companies: number[]) => `
+select f.codigoempresa empresa, f.chapafunc chapa, trim(nvl(f.nomecompletofunc, f.nomefunc)) nome,
+       case when p.flg_turno1 = 'S' then '1P' when p.flg_turno2 = 'S' then '2P'
+            when p.flg_turno3 = 'S' then '3P' when p.flg_turno4 = 'S' then '4P' end turno,
+       (select max(s.cod_seq_folga) keep (dense_rank last order by s.dtseqflgfunc)
+        from globus45.t_esc_sequenciafolgafunc s
+        where s.codintfunc = f.codintfunc and s.dtseqflgfunc <= to_date(:day, 'YYYY-MM-DD')) folga
+from globus45.flp_funcionarios f
+join globus45.flp_historicosalarial h
+       on h.codintfunc = f.codintfunc and h.statushistsal = 'N'
+      and h.dthistsal = (select max(z.dthistsal) from globus45.flp_historicosalarial z
+                         where z.codintfunc = f.codintfunc and z.statushistsal = 'N' and z.dthistsal <= to_date(:day, 'YYYY-MM-DD'))
+left join globus45.t_esc_paramfunc p on p.cod_func = f.codintfunc
+where f.codigoempresa in (${companies.join(', ')}) and f.situacaofunc = 'A'
+  and h.codfuncao in (${Object.keys(FUNCTION_JOB_TITLE).join(', ')})
+order by nome`
+
 @Injectable()
 export class GlobusCrewSource implements CrewSource {
   readonly key = 'GLOBUS'
@@ -60,18 +81,32 @@ export class GlobusCrewSource implements CrewSource {
   constructor(private readonly db: GlobusDbService) {}
 
   async fetch(branchNames: string[]): Promise<SourceCrewRecord[]> {
-    const companies = Object.entries(COMPANY_BRANCH).filter(([, b]) => branchNames.includes(b)).map(([c]) => Number(c))
+    const companies = companiesOf(branchNames)
     if (!companies.length) return []
     const rows = await this.db.query<Row>(SQL(companies))
     return rows.map(toRecord)
   }
+
+  async board(branchNames: string[], day: string): Promise<SourceBoardRow[]> {
+    const companies = companiesOf(branchNames)
+    if (!companies.length) return []
+    const rows = await this.db.query<BoardRow>(BOARD_SQL(companies), { day })
+    return rows.map(r => ({
+      code: codeOf(r.CHAPA), branchName: COMPANY_BRANCH[r.EMPRESA], fullName: r.NOME, shiftCode: r.TURNO, restCode: r.FOLGA,
+    }))
+  }
 }
+
+const companiesOf = (branchNames: string[]) =>
+  Object.entries(COMPANY_BRANCH).filter(([, b]) => branchNames.includes(b)).map(([c]) => Number(c))
+
+const codeOf = (chapa: string) => chapa.replace(/^0+/, '')
 
 function toRecord(r: Row): SourceCrewRecord {
   const shiftIndex = [r.T1, r.T2, r.T3].findIndex(f => f === 'S')
   const status = STATUS[r.SITUACAO]
   return {
-    code:              r.CHAPA.replace(/^0+/, ''),
+    code:              codeOf(r.CHAPA),
     branchName:        COMPANY_BRANCH[r.EMPRESA],
     taxId:             maskCpf(r.CPF),
     fullName:          normalizeName(r.NOME || r.NOME_CURTO || ''),

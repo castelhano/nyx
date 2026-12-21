@@ -102,7 +102,7 @@ Globus's crew scheduling keeps one row per employee in `T_ESC_PARAMFUNC` (`COD_F
 
 - 358 / 393 nyx crew members have the same shift in both; 34 differ (mostly nyx `1P` where Globus says `2P`) and 1 has no `T_ESC_PARAMFUNC` row. **Globus is the reference for now** (decided 2026-12-03); the sync applies it after the user confirms.
 - Not usable: `FLG_ATIVO` (always `S`, even for terminated), `COD_INTTURNO`, `HOR_ENTRADA` / `HOR_SAIDA` (nearly always empty or `00:00`).
-- Day-off sequence: `T_ESC_SEQUENCIAFOLGAFUNC` (`CODINTFUNC`, `COD_SEQ_FOLGA`, `DTSEQFLGFUNC`) → `T_ESC_SEQUENCIAFOLGA`. In use (372 rows in the last 12 months). Would map to `restPatternId` / `restOffset`; not mapped yet.
+- Day-off sequence: `T_ESC_SEQUENCIAFOLGAFUNC` (`CODINTFUNC`, `COD_SEQ_FOLGA`, `DTSEQFLGFUNC`) → `T_ESC_SEQUENCIAFOLGA`. In use (372 rows in the last 12 months). Codes in [the table's page](schema/tables/GLOBUS45.T_ESC_SEQUENCIAFOLGAFUNC.md). No direct link to nyx's `restPatternId` / `restOffset`: only shown, in the sync's [current board](employee-sync.md#current-board-quadro-atual).
 
 ---
 

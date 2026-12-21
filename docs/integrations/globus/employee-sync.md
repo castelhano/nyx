@@ -128,6 +128,17 @@ Normalization applies **only to new records**, on creation. Existing records are
 
 ---
 
+## Current board ("Quadro atual")
+
+A button on the modal's first step downloads `quadro-globus-<date>.xlsx`: one tab per branch checked (`RC`, `VP`), columns Matrícula, Nome, Período, Folga. It is Globus's own picture, shown as it is there: nothing is compared, mapped or stored, and people not yet in nyx are included.
+
+- **Who:** `SITUACAOFUNC = 'A'` with a crew function (`240`). People on leave are out.
+- **Folga:** the day-off code (`COD_SEQ_FOLGA`) in force today; changes scheduled ahead are not shown. The codes are in [T_ESC_SEQUENCIAFOLGAFUNC](schema/tables/GLOBUS45.T_ESC_SEQUENCIAFOLGAFUNC.md). They have no direct link to nyx's rest patterns (user, 2026-12-21).
+- **Período:** `1P`–`4P` from the shift flags; empty when none is set.
+- The button shows only for sources that implement `CrewSource.board`. It needs `read` on `CrewMember` and the branches in the user's reach.
+
+---
+
 ## Running it
 
 The API reaches Globus over the Oracle connection described in [access.md](access.md#running-in-the-api), which also lists what the server needs.

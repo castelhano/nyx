@@ -87,6 +87,8 @@ export interface CrewSyncSourceInfo {
   label:    string
   // the branches the source covers that the user can reach
   branches: { id: string; name: string }[]
+  // it can export its current crew board ("Quadro atual")
+  hasBoard: boolean
 }
 
 export interface CrewSyncResult {
@@ -98,10 +100,14 @@ export interface CrewSyncResult {
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
-export const crewSyncPreviewSchema = z.object({
+export const crewSyncBoardSchema = z.object({
   source:    z.string().min(1),
   branchIds: z.array(z.uuid()).min(1),
-  scopes:    z.array(z.enum(CREW_SYNC_SCOPES)).min(1),
+})
+export type CrewSyncBoardDto = z.infer<typeof crewSyncBoardSchema>
+
+export const crewSyncPreviewSchema = crewSyncBoardSchema.extend({
+  scopes: z.array(z.enum(CREW_SYNC_SCOPES)).min(1),
 })
 export type CrewSyncPreviewDto = z.infer<typeof crewSyncPreviewSchema>
 

@@ -25,12 +25,25 @@ export interface SourceCrewRecord {
   shiftCode:         string | null
 }
 
+// One active crew member on the source's board, in the source's own terms: these are shown as they
+// are, never mapped to nyx
+export interface SourceBoardRow {
+  code:       string
+  branchName: string
+  fullName:   string
+  shiftCode:  string | null
+  // the day-off code in force on the day asked
+  restCode:   number | null
+}
+
 export interface CrewSource {
   key:         string
   label:       string
   // the nyx branches (Branch.name) it covers
   branchNames: string[]
   fetch(branchNames: string[]): Promise<SourceCrewRecord[]>
+  // the active crew on `day` (YYYY-MM-DD), by name — only the sources that can export it
+  board?(branchNames: string[], day: string): Promise<SourceBoardRow[]>
 }
 
 // Nest token for the registered sources (CrewSource[])

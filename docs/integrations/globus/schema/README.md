@@ -47,7 +47,7 @@ All Globus tables live in the schema **`GLOBUS45`** (6,921 tables, 2026-12-03). 
 | Staff | `FLP_CONDICAO`, `FLP_MOTIVODESLIG` | Leave reasons; termination reasons | — | `found` |
 | Staff | `FLP_FERIAS` | Vacations: `GOZOINIFER`…`GOZOFINFER`, valid if `STATUSFERIAS = 'N'` | `CrewOccurrence` | `found` |
 | Staff | `T_ESC_TURNO` | Shift names per company (`1P MANHA`…) | `CrewShift` | `found` |
-| Staff | `T_ESC_SEQUENCIAFOLGAFUNC` | Day-off sequence per employee, dated | `restPattern` / `restOffset` | `found` |
+| Staff | [T_ESC_SEQUENCIAFOLGAFUNC](tables/GLOBUS45.T_ESC_SEQUENCIAFOLGAFUNC.md) | Day-off sequence per employee, dated | — (shown, not mapped) | `partial` |
 | Staff | `T_ESC_AFASTAMENTO`, `T_ESC_TIPOAFASTAMENTO` | Scheduling-side absences, with substitute | `CrewOccurrence` | `found` |
 
 ---

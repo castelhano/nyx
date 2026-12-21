@@ -1,11 +1,12 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common'
 import type { CrewRole, EmployeeStatus, Prisma } from '@prisma/client'
-import type { CrewSyncApplyDto, CrewSyncPreview, CrewSyncPreviewDto, CrewSyncResult, CrewSyncSourceInfo } from '@nyx/schemas'
+import type { CrewSyncApplyDto, CrewSyncBoardDto, CrewSyncPreview, CrewSyncPreviewDto, CrewSyncResult, CrewSyncSourceInfo } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { addDays, dayOf, localToday, toDbDate, type Day } from '../../timetabling/plan-validity'
 import { assertNoConflict, assertSingleActive, closeOpenContract } from '../../../hr/contract/contract.rules'
 import { CrewMemberShiftService } from '../crew-member/crew-member-shift.service'
+import { renderCrewBoard } from './crew-board.renderer'
 import { br, crewSyncDiff, type DiffEntry, type NyxCrew } from './crew-sync.diff'
 import { preferredNameOf } from './crew-sync.normalize'
 import { CREW_SOURCES, type CrewSource, type SourceCrewRecord } from './crew-sync.source'
@@ -35,9 +36,18 @@ export class CrewSyncService {
         orderBy: { name: 'asc' },
         select:  { id: true, name: true },
       })
-      out.push({ key: s.key, label: s.label, branches })
+      out.push({ key: s.key, label: s.label, branches, hasBoard: !!s.board })
     }
     return out
+  }
+
+  // the source's active crew as it is there today, whether or not in nyx
+  async board(dto: CrewSyncBoardDto) {
+    const { source, branches } = await this.resolve(dto)
+    if (!source.board) throw new BadRequestException('A fonte não exporta o quadro')
+    const names = branches.map(b => b.name)
+    const day = localToday()
+    return { workbook: renderCrewBoard(names, await source.board(names, day)), filename: `quadro-${source.key.toLowerCase()}-${day}.xlsx` }
   }
 
   async preview(dto: CrewSyncPreviewDto): Promise<CrewSyncPreview> {
@@ -93,11 +103,16 @@ export class CrewSyncService {
 
   // ── reading ──
 
-  private async compare(dto: CrewSyncPreviewDto) {
+  private async resolve(dto: CrewSyncBoardDto) {
     const source = this.sources.find(s => s.key === dto.source)
     if (!source) throw new BadRequestException('Fonte desconhecida')
-    const branches = await this.prisma.branch.findMany({ where: { id: { in: dto.branchIds }, name: { in: source.branchNames } }, select: { id: true, name: true } })
+    const branches = await this.prisma.branch.findMany({ where: { id: { in: dto.branchIds }, name: { in: source.branchNames } }, orderBy: { name: 'asc' }, select: { id: true, name: true } })
     if (branches.length !== dto.branchIds.length) throw new BadRequestException('Filial fora da fonte')
+    return { source, branches }
+  }
+
+  private async compare(dto: CrewSyncPreviewDto) {
+    const { source, branches } = await this.resolve(dto)
 
     const [records, nyx, shiftLinks, jobTitles, employees] = await Promise.all([
       source.fetch(branches.map(b => b.name)),

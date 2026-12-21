@@ -107,6 +107,24 @@ export function CrewSyncModal({ onClose, onApplied }: Props) {
     }
   }
 
+  // the source's current crew as a workbook, one tab per branch checked
+  async function downloadBoard() {
+    if (!current?.hasBoard || !branchIds.length) return
+    setBusy('Gerando o quadro atual')
+    setError(null)
+    try {
+      const res = await apiFetch(`${BASE}/board`, { method: 'POST', body: JSON.stringify({ source, branchIds }) })
+      if (!res.ok) throw new Error(extractError(await res.json().catch(() => ({}))))
+      const url = URL.createObjectURL(await res.blob())
+      Object.assign(document.createElement('a'), { href: url, download: `quadro-${source.toLowerCase()}-${localToday()}.xlsx` }).click()
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function apply() {
     if (!preview || !selected.length || !validDates) return
     setBusy('Aplicando')
@@ -331,6 +349,13 @@ export function CrewSyncModal({ onClose, onApplied }: Props) {
         </div>
 
         <footer className="flex items-center gap-3 px-6 py-3 border-t border-border">
+          {step === 'source' && current?.hasBoard && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void downloadBoard()} disabled={!!busy || !branchIds.length}
+              title={`Baixar os operadores ativos no ${current.label}, com período e folga de hoje`}>
+              <Icons.Download className="w-4 h-4" />
+              Quadro atual
+            </Button>
+          )}
           {step === 'review' && shiftBranches.length > 0 && (
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="text-muted-foreground">Turno a partir de</span>

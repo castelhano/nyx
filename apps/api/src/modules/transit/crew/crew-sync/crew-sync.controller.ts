@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Post, Req, Res, UseGuards } from '@nestjs/common'
+import type { Response } from 'express'
 import type { z } from 'zod'
-import { crewSyncApplySchema, crewSyncPreviewSchema, type CrewSyncPreview, type CrewSyncResult, type CrewSyncSourceInfo } from '@nyx/schemas'
+import { crewSyncApplySchema, crewSyncBoardSchema, crewSyncPreviewSchema, type CrewSyncPreview, type CrewSyncResult, type CrewSyncSourceInfo } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
 import { JwtAuthGuard } from '../../../../auth/policies.guard'
 import { CaslAbilityFactory } from '../../../../auth/casl.factory'
@@ -20,6 +21,18 @@ export class CrewSyncController {
   async sources(@Req() req: { user: AuthUser }): Promise<CrewSyncSourceInfo[]> {
     await this.assert(req.user, [], ['read'])
     return this.sync.listSources(req.user)
+  }
+
+  // "Quadro atual": the source's active crew, as a workbook
+  @Post('board')
+  @HttpCode(200)
+  async board(@Req() req: { user: AuthUser }, @Body() body: unknown, @Res() res: Response) {
+    const dto = parse(crewSyncBoardSchema, body)
+    await this.assert(req.user, dto.branchIds, ['read'])
+    const { workbook, filename } = await this.sync.board(dto)
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+    res.send(Buffer.from(await workbook.xlsx.writeBuffer()))
   }
 
   @Post('preview')
