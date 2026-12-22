@@ -77,6 +77,9 @@ export class KeywatchCore {
   // ── Estado público ────────────────────────────────────────────────────────
   handlers:     HandlerMap = {}
   pressed:      string[]   = []
+  // the key each physical key (ev.code) put in `pressed` on keydown — its keyup may report another
+  // ev.key (shift released first: ':' goes down, ';' comes up), which would leave the key stuck
+  private _keyByCode = new Map<string, string>()
   contexts:     Record<string, string> = { all: 'Atalhos Globais', default: 'Atalhos Base' }
   contextPool:  string[]   = []
   locked        = false
@@ -154,6 +157,7 @@ export class KeywatchCore {
     if (ev.type === 'keydown') {
       const key = this._eventKey(ev)
       if (ev.key && !this.pressed.includes(key)) this.pressed.push(key)
+      if (ev.key && ev.code) this._keyByCode.set(ev.code, key)
 
       // Modifier hint
       if (this.checkInputHint && this.setupModifierHint) {
@@ -524,6 +528,13 @@ export class KeywatchCore {
   }
 
   private _removeKeyFromPressed(ev: KeyboardEvent): void {
+    const recorded = ev.code ? this._keyByCode.get(ev.code) : undefined
+    if (recorded !== undefined) {
+      this._keyByCode.delete(ev.code)
+      const i = this.pressed.indexOf(recorded)
+      if (i > -1) this.pressed.splice(i, 1)
+      return
+    }
     let key   = this._eventKey(ev)
     let index = this.pressed.indexOf(key)
     if (index === -1) {
