@@ -27,6 +27,12 @@ export interface GtfsBlockTrip {
   departureMinutes: number
   arrivalMinutes:   number
   bundleId?:        string | null
+  // the 'turnback' mode reads these; a trip without them is never linked to the next
+  lineFamilyId?:     string
+  fromLocalityId?:   string
+  toLocalityId?:     string
+  // the vehicle can't stand where the trip ends (allowsVehicleStand off): it goes back on its line
+  endsAtTurnback?:   boolean
 }
 
 export interface GtfsService {
@@ -112,20 +118,48 @@ function routesTable(input: GtfsFeedInput, usedLines: Map<string, GtfsRoute['lin
   return { fields: ['route_id', 'agency_id', 'route_short_name', 'route_long_name', 'route_type', 'route_color'], rows }
 }
 
+// a turnback longer than this isn't a plain way back: the trips stay apart
+export const GTFS_TURNBACK_MAX_MINUTES = 10
+
 // A trip group is a block of its own: two groups on one vehicle don't tie together what runs
-// between them. A group of a single trip has nothing to link. `trips` in departure order.
-function tripBlockIds(mode: GtfsBlockIdMode, blockId: string, trips: GtfsBlockTrip[]): (string | undefined)[] {
+// between them. 'turnback' also ties a trip to the next one where the vehicle can't stand, so
+// Goal doesn't swap the way back for another line's. A block of a single trip has nothing to
+// link. `trips` in departure order.
+function tripBlockIds(mode: GtfsBlockIdMode, blockId: string, trips: GtfsBlockTrip[], onLongTurnback: (prev: GtfsBlockTrip, next: GtfsBlockTrip) => void): (string | undefined)[] {
   if (mode === 'none') return trips.map(() => undefined)
   if (mode === 'all')  return trips.map(() => blockId)
 
-  const sizes = new Map<string, number>()
-  for (const { bundleId } of trips) {
-    if (bundleId) sizes.set(bundleId, (sizes.get(bundleId) ?? 0) + 1)
+  const root = trips.map((_, i) => i)
+  const find = (i: number): number => root[i] === i ? i : (root[i] = find(root[i]))
+  const join = (a: number, b: number) => { root[find(b)] = find(a) }
+
+  const firstOfGroup = new Map<string, number>()
+  trips.forEach(({ bundleId }, i) => {
+    if (!bundleId) return
+    if (firstOfGroup.has(bundleId)) join(firstOfGroup.get(bundleId)!, i)
+    else firstOfGroup.set(bundleId, i)
+  })
+
+  if (mode === 'turnback') {
+    trips.slice(1).forEach((next, i) => {
+      const prev = trips[i]
+      if (!prev.endsAtTurnback || prev.toLocalityId !== next.fromLocalityId || prev.lineFamilyId !== next.lineFamilyId) return
+      if (next.departureMinutes - prev.arrivalMinutes > GTFS_TURNBACK_MAX_MINUTES) {
+        if (find(i) !== find(i + 1)) onLongTurnback(prev, next)
+        return
+      }
+      join(i, i + 1)
+    })
   }
-  const groups = [...sizes].filter(([, size]) => size > 1).map(([bundleId]) => bundleId)
-  return trips.map(t => {
-    const group = groups.indexOf(t.bundleId ?? '')
-    return group === -1 ? undefined : `${blockId}_${group + 1}`
+
+  const sizes = new Map<number, number>()
+  trips.forEach((_, i) => sizes.set(find(i), (sizes.get(find(i)) ?? 0) + 1))
+  const numbers = new Map<number, number>()
+  return trips.map((_, i) => {
+    const r = find(i)
+    if (sizes.get(r)! < 2) return undefined
+    if (!numbers.has(r)) numbers.set(r, numbers.size + 1)
+    return `${blockId}_${numbers.get(r)}`
   })
 }
 
@@ -177,7 +211,10 @@ export function buildGtfsFeed(input: GtfsFeedInput): GtfsFeed {
     for (const block of service.blocks) {
       // departure order, not BlockTrip.sequence: a trip moved between blocks goes to the end of it
       const ordered  = [...block.trips].sort((a, b) => a.departureMinutes - b.departureMinutes)
-      const blockIds = tripBlockIds(input.blockIdMode, `${service.dayType.code}_${block.blockNumber}`, ordered)
+      const blockIds = tripBlockIds(input.blockIdMode, `${service.dayType.code}_${block.blockNumber}`, ordered, (prev, next) => {
+        report.warnings.push(`Bloco ${block.blockNumber} (${service.dayType.name}): linha ${input.routes.get(prev.routeId)?.line.code} retorna às ${gtfsTime(prev.arrivalMinutes * 60).slice(0, 5)} `
+          + `com ${next.departureMinutes - prev.arrivalMinutes} min de parada, acima de ${GTFS_TURNBACK_MAX_MINUTES}: as viagens seguem sem block_id`)
+      })
 
       ordered.forEach((trip, i) => {
         const route = compile(trip.routeId)

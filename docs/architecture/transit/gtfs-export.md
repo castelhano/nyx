@@ -65,7 +65,7 @@ Preview and export share `buildGtfsFeed`, so the report can't diverge from the f
 | `service_id` | `<operator>_<day type>_V<version>` | `RAPIDO_UTIL_V012` |
 | `trip_id`, `trip_short_name` | `<day code>_<route_id>_<block>_<position in the block by departure>` | `U_A20_12_3` |
 | `block_id`, all | `<day code>_<block>` | `U_12` |
-| `block_id`, grouped only | `<day code>_<block>_<group in the block>` | `U_12_1` |
+| `block_id`, grouped only / + turnbacks | `<day code>_<block>_<n-th block_id in the block>` | `U_12_1` |
 | File | `gtfs-<operator>-<day code><version>.zip` | `gtfs-RAPIDO-U012.zip` |
 
 The position comes from `departureMinutes`, not `BlockTrip.sequence`: a trip moved between blocks goes to the end of it. `trip_id` isn't stable between plans, which is fine because a Goal scenario has no link to the service after it's generated.
@@ -78,9 +78,19 @@ The modal suggests the highest used + 1, and the field is editable for when nyx 
 
 ### `block_id`
 
-The default is **grouped trips only** (`none`, `bundled`, `all`). A trip group runs on one vehicle and one driver, so it's what must stay together, while 31 of the 83 RAPIDO blocks cross lines and sending them all could tie Goal's scheduling down.
+Modes: `none`, `bundled` (grouped trips only), `turnback` (grouped + turnbacks, the default) and `all`. Sending every block could tie Goal's scheduling down, since 31 of the 83 RAPIDO blocks cross lines.
 
-Each group is a block of its own, so two groups on one vehicle don't tie together what runs between them. A group of a single trip has nothing to link and gets none. The column is left out when no trip has one.
+A trip group runs on one vehicle and one driver, so it must stay together. Each group is a block of its own, so two groups on one vehicle don't tie together what runs between them.
+
+`turnback` also ties a trip to the next one of its nyx block where the vehicle can't stand: Goal asked for it so its solver stops swapping trips in the city centre. The link needs all of these:
+
+- the trip's destination has `allowsVehicleStand` off on its route (`RouteLocality`), the same flag the vehicle solver reads;
+- the next trip leaves from that locality and is of the same line family (`parentLineId`);
+- the stop is at most `GTFS_TURNBACK_MAX_MINUTES` (10). A longer one stays apart and gets a warning.
+
+That's an ida tied to its volta at the centre, and at a neighbourhood end without a stand too. A line that may stand at both ends (308) gets none. On the U plan of 2026-11-16 it covers about 92% of the trips. Links and groups merge: what touches a group joins it.
+
+A block of a single trip has nothing to link and gets none. The column is left out when no trip has one.
 
 ### Times
 

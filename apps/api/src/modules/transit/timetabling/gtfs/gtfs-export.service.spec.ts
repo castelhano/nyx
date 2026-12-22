@@ -26,7 +26,8 @@ function serviceWith(plans: ReturnType<typeof plan>[]) {
     vehiclePlan:  { findMany: async ({ where }: any) => plans.filter(p => where.dayTypeId.in.includes(p.dayTypeId)) },
     vehicleBlock: { findMany: async ({ where }: any) => [{
       blockNumber: 1, branchId: 'branch',
-      blockTrips: [{ trip: { routeId: where.vehiclePlanId, departureMinutes: 360, arrivalMinutes: 400, bundleId: null, route: { line: { code: where.vehiclePlanId } } } }],
+      blockTrips: [{ trip: { routeId: where.vehiclePlanId, departureMinutes: 360, arrivalMinutes: 400, bundleId: null,
+        route: { lineId: where.vehiclePlanId, originLocalityId: 'P1', destinationLocalityId: 'P2', line: { code: where.vehiclePlanId, parentLineId: null }, localities: [] } } }],
     }] },
     transitRoute: { findMany: async ({ where }: any) => where.id.in.map((id: string) => ({
       id, name: id, direction: 'OUTBOUND', line: { code: id, name: id, externalCodes: null }, localities: [stop('P1', 1), stop('P2', 2)],

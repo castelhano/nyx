@@ -13,7 +13,14 @@ export async function loadOperatorTrips(
     select: {
       blockNumber: true,
       branchId:    true,
-      blockTrips:  { select: { trip: { select: { routeId: true, departureMinutes: true, arrivalMinutes: true, bundleId: true, route: { select: { line: { select: { code: true } } } } } } } },
+      blockTrips:  { select: { trip: { select: {
+        routeId: true, departureMinutes: true, arrivalMinutes: true, bundleId: true,
+        route: { select: {
+          lineId: true, originLocalityId: true, destinationLocalityId: true,
+          line:       { select: { code: true, parentLineId: true } },
+          localities: { where: { allowsVehicleStand: false }, select: { localityId: true } },
+        } },
+      } } } },
     },
   })
 
@@ -29,7 +36,16 @@ export async function loadOperatorTrips(
     otherOperatorTrips,
     blocks: blocks.filter(b => b.branchId === branchId).map(b => ({
       blockNumber: b.blockNumber,
-      trips: b.blockTrips.map(({ trip }) => ({ routeId: trip.routeId, departureMinutes: trip.departureMinutes, arrivalMinutes: trip.arrivalMinutes, bundleId: trip.bundleId })),
+      trips: b.blockTrips.map(({ trip }) => ({
+        routeId:          trip.routeId,
+        departureMinutes: trip.departureMinutes,
+        arrivalMinutes:   trip.arrivalMinutes,
+        bundleId:         trip.bundleId,
+        lineFamilyId:     trip.route.line.parentLineId ?? trip.route.lineId,
+        fromLocalityId:   trip.route.originLocalityId,
+        toLocalityId:     trip.route.destinationLocalityId,
+        endsAtTurnback:   trip.route.localities.some(l => l.localityId === trip.route.destinationLocalityId),
+      })),
     })),
   }
 }

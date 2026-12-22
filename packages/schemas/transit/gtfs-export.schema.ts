@@ -4,8 +4,9 @@ import { z } from 'zod'
 
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
-// which trips carry a block_id: none, only those of a trip group, or all
-export const gtfsBlockIdModeSchema = z.enum(['none', 'bundled', 'all'])
+// which trips carry a block_id: none, only those of a trip group, those plus each way back
+// where the vehicle can't stand (turnback), or all
+export const gtfsBlockIdModeSchema = z.enum(['none', 'bundled', 'turnback', 'all'])
 export type GtfsBlockIdMode = z.infer<typeof gtfsBlockIdModeSchema>
 
 export const gtfsExportRequestSchema = z.object({
@@ -14,7 +15,7 @@ export const gtfsExportRequestSchema = z.object({
   periodEnd:       dayString,
   // Goal takes one day type per load, and each day type counts its own loads
   dayTypes:        z.array(z.object({ id: z.uuid(), version: z.number().int().min(1) })).length(1),
-  blockIdMode:     gtfsBlockIdModeSchema.default('bundled'),
+  blockIdMode:     gtfsBlockIdModeSchema.default('turnback'),
   // the report has errors (items left out) and the user chose to download anyway
   confirmErrors:   z.boolean().default(false),
 }).refine(r => r.periodStart <= r.periodEnd, { message: 'Período inválido' })

@@ -122,6 +122,43 @@ describe('buildGtfsFeed', () => {
     })
   })
 
+  describe('block_id of grouped trips and turnbacks', () => {
+    // ida A→C (C: no stand), volta C→A, line family L1 unless told otherwise
+    const ida   = (departureMinutes: number, extra = {}) => ({ routeId: 'r1', departureMinutes, arrivalMinutes: departureMinutes + 20, lineFamilyId: 'L1', fromLocalityId: 'A', toLocalityId: 'C', endsAtTurnback: true, ...extra })
+    const volta = (departureMinutes: number, extra = {}) => ({ routeId: 'r1', departureMinutes, arrivalMinutes: departureMinutes + 20, lineFamilyId: 'L1', fromLocalityId: 'C', toLocalityId: 'A', endsAtTurnback: false, ...extra })
+    const feedOf = (trips: ReturnType<typeof ida>[]) => buildGtfsFeed(input({
+      blockIdMode: 'turnback',
+      services: [{ ...input().services[0], blocks: [{ blockNumber: 7, trips }] }],
+    }))
+    const ids = (feed: ReturnType<typeof buildGtfsFeed>) => rows(feed, 'trips').map(t => t.block_id)
+
+    it('ties each ida to its volta, not the volta to the next ida', () => {
+      expect(ids(feedOf([ida(600), volta(625), ida(650), volta(675)]))).toEqual(['U_7_1', 'U_7_1', 'U_7_2', 'U_7_2'])
+    })
+
+    it('keeps apart a stop longer than the limit, and warns', () => {
+      const feed = feedOf([ida(600), volta(631), ida(660), volta(690)])
+      expect(ids(feed)).toEqual([undefined, undefined, 'U_7_1', 'U_7_1'])
+      expect(feed.report.warnings).toEqual(['Bloco 7 (UTIL): linha A20 retorna às 10:20 com 11 min de parada, acima de 10: as viagens seguem sem block_id'])
+    })
+
+    it('keeps apart another line, a stand point and a trip leaving from elsewhere', () => {
+      expect(ids(feedOf([ida(600), volta(625, { lineFamilyId: 'L2' })]))).toEqual([undefined, undefined])
+      expect(ids(feedOf([ida(600, { endsAtTurnback: false }), volta(625)]))).toEqual([undefined, undefined])
+      expect(ids(feedOf([ida(600), volta(625, { fromLocalityId: 'B' })]))).toEqual([undefined, undefined])
+    })
+
+    it('merges a turnback into the trip group it touches', () => {
+      expect(ids(feedOf([ida(600, { bundleId: 'g' }), volta(625), ida(650, { bundleId: 'g' })]))).toEqual(['U_7_1', 'U_7_1', 'U_7_1'])
+    })
+
+    it('ties a long turnback inside a trip group without a warning', () => {
+      const feed = feedOf([ida(600, { bundleId: 'g' }), volta(640, { bundleId: 'g' })])
+      expect(ids(feed)).toEqual(['U_7_1', 'U_7_1'])
+      expect(feed.report.warnings).toEqual([])
+    })
+  })
+
   it('maps directions to 0/1', () => {
     const direction = (d: GtfsRoute['direction']) => rows(buildGtfsFeed(input({ routes: new Map([['r1', route('r1', { direction: d })]]) })), 'trips')[0].direction_id
     expect([direction('OUTBOUND'), direction('INBOUND'), direction('CIRCULAR')]).toEqual(['0', '1', '0'])

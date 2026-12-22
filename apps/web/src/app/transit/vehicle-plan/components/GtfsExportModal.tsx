@@ -69,7 +69,7 @@ export function GtfsExportModal({ onClose }: { onClose: () => void }) {
   const [versionChoice, setVersions]    = useState<Record<string, number>>({})
   const [periodStart, setPeriodStart]   = useState(() => daysAhead(0))
   const [periodEnd, setPeriodEnd]       = useState(() => daysAhead(DEFAULT_PERIOD_DAYS))
-  const [blockIdMode, setBlockIdMode] = useState<GtfsBlockIdMode>('bundled')
+  const [blockIdMode, setBlockIdMode] = useState<GtfsBlockIdMode>('turnback')
   const [preview, setPreview] = useState<GtfsPreview | null>(null)
   const [busy, setBusy]       = useState(false)
 
@@ -223,6 +223,7 @@ export function GtfsExportModal({ onClose }: { onClose: () => void }) {
             <Select size="sm" value={blockIdMode} onChange={e => changeParam(() => setBlockIdMode(e.target.value as GtfsBlockIdMode))} wrapperClassName="max-w-xs">
               <option value="none">Nenhum</option>
               <option value="bundled">Somente agrupados</option>
+              <option value="turnback">Agrupados + retornos</option>
               <option value="all">Todos</option>
             </Select>
           </div>
