@@ -270,7 +270,7 @@ export default function LineCalendarExceptionPage() {
 
         {form && cal && (
           <ExceptionPanel
-            key={form.id ?? 'new'} form={form} set={set} cal={cal} readonly={readonly} saving={saving}
+            key={form.id ?? 'new'} form={form} set={set} cal={cal} readonly={readonly}
             canDelete={!!editing && canDelete} onSubmit={handleSave} onDelete={handleDelete} onClose={close}
           />
         )}
@@ -321,9 +321,9 @@ export default function LineCalendarExceptionPage() {
   )
 }
 
-function ExceptionPanel({ form, set, cal, readonly, saving, canDelete, onSubmit, onDelete, onClose }: {
+function ExceptionPanel({ form, set, cal, readonly, canDelete, onSubmit, onDelete, onClose }: {
   form: Form; set: <K extends keyof Form>(k: K, v: Form[K]) => void; cal: Calendar
-  readonly: boolean; saving: boolean; canDelete: boolean
+  readonly: boolean; canDelete: boolean
   onSubmit: (e?: React.FormEvent) => void; onDelete: () => void; onClose: () => void
 }) {
   // ';' splits the search into several terms ("203;410") — a line shows when it matches any
@@ -455,7 +455,6 @@ function ExceptionPanel({ form, set, cal, readonly, saving, canDelete, onSubmit,
         )}
         <div className="ml-auto flex gap-2">
           <Button type="button" size="sm" variant="outline" onClick={onClose}>Fechar</Button>
-          {!readonly && <Button type="submit" size="sm" disabled={saving}>{saving ? 'Gravando…' : 'Gravar'}</Button>}
         </div>
       </div>
     </form>
