@@ -30,6 +30,7 @@ import { LinesPanel }        from './components/LinesPanel'
 import { SwitchLineScheduleModal } from './components/SwitchLineScheduleModal'
 import { CopyLineModal } from './components/CopyLineModal'
 import { DuplicateSpecialModal } from './components/DuplicateSpecialModal'
+import { DayTypeBadge } from './components/DayTypeBadge'
 import { ExportOsoModal } from './components/ExportOsoModal'
 import { PlanExportModal } from './components/PlanExportModal'
 import { FrequencyPanel }    from './components/FrequencyPanel'
@@ -1053,16 +1054,7 @@ export default function VehiclePlanPage() {
               />
               <span className="flex items-center gap-1.5">
                 <Badge {...vigenceBadge(status, record.validFrom as string | null, record.validTo as string | null)} />
-                {ganttData?.plan?.dayType && (ganttData.plan.dayType.color ? (
-                  <span
-                    className="inline-flex items-center justify-center rounded-sm px-2 py-0.5 text-xs font-medium"
-                    style={{ background: `${ganttData.plan.dayType.color}26`, color: ganttData.plan.dayType.color }}
-                  >
-                    {ganttData.plan.dayType.name.toUpperCase()}
-                  </span>
-                ) : (
-                  <Badge label={ganttData.plan.dayType.name.toUpperCase()} />
-                ))}
+                {ganttData?.plan?.dayType && <DayTypeBadge name={ganttData.plan.dayType.name} color={ganttData.plan.dayType.color} />}
                 {ganttData?.plan?.baseDayType && (
                   <span className="text-xs text-muted-foreground">base {ganttData.plan.baseDayType.name}</span>
                 )}

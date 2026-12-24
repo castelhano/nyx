@@ -13,6 +13,7 @@ import {
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Badge } from '@/components/ui/badge'
+import { DayTypeBadge } from '../components/DayTypeBadge'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
 import { Select } from '@/components/ui/select'
@@ -25,7 +26,7 @@ import { PeaksModal, storedPeaks, peaksParam, adherencePeaksKey } from './PeaksM
 
 interface AdherenceResult {
   options: {
-    plan:     { id: string; description: string | null; status: string; dayTypeCode: string; dayTypeName: string }
+    plan:     { id: string; description: string | null; status: string; dayTypeCode: string; dayTypeName: string; dayTypeColor: string | null }
     lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
     branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
   }
@@ -252,10 +253,13 @@ export default function VehiclePlanAdherencePage() {
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-semibold">Aderência à demanda</h2>
-          <span className="text-xs text-muted-foreground">
-            {data
-              ? `${data.options.plan.dayTypeName} · picos ${peaksLabel(data.reference.peakHours)} · ${measured.length} ${measured.length === 1 ? 'linha' : 'linhas'} com demanda`
-              : '…'}
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {data ? (
+              <>
+                <DayTypeBadge name={data.options.plan.dayTypeName} color={data.options.plan.dayTypeColor} />
+                {`• picos ${peaksLabel(data.reference.peakHours)} • ${measured.length} ${measured.length === 1 ? 'linha' : 'linhas'} com demanda`}
+              </>
+            ) : '…'}
           </span>
         </div>
         <div className="flex flex-col gap-1">
@@ -338,7 +342,7 @@ export default function VehiclePlanAdherencePage() {
             e {data.reference.offPeak}% fora deles; um corte não deixa intervalo acima de {data.reference.maxHeadway}′
             ({shareLabel(data.reference.maxCutShare)}), e a oferta até esse intervalo (e 1 carro) é serviço, não sobra.
             {data.mode === 'SHORTAGE' && 'O reforço não tem limite por faixa. '}
-            Confiança: porte da linha e qualidade do dado. Ordem: {data.mode === 'SHORTAGE' ? 'falta' : 'sobra'} × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
+            Confiança: porte da linha e qualidade do dado. Ordem: {data.mode === 'SHORTAGE' ? 'falta' : 'sobra'} × confiança (Alta 1,0 • Média 0,7 • Baixa 0,4).
           </p>
         </>
       )}
@@ -395,8 +399,8 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, mode, isOpen, on
           <Chevron className="w-4 h-4" />
         </button>
         <button type="button" onClick={onToggle} className="font-semibold whitespace-nowrap hover:underline">{unit.codes.join(' + ')}</button>
-        <span className="text-xs text-muted-foreground truncate">{name}{branches && ` · ${branches}`}</span>
-        {unit.confidence && <span title={factors.join(' · ')}><Badge {...CONFIDENCE[unit.confidence]} /></span>}
+        <span className="text-xs text-muted-foreground truncate">{name}{branches && ` • ${branches}`}</span>
+        {unit.confidence && <span title={factors.join(' • ')}><Badge {...CONFIDENCE[unit.confidence]} /></span>}
         {demandFrom && <Badge label={`Demanda ${demandFrom}`} color="info" />}
         {unit.alerts.filter(a => a !== 'NO_DEMAND').map(a => <Badge key={a} label={ALERT_LABEL[a]} color="warning" />)}
         <span className="ml-auto text-right whitespace-nowrap cursor-help" title={text.measureHint}>
