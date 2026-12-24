@@ -51,6 +51,7 @@ packages/schemas/transit/
   line-generator/cycle-window.ts       cycle windows per band
   settings-planning.schema.ts          vehicleCapacity per vehicle type
 apps/api/.../vehicle-plan/goal/
+  goal-context.loader.ts               GoalContextLoader: the plan → GoalContext (shared with the adherence)
   vehicle-plan-goal.service.ts         options, analyze, generate (loads Prisma → pure functions)
   vehicle-plan-goal-jobs.service.ts    generation job + SSE stream (in memory, one per plan)
   vehicle-plan-goal.controller.ts      transit/vehicle-plan/:id/goal/*
@@ -72,6 +73,8 @@ The analysis and the generation are pure and shared: the API builds the context 
 
 The stream replays the job's events to a late subscriber. A finished job is kept for 10 minutes.
 
+The page also opens prefilled from the adherence (`adherence.md`, "To the goal"): its cuts or reinforcements become the levers of the first analysis, and the goal becomes what they reach.
+
 ---
 
 ## Analysis
@@ -80,7 +83,7 @@ The stream replays the job's events to a late subscriber. A finished job is kept
 
 A line's fleet in a band is `cycle ÷ headway`, rounded up. Interlining and block count are not part of it: the line is measured in isolation, as operations see it ("7 cars at the morning peak").
 
-- **Bands.** `goalSeedWindows` builds them from the line's registered cycle windows (`metrics.windows`). Cycle windows within 3′ of each other merge and the fleet follows the demand hour by hour (`seedLineWindowsByCycle`) — fixed, so the goal doesn't move with the line generator's tolerance switch, which smooths the fleet instead (`FLEET_DENSITY`). They are always split at the peak limits (`GOAL_PEAK_HOURS`), plus the km `RANGE` limits (`goalBandSplits`). So the plan's peak measures the same for every goal, and a band is never half inside the km window. The generation rebuilds the bands with the same splits, so a band index means the same in both.
+- **Bands.** `goalSeedWindows` builds them from the line's registered cycle windows (`metrics.windows`). Cycle windows within 3′ of each other merge and the fleet follows the demand hour by hour (`seedLineWindowsByCycle`) — fixed, so the goal doesn't move with the line generator's tolerance switch, which smooths the fleet instead (`FLEET_DENSITY`). They are always split at the peak limits (`GOAL_PEAK_HOURS`), plus the km `RANGE` limits and the goal's own `splits` (`goalBandSplits`; the adherence sends its band limits there). So the plan's peak measures the same for every goal, and a band is never half inside the km window. The generation rebuilds the bands with the same splits, so a band index means the same in both.
 - **Departures by rate (`bandDepartures`).** Each outbound departure counts 1, spread evenly from half the gap before it to half the gap after it. A band gets the share that falls inside it.
   - Counting the departures inside the band breaks on low-frequency lines. A 100-min headway puts 1 or 2 departures in a 3 h band depending on where the edges fall, and a half-hour band holds 1 or none. Those read back as 180 or 30 min headways (line 105).
 - **Service span (`serviceFrom` / `serviceTo`).** The band clipped to the line's service span (`serviceSpan`). Rates are per minute of service, so a 19–24 h band isn't diluted after the last departure.
