@@ -91,7 +91,7 @@ describe('adherence — measurement', () => {
     expect(peak.cutFleet).toBe(2)
     expect(u.bands.every(b => b.cutFleet === 2)).toBe(true)
     expect(u.peakFleet).toBe(6)
-    expect(u.freedVehicles).toBe(4)
+    expect(u.vehiclesChanged).toBe(4)
     expect(u.gainVehHours).toBeCloseTo(4 * serviceHours(shuttle(L1, 6), input))
     expect(u.usage).toBeCloseTo(u.gainVehHours / u.slackVehHours)
     expect(u.confidence).toBe('HIGH')
@@ -125,7 +125,7 @@ describe('adherence — measurement', () => {
     // 6 → 2 cars: 4 round trips an hour less, 20 km each, over the hours the line runs
     const input = line(L1, '101', metrics(both(100)))
     const [u] = analyze(shuttle(L1, 6), [input])
-    expect(u.freedKm).toBeCloseTo(4 * 20 * serviceHours(shuttle(L1, 6), input))
+    expect(u.kmChanged).toBeCloseTo(4 * 20 * serviceHours(shuttle(L1, 6), input))
   })
 })
 
@@ -375,5 +375,53 @@ describe('adherence — peaks set by the user', () => {
     expect(adherenceQuerySchema.parse({ peaks: '' }).peaks).toEqual([])
     expect(adherenceQuerySchema.parse({ peaks: '5-12,16.5-18' }).peaks).toEqual([[5, 12], [16.5, 18]])
     expect(adherenceQuerySchema.safeParse({ peaks: '12-5' }).success).toBe(false)
+  })
+})
+
+describe('adherence — shortage', () => {
+  // 4 cars carry 320/h; 400/h is 125%
+  const inputs = [line(L1, '101', metrics(both(400)))]
+
+  it('measures the shortage and reinforces whole cars back to the reference', () => {
+    const [u] = analyze(shuttle(L1, 4), inputs, { mode: 'SHORTAGE' })
+    // off-peak 80%: 500 seats → 7 cars; peak 90%: 445 → 6
+    expect(bandAt(u, 10).lines[0].proposed).toBe(7)
+    expect(bandAt(u, 10).lines[0].cut).toBe(-3)
+    expect(bandAt(u, 6).lines[0].proposed).toBe(6)
+    expect(bandAt(u, 10).occupancyAfter).toBeLessThanOrEqual(80)
+    expect(u.shortVehHours).toBeGreaterThan(0)
+    expect(u.slackVehHours).toBe(0)
+    expect(u.vehiclesChanged).toBeCloseTo(3)
+    expect(u.kmChanged).toBeGreaterThan(0)
+    expect(u.confidence).toBe('HIGH')
+  })
+
+  it('has nothing to suggest in the other mode', () => {
+    const [u] = analyze(shuttle(L1, 4), inputs, { mode: 'EXCESS' })
+    expect(u.confidence).toBeNull()
+    expect(u.bands.every(b => b.lines.every(l => l.proposed == null))).toBe(true)
+  })
+
+  it('adds nothing where rounding the goal\'s fleet up already covers it', () => {
+    // every 17 min: 3.53 vehicles carry 282/h; 240/h is 85% (past 80%), the goal's 4 make it 75%
+    const every17: GoalBlockInput[] = [{
+      id: 'b', branchId: A,
+      trips: Array.from({ length: 67 }, (_, i) => 240 + i * 17).flatMap(d => [
+        { lineId: L1, direction: 'OUTBOUND' as Direction, departureMinutes: d,      arrivalMinutes: d + 25 },
+        { lineId: L1, direction: 'INBOUND'  as Direction, departureMinutes: d + 30, arrivalMinutes: d + 55 },
+      ]),
+    }]
+    const [u] = analyze(every17, [line(L1, '101', metrics(both(240)))], { mode: 'SHORTAGE' })
+    expect(bandAt(u, 10).shortVehHours).toBeGreaterThan(0)
+    expect(bandAt(u, 10).lines[0].proposed).toBeNull()
+  })
+
+  it('hands the additions to the goal as negative cuts on its bands', () => {
+    const [u] = analyze(shuttle(L1, 4), inputs, { mode: 'SHORTAGE' })
+    const splits = goalBandSplits({ kind: 'FLEET_INCREASE', kmWindow: { mode: 'ALL', from: null, to: null }, splits: adherenceSplits([u]) })
+    const ctx = buildGoalContext(shuttle(L1, 4), inputs, criteria(), splits)
+    const levers = mapAdherenceCuts(ctx, adherenceCuts([u]))
+    const i = ctx.lines[0].bands.findIndex(b => b.from <= 10 && b.to > 10)
+    expect(levers.find(l => l.bandIndex === i)?.cut).toBe(-3)
   })
 })

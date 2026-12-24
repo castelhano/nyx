@@ -29,6 +29,10 @@ export const ADHERENCE_REFERENCES: Record<AdherenceIntensity, { peak: number; of
 
 export type AdherenceConfidence = 'HIGH' | 'MEDIUM' | 'LOW'
 
+// EXCESS: supply above the need, cut; SHORTAGE: supply below it, reinforced
+export const ADHERENCE_MODES = ['EXCESS', 'SHORTAGE'] as const
+export type AdherenceMode = (typeof ADHERENCE_MODES)[number]
+
 // confidence: the worst of the unit's peak fleet and its data's issues (how much of the slack whole cars
 // take — the usage — is shown, not counted: it's the cost of whole cars, not doubt about the data);
 // a unit with slack but no cut at all is low
@@ -42,8 +46,8 @@ const HARD_ALERTS: GoalLineAlert[] = ['LOCKED', 'BUNDLED', 'ONE_WAY']
 const SOFT_ALERTS: GoalLineAlert[] = ['ASYMMETRIC', 'DRIFTED', 'NO_CYCLE']
 // the alerts the confidence counts
 export const ADHERENCE_CONFIDENCE_ALERTS: GoalLineAlert[] = [...HARD_ALERTS, ...SOFT_ALERTS]
-// a proposal taking less than this off a line's real frequency (vehicles) is dropped: regenerating the
-// band (and diverging from its OSO) for a tenth of a car isn't worth it
+// a cut taking less than this off a line's real frequency (vehicles) is dropped: regenerating the band
+// (and diverging from its OSO) for a tenth of a car isn't worth it
 const MIN_REAL_CUT = 0.3
 const CONFIDENCE_WEIGHT: Record<AdherenceConfidence, number> = { HIGH: 1, MEDIUM: 0.7, LOW: 0.4 }
 const CONFIDENCE_RANK:   Record<AdherenceConfidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 }
@@ -63,6 +67,8 @@ export interface AdherenceOptions {
   intensity:       AdherenceIntensity
   // the peak windows, decimal hours [from, to) — missing: ADHERENCE_PEAK_HOURS
   peaks?:          [number, number][]
+  // missing: EXCESS
+  mode?:           AdherenceMode
 }
 
 export interface AdherenceBandLine {
@@ -73,7 +79,7 @@ export interface AdherenceBandLine {
   planFleet:    number
   // whole vehicles proposed — null: no change
   proposed:     number | null
-  // planFleet − proposed: the goal lever (0: no change)
+  // planFleet − proposed: the goal lever (0: no change; negative: cars added)
   cut:          number
   // the plan's real headway, and with the proposal
   headway:      number
@@ -93,9 +99,12 @@ export interface AdherenceBand {
   // continuous: the fleet that brings the busiest hour to the reference — null: no demand data
   neededFleet:   number | null
   occupancy:     number | null
-  // with the proposed cuts
+  // with the proposal
   occupancyAfter: number | null
+  // supply above the need (down to the service floor), and below it — vehicle-hours
   slackVehHours: number
+  shortVehHours: number
+  // the lines' frequency with the proposal
   cutFleet:      number
 }
 
@@ -117,17 +126,19 @@ export interface AdherenceUnit {
   // the largest real frequency of a band (fractional)
   peakFleet:      number
   slackVehHours:  number
+  shortVehHours:  number
+  // the vehicle-hours the proposal takes off (EXCESS) or adds (SHORTAGE)
   gainVehHours:   number
-  // gain ÷ slack
+  // gain ÷ the mode's measure (slack or shortage), at most 1
   usage:          number
-  // how much the peak frequency drops (fractional)
-  freedVehicles:  number
-  freedKm:        number
+  // how much the peak frequency drops (EXCESS) or rises (SHORTAGE), fractional — and the daily km
+  vehiclesChanged: number
+  kmChanged:       number
   occupancyPeak:    number | null
   occupancyOffPeak: number | null
   // null: nothing to suggest (no demand data, or no slack)
   confidence:     AdherenceConfidence | null
-  // slack × the confidence's weight — the list's order
+  // the mode's measure × the confidence's weight — the list's order
   score:          number
 }
 
@@ -181,10 +192,11 @@ export function analyzeAdherence(context: GoalContext, inputs: GoalLineInput[], 
 
   const units = groupUnits(members, options)
   const measured = units.map(u => measureUnit(u, context, options))
+  const measureOf = (u: AdherenceUnit) => (options.mode === 'SHORTAGE' ? u.shortVehHours : u.slackVehHours)
   return measured.sort((a, b) =>
     Number(b.hasDemand) - Number(a.hasDemand)
     || b.score - a.score
-    || b.slackVehHours - a.slackVehHours
+    || measureOf(b) - measureOf(a)
     || a.codes[0].localeCompare(b.codes[0], 'pt-BR', { numeric: true }))
 }
 
@@ -222,6 +234,7 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
   const maxHeadway = context.criteria.maxGap.idealMax
 
   const refs  = ADHERENCE_REFERENCES[options.intensity]
+  const mode  = options.mode ?? 'EXCESS'
   const peaks = options.peaks ?? ADHERENCE_PEAK_HOURS
   const bands = segments(members, peaks).map(([from, to]) => {
     const mid       = (from + to) / 2
@@ -249,15 +262,16 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
     // is service, not slack
     const serviceFloor = running.reduce((s, r) => s + Math.max(1, r.band.cycleMinutes / maxHeadway), 0)
 
-    // one whole car at a time from the line running the most (ties: the unit's order, the base first),
-    // starting from the goal's fleet (the real one rounded up, so the first car off is below the plan),
-    // each line keeping one car and its headway within the ideal, the occupancy within the reference
     const proposed: (number | null)[] = running.map(() => null)
     const current = (k: number) => proposed[k] ?? running[k].real
-    if (occupancy != null) {
+    const order   = () => running.map((_, k) => k).sort((a, b) => current(b) - current(a) || a - b)
+    if (occupancy != null && mode === 'EXCESS') {
+      // one whole car at a time from the line running the most (ties: the unit's order, the base
+      // first), starting from the goal's fleet (the real one rounded up, so the first car off is below
+      // the plan), each line keeping one car and its headway within the ideal, the occupancy within the
+      // reference, and the cut within the intensity's share
       for (;;) {
-        const order = running.map((_, k) => k).sort((a, b) => current(b) - current(a) || a - b)
-        const pick  = order.find(k => {
+        const pick = order().find(k => {
           const next = (proposed[k] ?? running[k].band.fleet) - 1
           if (next < 1 || bandHeadway(running[k].band, next) > maxHeadway + 1e-9) return false
           if (refs.maxCutShare != null && running[k].real - next > refs.maxCutShare * running[k].real + 1e-9) return false
@@ -270,6 +284,20 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
       // dropping one only adds seats: the others stay within the reference
       running.forEach((r, k) => { if (proposed[k] != null && r.real - proposed[k]! < MIN_REAL_CUT) proposed[k] = null })
     }
+    if (occupancy != null && mode === 'SHORTAGE' && occupancy > reference + 1e-9) {
+      // whole cars on the goal's fleets (the real ones rounded up — a goal lever can't land between),
+      // then one at a time on the line running the most (the base first) until the occupancy is back
+      // within the reference; a band that the rounding up already brings there has nothing to add
+      const atPlan = running.map(r => r.band.fleet)
+      if ((occupancyWith(atPlan) ?? 0) > reference + 1e-9) {
+        atPlan.forEach((f, k) => { proposed[k] = f })
+        for (let guard = 0; guard < 500 && (occupancyWith(proposed) ?? 0) > reference + 1e-9; guard++) {
+          const k = order()[0]
+          proposed[k] = proposed[k]! + 1
+        }
+        running.forEach((r, k) => { if (proposed[k] === r.band.fleet) proposed[k] = null })
+      }
+    }
 
     const cutFleet = running.reduce((s, r, k) => s + current(k), 0)
     const band: AdherenceBand & { minutes: number; km: number } = {
@@ -281,26 +309,30 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
       })),
       fleet, neededFleet, occupancy, occupancyAfter: occupancyWith(proposed),
       slackVehHours: neededFleet == null ? 0 : Math.max(0, fleet - Math.max(neededFleet, serviceFloor)) * minutes / 60,
+      shortVehHours: neededFleet == null ? 0 : Math.max(0, neededFleet - fleet) * minutes / 60,
       cutFleet,
       minutes,
-      // round trips no longer run × the line's round trip km
-      km: running.reduce((s, r, k) => s + (1 / headwayOf(r.band, null) - 1 / headwayOf(r.band, proposed[k])) * r.minutes * r.m.line.roundKm, 0),
+      // round trips no longer run (or added) × the line's round trip km
+      km: Math.abs(running.reduce((s, r, k) => s + (1 / headwayOf(r.band, null) - 1 / headwayOf(r.band, proposed[k])) * r.minutes * r.m.line.roundKm, 0)),
     }
     return band
   })
 
   const slackVehHours = bands.reduce((s, b) => s + b.slackVehHours, 0)
-  const gainVehHours  = bands.reduce((s, b) => s + (b.fleet - b.cutFleet) * b.minutes / 60, 0)
-  // gain ÷ slack, at most 1: a cut can reach below the need into the service floor's share
-  const usage         = slackVehHours > 1e-9 ? Math.min(1, gainVehHours / slackVehHours) : 0
+  const shortVehHours = bands.reduce((s, b) => s + b.shortVehHours, 0)
+  const measure       = mode === 'EXCESS' ? slackVehHours : shortVehHours
+  const gainVehHours  = bands.reduce((s, b) => s + Math.abs(b.fleet - b.cutFleet) * b.minutes / 60, 0)
+  // at most 1: a cut can reach below the need into the service floor's share, a whole car past it
+  const usage         = measure > 1e-9 ? Math.min(1, gainVehHours / measure) : 0
   const peakFleet     = Math.max(0, ...bands.map(b => b.fleet))
-  const freedVehicles = Math.max(0, peakFleet - Math.max(0, ...bands.map(b => b.cutFleet)))
+  const peakAfter     = Math.max(0, ...bands.map(b => b.cutFleet))
+  const vehiclesChanged = Math.max(0, mode === 'EXCESS' ? peakFleet - peakAfter : peakAfter - peakFleet)
   const occupancyOf   = (peak: boolean) => {
     const values = bands.filter(b => b.isPeak === peak && b.occupancy != null).map(b => b.occupancy!)
     return values.length > 0 ? Math.max(...values) : null
   }
 
-  const confidence = !hasDemand || slackVehHours <= 1e-9 ? null : gainVehHours <= 1e-9 ? 'LOW' : worst(
+  const confidence = !hasDemand || measure <= 1e-9 ? null : gainVehHours <= 1e-9 ? 'LOW' : worst(
     Math.round(peakFleet) >= FLEET_HIGH ? 'HIGH' : Math.round(peakFleet) >= FLEET_MEDIUM ? 'MEDIUM' : 'LOW',
     dataConfidence(alerts, !!borrowed),
   )
@@ -314,14 +346,15 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
     bands:      bands.map(({ minutes: _m, km: _k, ...b }) => b),
     peakFleet,
     slackVehHours,
+    shortVehHours,
     gainVehHours,
     usage,
-    freedVehicles,
-    freedKm:    bands.reduce((s, b) => s + b.km, 0),
+    vehiclesChanged,
+    kmChanged:  bands.reduce((s, b) => s + b.km, 0),
     occupancyPeak:    occupancyOf(true),
     occupancyOffPeak: occupancyOf(false),
     confidence,
-    score:      confidence ? slackVehHours * CONFIDENCE_WEIGHT[confidence] : 0,
+    score:      confidence ? measure * CONFIDENCE_WEIGHT[confidence] : 0,
   }
 }
 
@@ -370,13 +403,14 @@ const worst = (...levels: AdherenceConfidence[]) =>
 
 // ── the API's query ──────────────────────────────────────────────────────────
 
-// GET …/adherence?branches=<id>,<id>&families=false&intensity=LIGHT&peaks=5-12 — all optional
+// GET …/adherence?branches=<id>,<id>&families=false&intensity=LIGHT&peaks=5-12&mode=SHORTAGE — all optional
 export const adherenceQuerySchema = z.object({
   branches: z.string().optional()
     .transform(v => (v ?? '').split(',').map(s => s.trim()).filter(Boolean))
     .pipe(z.array(z.uuid())),
   families: z.enum(['true', 'false']).optional().transform(v => v !== 'false'),
   intensity: z.enum(ADHERENCE_INTENSITIES).default('MODERATE'),
+  mode:      z.enum(ADHERENCE_MODES).default('EXCESS'),
   // "5-12,16.5-18" — missing: the default; empty: no peak
   peaks: z.string().optional().transform((v, ctx) => {
     if (v == null) return ADHERENCE_PEAK_HOURS
@@ -409,8 +443,9 @@ export function adherenceCuts(units: AdherenceUnit[]): AdherenceCut[] {
   return units.flatMap(u => u.bands.flatMap(b => b.lines.map(l => ({ lineId: l.lineId, from: b.from, to: b.to, cut: l.cut }))))
 }
 
-/** The cuts as the goal's levers, on the goal's own bands: a goal band takes the smallest cut of the
- *  adherence bands inside it (never cutting past the proposal anywhere), keeping one car. */
+/** The cuts as the goal's levers, on the goal's own bands: a goal band takes the smallest change of the
+ *  adherence bands inside it (never cutting or adding past the proposal anywhere; cuts and additions
+ *  mixed: none), keeping one car. */
 export function mapAdherenceCuts(context: GoalContext, cuts: AdherenceCut[]): GoalLever[] {
   const levers: GoalLever[] = []
   for (const line of context.lines) {
@@ -420,8 +455,9 @@ export function mapAdherenceCuts(context: GoalContext, cuts: AdherenceCut[]): Go
       if (band.fleet <= 0 || band.cycleMinutes <= 0) return
       const inside = own.filter(c => Math.min(c.to, band.to) - Math.max(c.from, band.from) > 1e-9)
       if (inside.length === 0) return
-      const cut = Math.min(band.fleet - 1, ...inside.map(c => c.cut))
-      if (cut > 0) levers.push({ lineId: line.lineId, bandIndex, cut })
+      const cuts = inside.map(c => c.cut)
+      const cut  = cuts.every(c => c >= 0) ? Math.min(band.fleet - 1, ...cuts) : cuts.every(c => c <= 0) ? Math.max(...cuts) : 0
+      if (cut !== 0) levers.push({ lineId: line.lineId, bandIndex, cut })
     })
   }
   return levers

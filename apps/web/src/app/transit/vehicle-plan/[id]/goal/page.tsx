@@ -179,15 +179,21 @@ function toGoalInput(f: FormState): VehiclePlanGoalInput {
   }
 }
 
-/** The analysis with the adherence's cuts as its levers, and the goal made what they reach: the
- *  cars off the plan's peak when they lower it, else the km they take off (rounded down to the form's
- *  0.5 step, so the goal reads reached). */
+/** The analysis with the adherence's cuts (or reinforcements, negative cuts) as its levers, and the
+ *  goal made what they reach: the cars off (or onto) the plan's peak when they move it, else the km they
+ *  take off (or add) — rounded down to the form's 0.5 step, so the goal reads reached. */
 function withAdherenceCuts(result: GoalAnalysis, cuts: AdherenceCut[]): GoalAnalysis {
-  const levers = mapAdherenceCuts(result.context, cuts)
-  const ev     = evaluateGoal(result.context, result.goal, levers)
-  const goal: VehiclePlanGoal = ev.maxAfter < ev.reference
-    ? { ...result.goal, kind: 'FLEET_REDUCE', amount: ev.reference - ev.maxAfter }
-    : { ...result.goal, kind: 'KM_REDUCE', amount: Math.max(0.5, Math.floor((1 - ev.kmAfter / Math.max(ev.kmBefore, 1)) * 200) / 2) }
+  const levers  = mapAdherenceCuts(result.context, cuts)
+  const ev      = evaluateGoal(result.context, result.goal, levers)
+  const adds    = levers.some(l => l.cut < 0)
+  const kmShare = Math.max(0.5, Math.floor(Math.abs(ev.kmAfter / Math.max(ev.kmBefore, 1) - 1) * 200) / 2)
+  const goal: VehiclePlanGoal = adds
+    ? ev.maxAfter > ev.reference
+      ? { ...result.goal, kind: 'FLEET_INCREASE', amount: ev.maxAfter - ev.reference }
+      : { ...result.goal, kind: 'KM_INCREASE', amount: kmShare }
+    : ev.maxAfter < ev.reference
+      ? { ...result.goal, kind: 'FLEET_REDUCE', amount: ev.reference - ev.maxAfter }
+      : { ...result.goal, kind: 'KM_REDUCE', amount: kmShare }
   return { ...result, goal, levers }
 }
 
@@ -492,7 +498,7 @@ export default function VehiclePlanGoalPage() {
       {fromAdherence && (
         <div className="flex items-center gap-2 rounded-sm px-4 py-3 text-sm bg-sky-500/15 text-sky-700 dark:text-sky-300">
           <Icons.Info className="w-4 h-4 shrink-0" />
-          <span>Cortes trazidos da Aderência, faixa a faixa; a meta mostra o que eles alcançam. Analisar de novo troca pela sugestão da meta.</span>
+          <span>Ajustes trazidos da Aderência (cortes ou reforços), faixa a faixa; a meta mostra o que eles alcançam. Analisar de novo troca pela sugestão da meta.</span>
         </div>
       )}
 

@@ -9,7 +9,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
   hourToLabel, adherenceCuts, adherenceCutsStorageKey, adherenceSplits, ADHERENCE_INTENSITIES, ADHERENCE_REFERENCES, ADHERENCE_CONFIDENCE_ALERTS,
-  type AdherenceUnit, type AdherenceBand, type AdherenceConfidence, type AdherenceIntensity, type GoalLineAlert,
+  type AdherenceUnit, type AdherenceBand, type AdherenceConfidence, type AdherenceIntensity, type AdherenceMode, type GoalLineAlert,
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Badge } from '@/components/ui/badge'
@@ -33,6 +33,7 @@ interface AdherenceResult {
   branchIds:    string[]
   families:     boolean
   intensity:    AdherenceIntensity
+  mode:         AdherenceMode
   units:        AdherenceUnit[]
   dayTypeNames: Record<string, string>
 }
@@ -56,6 +57,45 @@ const ALERT_LABEL: Record<GoalLineAlert, string> = {
   DRIFTED:    'Diverge da OSO',
 }
 
+// the words that change with the mode: supply above the need (cut) or below it (reinforced)
+const MODE_TEXT: Record<AdherenceMode, {
+  tab: string; measure: string; measureHint: string; vehicles: string; vehiclesHint: string; km: string; kmHint: string
+  change: string; changeHint: string; column: string; columnHint: string; none: string; empty: string; low: string
+}> = {
+  EXCESS: {
+    tab:          'Excesso',
+    measure:      'veíc·h de sobra',
+    measureHint:  'Soma, faixa a faixa, dos carros acima da frota necessária (e do piso de serviço) × as horas da faixa',
+    vehicles:     'Carros liberáveis',
+    vehiclesHint: 'Quanto a frequência de pico da linha cai com os cortes propostos, em carros',
+    km:           'Km/dia liberável',
+    kmHint:       'Km das viagens que deixam de rodar com os cortes propostos',
+    change:       'Corte',
+    changeHint:   'Quanto a frequência cai, em carros: frota atual − proposta',
+    column:       'Sobra (veíc·h)',
+    columnHint:   'Carros acima da necessária (e do piso de serviço) × as horas da faixa',
+    none:         'nenhum corte possível',
+    empty:        'Nenhuma linha com sobra e confiança média ou alta.',
+    low:          'Confiança baixa ou sem sobra',
+  },
+  SHORTAGE: {
+    tab:          'Falta',
+    measure:      'veíc·h de falta',
+    measureHint:  'Soma, faixa a faixa, dos carros que faltam para a frota necessária × as horas da faixa',
+    vehicles:     'Carros a acrescentar',
+    vehiclesHint: 'Quanto a frequência de pico da linha sobe com os reforços propostos, em carros',
+    km:           'Km/dia a acrescentar',
+    kmHint:       'Km das viagens que passam a rodar com os reforços propostos',
+    change:       'Reforço',
+    changeHint:   'Quanto a frequência sobe, em carros: proposta − frota atual',
+    column:       'Falta (veíc·h)',
+    columnHint:   'Carros que faltam para a necessária × as horas da faixa',
+    none:         'nenhum reforço possível',
+    empty:        'Nenhuma sugestão com os filtros aplicados, oferta aderente a demanda.',
+    low:          'Confiança baixa ou sem falta',
+  },
+}
+
 const INTENSITY_LABEL: Record<AdherenceIntensity, string> = {
   LIGHT:    'Leve',
   MODERATE: 'Moderada',
@@ -75,6 +115,7 @@ export default function VehiclePlanAdherencePage() {
   const [branchIds, setBranchIds] = useState<string[]>([])
   const [families, setFamilies]   = useState(true)
   const [intensity, setIntensity] = useState<AdherenceIntensity>('MODERATE')
+  const [mode, setMode]           = useState<AdherenceMode>('EXCESS')
   const [open, setOpen]           = useState<Set<string>>(new Set())
   const [selected, setSelected]   = useState<Set<string>>(new Set())
   const [showLow, setShowLow]     = useState(false)
@@ -95,13 +136,14 @@ export default function VehiclePlanAdherencePage() {
   const peaks = useMemo(() => (dayTypeCode ? applied[dayTypeCode] ?? storedPeaks(dayTypeCode) : null), [dayTypeCode, applied])
 
   const { data, error, isFetching } = useQuery<AdherenceResult>({
-    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families, intensity, peaks],
+    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families, intensity, peaks, mode],
     enabled:  peaks != null,
     queryFn:  async () => {
       const params = new URLSearchParams()
       if (branchIds.length > 0) params.set('branches', branchIds.join(','))
       if (!families) params.set('families', 'false')
       params.set('intensity', intensity)
+      params.set('mode', mode)
       params.set('peaks', peaksParam(peaks ?? []))
       const res  = await apiFetch(`/transit/vehicle-plan/${id}/adherence?${params}`)
       const json = await res.json().catch(() => ({}))
@@ -163,6 +205,8 @@ export default function VehiclePlanAdherencePage() {
   const changeBranches = (ids: string[]) => { setBranchIds(ids); setSelected(new Set()) }
   const toggleFamilies = () => { setFamilies(v => !v); setSelected(new Set()) }
   const changeIntensity = (v: AdherenceIntensity) => { setIntensity(v); setSelected(new Set()) }
+  const changeMode      = (v: AdherenceMode) => { setMode(v); setSelected(new Set()) }
+  const text = MODE_TEXT[data?.mode ?? mode]
   // kept per day type in this browser; null: back to the default
   function applyPeaks(next: [number, number][] | null) {
     if (!dayTypeCode) return
@@ -186,6 +230,7 @@ export default function VehiclePlanAdherencePage() {
         branches={branchAbbr(unit)}
         demandFrom={unit.demandFrom ? data?.dayTypeNames[unit.demandFrom] ?? unit.demandFrom : null}
         peakHours={data?.reference.peakHours ?? []}
+        mode={data?.mode ?? mode}
         isOpen={open.has(key)}
         onToggle={() => setOpen(prev => toggled(prev, key))}
         isSelected={selected.has(key)}
@@ -212,6 +257,19 @@ export default function VehiclePlanAdherencePage() {
               ? `${data.options.plan.dayTypeName} · picos ${peaksLabel(data.reference.peakHours)} · ${measured.length} ${measured.length === 1 ? 'linha' : 'linhas'} com demanda`
               : '…'}
           </span>
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Oferta</span>
+          <div className="inline-flex rounded-md border border-border p-0.5">
+            {(['EXCESS', 'SHORTAGE'] as const).map(m => (
+              <button
+                key={m} type="button" onClick={() => changeMode(m)}
+                className={cn('px-3 py-1 text-sm rounded-sm', mode === m ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground hover:text-foreground')}
+              >
+                {MODE_TEXT[m].tab}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex flex-col gap-1 w-72">
           <span className="text-xs text-muted-foreground">Empresas</span>
@@ -248,7 +306,7 @@ export default function VehiclePlanAdherencePage() {
       {data && (
         <>
           <div className="rounded-lg border border-border divide-y divide-border">
-            {main.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">Nenhuma linha com sobra e confiança média ou alta.</p>}
+            {main.length === 0 && <p className="px-4 py-6 text-sm text-muted-foreground">{text.empty}</p>}
             {main.map(renderUnit)}
           </div>
 
@@ -256,7 +314,7 @@ export default function VehiclePlanAdherencePage() {
             <div className="flex flex-col gap-2">
               <button type="button" onClick={() => setShowLow(v => !v)} className="flex items-center gap-1.5 self-start text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground">
                 {showLow ? <Icons.ChevronDown className="w-3.5 h-3.5" /> : <Icons.ChevronRight className="w-3.5 h-3.5" />}
-                Confiança baixa ou sem sobra ({low.length})
+                {text.low} ({low.length})
               </button>
               {showLow && <div className="rounded-lg border border-border divide-y divide-border">{low.map(renderUnit)}</div>}
             </div>
@@ -279,7 +337,8 @@ export default function VehiclePlanAdherencePage() {
             Oferta necessária a {data.reference.peak}% de ocupação nos picos ({peaksLabel(data.reference.peakHours)})
             e {data.reference.offPeak}% fora deles; um corte não deixa intervalo acima de {data.reference.maxHeadway}′
             ({shareLabel(data.reference.maxCutShare)}), e a oferta até esse intervalo (e 1 carro) é serviço, não sobra.
-            Confiança: porte da linha e qualidade do dado. Ordem: sobra × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
+            {data.mode === 'SHORTAGE' && 'O reforço não tem limite por faixa. '}
+            Confiança: porte da linha e qualidade do dado. Ordem: {data.mode === 'SHORTAGE' ? 'falta' : 'sobra'} × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
           </p>
         </>
       )}
@@ -301,12 +360,13 @@ const toggled  = (set: Set<string>, key: string) => {
   return next
 }
 
-function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle, isSelected, onSelect }: {
+function UnitRow({ unit, name, branches, demandFrom, peakHours, mode, isOpen, onToggle, isSelected, onSelect }: {
   unit:       AdherenceUnit
   name:       string
   branches:   string
   demandFrom: string | null
   peakHours:  [number, number][]
+  mode:       AdherenceMode
   isOpen:     boolean
   onToggle:   () => void
   isSelected: boolean
@@ -316,7 +376,8 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
   const Chevron = isOpen ? Icons.ChevronDown : Icons.ChevronRight
   // what the confidence weighed: the size, the alerts it counts, a borrowed demand — or nothing to cut
   const cars    = Math.round(unit.peakFleet)
-  const factors = unit.gainVehHours <= 0 ? ['nenhum corte possível'] : [
+  const text    = MODE_TEXT[mode]
+  const factors = unit.gainVehHours <= 0 ? [text.none] : [
     `${cars} ${cars === 1 ? 'carro' : 'carros'} no pico`,
     ...unit.alerts.filter(a => ADHERENCE_CONFIDENCE_ALERTS.includes(a)).map(a => ALERT_LABEL[a].toLowerCase()),
     ...(demandFrom ? [`demanda ${demandFrom}`] : []),
@@ -338,9 +399,9 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
         {unit.confidence && <span title={factors.join(' · ')}><Badge {...CONFIDENCE[unit.confidence]} /></span>}
         {demandFrom && <Badge label={`Demanda ${demandFrom}`} color="info" />}
         {unit.alerts.filter(a => a !== 'NO_DEMAND').map(a => <Badge key={a} label={ALERT_LABEL[a]} color="warning" />)}
-        <span className="ml-auto text-right whitespace-nowrap cursor-help" title="Soma, faixa a faixa, dos carros acima da frota necessária × as horas da faixa">
-          <span className="text-lg font-semibold tabular-nums">{fmt1(unit.slackVehHours)}</span>
-          <span className="ml-1 text-xs text-muted-foreground">veíc·h de sobra</span>
+        <span className="ml-auto text-right whitespace-nowrap cursor-help" title={text.measureHint}>
+          <span className="text-lg font-semibold tabular-nums">{fmt1(mode === 'SHORTAGE' ? unit.shortVehHours : unit.slackVehHours)}</span>
+          <span className="ml-1 text-xs text-muted-foreground">{text.measure}</span>
         </span>
       </div>
 
@@ -348,15 +409,15 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
       <div className="flex items-end gap-6 pl-14">
         <Stat label="Frota pico" hint="Maior frequência da linha numa faixa, em carros (ciclo × partidas ÷ minutos)" value={fmt1(unit.peakFleet)} />
         <Stat label="Ocup. pico / entrepico" hint="Maior ocupação atual nas faixas de pico / fora do pico" value={<><Occ value={unit.occupancyPeak} /> <span className="text-muted-foreground">/</span> <Occ value={unit.occupancyOffPeak} /></>} />
-        <Stat label="Carros liberáveis" hint="Quanto a frequência de pico da linha cai com os cortes propostos, em carros" value={unit.freedVehicles >= 0.05 ? fmt1(unit.freedVehicles) : '—'} />
-        <Stat label="Km/dia liberável" hint="Km das viagens que deixam de rodar com os cortes propostos" value={unit.freedKm >= 0.5 ? fmtInt(unit.freedKm) : '—'} />
+        <Stat label={text.vehicles} hint={text.vehiclesHint} value={unit.vehiclesChanged >= 0.05 ? fmt1(unit.vehiclesChanged) : '—'} />
+        <Stat label={text.km} hint={text.kmHint} value={unit.kmChanged >= 0.5 ? fmtInt(unit.kmChanged) : '—'} />
         <div className="ml-auto flex flex-col gap-1">
-          <SparkLegend />
-          <Spark bands={unit.bands} peakHours={peakHours} />
+          <SparkLegend mode={mode} />
+          <Spark bands={unit.bands} peakHours={peakHours} mode={mode} />
         </div>
       </div>
 
-      {isOpen && <BandTable unit={unit} />}
+      {isOpen && <BandTable unit={unit} mode={mode} />}
     </div>
   )
 }
@@ -365,11 +426,9 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
 const COLUMN_HINT = {
   fleet:     'Frequência real do plano na faixa, em carros: ciclo × partidas ÷ minutos',
   proposed:  'Carros inteiros propostos para a faixa',
-  cut:       'Quanto a frequência cai, em carros: frota atual − proposta',
-  occupancy: 'Ocupação da hora mais carregada da faixa, no sentido mais carregado: atual → com o corte / referência (90% nos picos, 80% fora deles)',
-  headway:   'Intervalo entre partidas: atual → com o corte',
+  occupancy: 'Ocupação da hora mais carregada da faixa, no sentido mais carregado: atual → com a proposta / referência da intensidade (pico ou fora dele)',
+  headway:   'Intervalo entre partidas: atual → com a proposta',
   needed:    'Frota que leva a hora mais carregada à ocupação de referência, sem arredondar',
-  slack:     'Carros acima da necessária × as horas da faixa',
 }
 
 function Th({ hint, children, left }: { hint?: string; children: React.ReactNode; left?: boolean }) {
@@ -381,7 +440,8 @@ function Th({ hint, children, left }: { hint?: string; children: React.ReactNode
 }
 
 /** The proposed change band by band — and, in a family, line by line within the band. */
-function BandTable({ unit }: { unit: AdherenceUnit }) {
+function BandTable({ unit, mode }: { unit: AdherenceUnit; mode: AdherenceMode }) {
+  const text   = MODE_TEXT[mode]
   const family = unit.lineIds.length > 1
   const codeOf = (lineId: string) => unit.codes[unit.lineIds.indexOf(lineId)] ?? ''
   return (
@@ -393,11 +453,11 @@ function BandTable({ unit }: { unit: AdherenceUnit }) {
             {family && <Th left>Linha</Th>}
             <Th hint={COLUMN_HINT.fleet}>Frota</Th>
             <Th hint={COLUMN_HINT.proposed}>Proposta</Th>
-            <Th hint={COLUMN_HINT.cut}>Corte</Th>
+            <Th hint={text.changeHint}>{text.change}</Th>
             <Th hint={COLUMN_HINT.occupancy}>Ocupação</Th>
             <Th hint={COLUMN_HINT.headway}>Intervalo</Th>
             <Th hint={COLUMN_HINT.needed}>Necessária</Th>
-            <Th hint={COLUMN_HINT.slack}>Sobra (veíc·h)</Th>
+            <Th hint={text.columnHint}>{text.column}</Th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
@@ -417,7 +477,7 @@ function BandTable({ unit }: { unit: AdherenceUnit }) {
                     {family && <td className="!text-left font-medium">{codeOf(l.lineId)}</td>}
                     <td>{fmt1(l.fleet)}</td>
                     <td>{l.proposed ?? '—'}</td>
-                    <td className={cn(l.proposed != null && 'font-semibold text-yellow-600 dark:text-yellow-400')}>{l.proposed != null ? `−${fmt1(l.fleet - l.proposed)}` : '—'}</td>
+                    <td className={cn(l.proposed != null && 'font-semibold text-yellow-600 dark:text-yellow-400')}>{l.proposed == null ? '—' : l.proposed < l.fleet ? `−${fmt1(l.fleet - l.proposed)}` : `+${fmt1(l.proposed - l.fleet)}`}</td>
                     {k === 0 && (
                       <td rowSpan={rows} className="align-top whitespace-nowrap">
                         <Occ value={band.occupancy} />
@@ -432,7 +492,7 @@ function BandTable({ unit }: { unit: AdherenceUnit }) {
                     {k === 0 && (
                       <>
                         <td rowSpan={rows} className="align-top">{band.neededFleet == null ? '—' : fmt1(band.neededFleet)}</td>
-                        <td rowSpan={rows} className="align-top">{band.slackVehHours > 0.05 ? fmt1(band.slackVehHours) : '—'}</td>
+                        <td rowSpan={rows} className="align-top">{(mode === 'SHORTAGE' ? band.shortVehHours : band.slackVehHours) > 0.05 ? fmt1(mode === 'SHORTAGE' ? band.shortVehHours : band.slackVehHours) : '—'}</td>
                       </>
                     )}
                   </tr>
@@ -467,7 +527,7 @@ function Occ({ value, bold }: { value: number | null; bold?: boolean }) {
 
 const SPARK_FROM = 4
 
-function SparkLegend() {
+function SparkLegend({ mode }: { mode: AdherenceMode }) {
   const item = (swatch: React.ReactNode, label: string) => (
     <span className="flex items-center gap-1">{swatch}{label}</span>
   )
@@ -475,15 +535,17 @@ function SparkLegend() {
     <div className="flex items-center justify-end gap-3 text-[10px] text-muted-foreground">
       {item(<span className="inline-block w-3 h-0.5 bg-sky-500" />, 'oferta')}
       {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-foreground/20" />, 'necessária')}
-      {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-yellow-500/40" />, 'sobra')}
+      {mode === 'SHORTAGE'
+        ? item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-destructive/40" />, 'falta')
+        : item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-yellow-500/40" />, 'sobra')}
       {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-primary/15 border-t-2 border-primary/60" />, 'pico')}
     </div>
   )
 }
 
-/** Supply (step line) over the need (filled area), band by band; the slack between them, the peaks
- *  shaded. */
-function Spark({ bands, peakHours }: { bands: AdherenceBand[]; peakHours: [number, number][] }) {
+/** Supply (step line) over the need (filled area), band by band; the slack (or, in SHORTAGE, the
+ *  shortage) between them, the peaks shaded. */
+function Spark({ bands, peakHours, mode }: { bands: AdherenceBand[]; peakHours: [number, number][]; mode: AdherenceMode }) {
   const W = 300, H = 44, AXIS = 10, PH = H - AXIS
   const end = Math.max(24, ...bands.map(b => b.to))
   const max = Math.max(1, ...bands.map(b => Math.max(b.fleet, b.neededFleet ?? 0)))
@@ -502,10 +564,13 @@ function Spark({ bands, peakHours }: { bands: AdherenceBand[]; peakHours: [numbe
           <rect x={x(a)} y={0} width={x(b) - x(a)} height={2} className="fill-primary/60" />
         </g>
       ))}
-      {bands.map(b => b.fleet > need(b) && (
+      {mode === 'EXCESS' && bands.map(b => b.fleet > need(b) && (
         <rect key={b.from} x={x(b.from)} y={y(b.fleet)} width={x(b.to) - x(b.from)} height={y(need(b)) - y(b.fleet)} className="fill-yellow-500/25" />
       ))}
       {bands.length > 0 && <path d={needArea} className="fill-foreground/20" />}
+      {mode === 'SHORTAGE' && bands.map(b => need(b) > b.fleet && (
+        <rect key={b.from} x={x(b.from)} y={y(need(b))} width={x(b.to) - x(b.from)} height={y(b.fleet) - y(need(b))} className="fill-destructive/40" />
+      ))}
       <path d={supplyLine} className="fill-none stroke-sky-500" strokeWidth={1.5} />
       {[6, 9, 12, 15, 18, 21].map(h => (
         <text key={h} x={x(h)} y={H - 1} textAnchor="middle" className="fill-muted-foreground text-[9px]">{h}h</text>
