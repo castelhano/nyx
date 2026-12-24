@@ -14,6 +14,8 @@
 
 
 ## Alto
+[ ] Planejamento por meta combinado? Ajustar a oferta a demanda
+[ ] BUG no completar meta: cenario, mandei sugerir reduçãod e 4 carros > desmarquei uma linha e mandei Completar Meta, adicionou 3 novas linhas com redução em todas elas chegando a 6 carros de redução (dois acima do devido..)
 [ ] Ao editar feriado, alt+g parece nao estar ativo para gravar (confirmar)
 [ ] Relatorio linha (horarios corridos)
 [ ] Edição da escala diária
