@@ -114,8 +114,10 @@ Confidence is the worst of two factors:
 - `splits` is the adherence's band limits (`adherenceSplits`). The goal cuts its bands there too
   (`vehiclePlanGoalSchema.splits`), so both screens have the **same bands**.
 - The goal page analyzes on arrival and replaces its own suggestion with the cuts
-  (`mapAdherenceCuts`). A reinforcement is a negative cut. A goal band takes the smallest change of the
-  adherence bands inside it.
+  (`mapAdherenceCuts`). A reinforcement is a negative cut. Each cut carries its target fleet, and the
+  goal band lands on it: the goal measures a line's fleet on its own, finer bands (a 15:30–16:00 band
+  of 5 under the adherence's 15:00–16:00 of 6), so the count of cars would cut too deep. A goal band
+  takes the smallest change of the adherence bands inside it.
 - The goal becomes what the levers reach:
   - `FLEET_REDUCE` or `FLEET_INCREASE` when the plan's peak moves;
   - otherwise `KM_REDUCE` or `KM_INCREASE`, the share rounded down to the form's 0.5 step.

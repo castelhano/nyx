@@ -292,6 +292,19 @@ describe('adherence — to the goal', () => {
     expect(cutAt(5)).toBe(0)   // 04:00–05:30 holds 04:00–05:00 (no cut) and 05:00–05:30 (1)
     expect(cutAt(18.5)).toBe(0) // 18:00–24:00 holds 18:00–19:00 (1) and 19:00–24:00 (none)
   })
+
+  it('lands a goal band on the adherence\'s target fleet, not its count of cars', () => {
+    // line 309, Saturday: the adherence's 6 → 3 over a goal band of 5 took it to 2 (72′)
+    const ctx = goalContext(shuttle(L1, 6), [line(L1, '101', metrics(both(100)))])
+    const i = ctx.lines[0].bands.findIndex(b => b.fleet === 6)
+    const smaller = { ...ctx, lines: [{ ...ctx.lines[0], bands: ctx.lines[0].bands.map((b, k) => k === i ? { ...b, fleet: 5 } : b) }] }
+    const { from, to } = ctx.lines[0].bands[i]
+    const lever = (cut: number, target?: number) =>
+      mapAdherenceCuts(smaller, [{ lineId: L1, from, to, cut, target }]).find(l => l.bandIndex === i)?.cut ?? 0
+    expect(lever(3, 3)).toBe(2)     // 5 → 3
+    expect(lever(-1, 7)).toBe(-2)   // 5 → 7
+    expect(lever(3)).toBe(3)        // stored before the target: the count, as it was
+  })
 })
 
 describe('adherence — real frequency, intensity, the goal\'s bands', () => {

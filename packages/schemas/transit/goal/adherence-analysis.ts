@@ -436,16 +436,19 @@ export interface AdherenceCut {
   from:   number
   to:     number
   cut:    number
+  /** the fleet the band runs after the change (planFleet − cut); absent in cuts stored before it */
+  target?: number
 }
 
 /** The units' cuts, every band of every line (a band without a cut too: it holds its goal band). */
 export function adherenceCuts(units: AdherenceUnit[]): AdherenceCut[] {
-  return units.flatMap(u => u.bands.flatMap(b => b.lines.map(l => ({ lineId: l.lineId, from: b.from, to: b.to, cut: l.cut }))))
+  return units.flatMap(u => u.bands.flatMap(b => b.lines.map(l => ({ lineId: l.lineId, from: b.from, to: b.to, cut: l.cut, target: l.planFleet - l.cut }))))
 }
 
-/** The cuts as the goal's levers, on the goal's own bands: a goal band takes the smallest change of the
- *  adherence bands inside it (never cutting or adding past the proposal anywhere; cuts and additions
- *  mixed: none), keeping one car. */
+/** The cuts as the goal's levers, on the goal's own bands: each adherence band's target fleet, so a
+ *  goal band split smaller than the adherence's (a lower fleet) isn't cut by the whole band's count.
+ *  A goal band takes the smallest change of the adherence bands inside it (never cutting or adding
+ *  past the proposal anywhere; cuts and additions mixed: none), keeping one car. */
 export function mapAdherenceCuts(context: GoalContext, cuts: AdherenceCut[]): GoalLever[] {
   const levers: GoalLever[] = []
   for (const line of context.lines) {
@@ -455,7 +458,8 @@ export function mapAdherenceCuts(context: GoalContext, cuts: AdherenceCut[]): Go
       if (band.fleet <= 0 || band.cycleMinutes <= 0) return
       const inside = own.filter(c => Math.min(c.to, band.to) - Math.max(c.from, band.from) > 1e-9)
       if (inside.length === 0) return
-      const cuts = inside.map(c => c.cut)
+      const cuts = inside.map(c => c.target == null || c.cut === 0 ? c.cut
+        : c.cut > 0 ? Math.max(0, band.fleet - c.target) : Math.min(0, band.fleet - c.target))
       const cut  = cuts.every(c => c >= 0) ? Math.min(band.fleet - 1, ...cuts) : cuts.every(c => c <= 0) ? Math.max(...cuts) : 0
       if (cut !== 0) levers.push({ lineId: line.lineId, bandIndex, cut })
     })

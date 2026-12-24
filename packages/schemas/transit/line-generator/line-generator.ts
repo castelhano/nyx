@@ -1221,6 +1221,16 @@ function applyAnchors(
     }
     const covering = times.findIndex(t => t != null && t >= lo - 1e-6 && t <= hi + 1e-6)
     if (covering !== -1) { pin(rounds[covering].id, a); continue }
+    // inside the window but not its margin (the closing pass leaves the last trip up to half a
+    // minute off): nudged onto the margin, never a reinforcement running alongside it
+    const near = times.findIndex(t => t != null && t >= a.from - 1e-6 && t <= a.to + 1e-6)
+    if (near !== -1) {
+      const fallback = windowAtMinutes(rows, anchorDep(rounds[near])) ?? rows[0]
+      const dep      = solveDep(a, Math.min(hi, Math.max(lo, times[near]!)), anchorDep(rounds[near]), fallback)
+      if (dep != null) rounds[near] = { ...rounds[near], ...build(dep, fallback), id: rounds[near].id }
+      pin(rounds[near].id, a)
+      continue
+    }
 
     const distance = (t: number | null) => t == null ? Infinity : t < lo ? lo - t : t > hi ? t - hi : 0
     const idx      = times.reduce<number>((best, t, i) => distance(t) < distance(times[best]) ? i : best, 0)

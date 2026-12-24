@@ -153,4 +153,16 @@ describe('goal generation — first and last trips', () => {
     expect(legs.some(l => l.direction === 'INBOUND' && Math.abs(l.departureMinutes - 310) < 0.5)).toBe(true)
     expect(Math.max(...legs.map(l => l.departureMinutes))).toBeCloseTo(470, 0)
   })
+
+  it('takes a last trip the closing pass left a fraction of a minute off as the anchor, no reinforcement alongside', () => {
+    // 75.025-min rounds: the 12th inbound lands at 20:35.3 — under the closing pass's half minute,
+    // outside the anchor's margin (line 309, Saturday: two cars ran 21:15 / 22:15 together)
+    const seed = [win(5, 24, 75 / 75.025)]
+    const ends = goalLineEnds([t('OUTBOUND', 300, 'b1'), t('INBOUND', 1235, 'b1')])!
+    const { rounds, warnings } = generateRounds(seed, ends.opStart, ends.opEnd, ends.firstDirection, ends.lastDirection, ends.anchors)
+    const lasts = rounds.flatMap(r => r.legs).filter(l => l.direction === 'INBOUND' && Math.abs(l.departureMinutes - 1235) < 1)
+    expect(lasts).toHaveLength(1)
+    expect(lasts[0].departureMinutes).toBeCloseTo(1235, 0)
+    expect(warnings.some(w => w.startsWith('Reforço'))).toBe(false)
+  })
 })
