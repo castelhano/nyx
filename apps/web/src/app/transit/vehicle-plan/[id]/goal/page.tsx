@@ -107,15 +107,17 @@ interface FormState {
   maxHeadwayMinutes:     string
   useLinesWithoutDemand: boolean
   fewestLines:           boolean
+  // band limits from the adherence (not on the form)
+  splits:                number[]
 }
 
 const EMPTY_FORM: FormState = {
   kind: 'FLEET_REDUCE', amount: 5, kmMode: 'OFF_PEAK', kmFrom: 9, kmTo: 15,
   branchIds: [], lineIds: [], lockedLineIds: [],
-  maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true, fewestLines: true,
+  maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true, fewestLines: true, splits: [],
 }
 
-/** A goal prefilled by the adherence's "Ajustar" — ?kind=&amount=&lines=&branches=&maxHeadway= (and
+/** A goal prefilled by the adherence's "Ajustar" — ?kind=&amount=&lines=&branches=&maxHeadway=&splits= (and
  *  &cuts=adherence: its cuts wait in sessionStorage); without a known kind, the empty form. The window
  *  is the whole day: the adherence measures every band. */
 function formFromParams(params: { get(name: string): string | null }): FormState {
@@ -131,6 +133,7 @@ function formFromParams(params: { get(name: string): string | null }): FormState
     branchIds:         list('branches'),
     lineIds:           list('lines'),
     maxHeadwayMinutes: params.get('maxHeadway') ?? '',
+    splits:            list('splits').map(Number).filter(Number.isFinite),
   }
 }
 
@@ -172,6 +175,7 @@ function toGoalInput(f: FormState): VehiclePlanGoalInput {
     maxHeadwayMinutes:     f.maxHeadwayMinutes ? Number(f.maxHeadwayMinutes) : null,
     useLinesWithoutDemand: f.useLinesWithoutDemand,
     strategy:              f.fewestLines ? 'FEWEST_LINES' : 'LEAST_IMPACT',
+    splits:                f.splits,
   }
 }
 

@@ -26,7 +26,9 @@ critério da medição.
 | Relação com a meta | Recurso próprio, mesmo motor (`goal-analysis`). A meta continua sendo onde o ajuste é feito |
 | Status do plano | A tela abre em qualquer status. **Ajustar** só em `DRAFT` |
 | Medição | Sobra por faixa = oferta atual − oferta necessária pela demanda, em veículo-hora |
-| Referência do necessário | Ocupação de **90% nos picos** (5h–8h, 15h–19h) e **80% fora deles** |
+| Referência do necessário | **Intensidade** escolhida na tela: Leve (80% pico / 60% fora), Moderada (85% / 70%, padrão), Intensa (90% / 80%). Picos: 5h–8h, 15h–19h |
+| Medição da oferta | Pela **frequência real** do plano (ciclo × partidas ÷ minutos, fracionária), a mesma do resumo por hora da meta. A proposta é em carros inteiros; uma proposta que tira menos de 0,3 carro da frequência real é descartada |
+| Faixas na meta | O Ajustar envia os limites de faixa da Aderência (`splits` da meta), e as faixas das duas telas ficam iguais |
 | Faixa | A janela de frequência (mesma frota e ciclo), como na meta. Sem medir por hora na v1 |
 | Sentido | O mais carregado de cada hora da faixa (ida de manhã, volta à tarde saem naturalmente) |
 | Empresas | Filtro múltiplo, como o `branchIds` da meta |
@@ -139,21 +141,22 @@ Saídas por linha:
 
 ## 4. Confiança
 
-Três fatores. O pior deles define o nível.
+O pior de dois fatores; uma linha com sobra mas sem nenhum corte possível é Baixa.
 
 | Fator | Alta | Média | Baixa |
 |---|---|---|---|
-| Aproveitamento | ≥ 70% | 30–70% | < 30% |
-| Porte (frota de pico) | ≥ 3 carros | 2 carros | 1 carro |
-| Qualidade do dado | sem alertas | 1 ocorrência: alerta leve (`IRREGULAR`, `ASYMMETRIC`, `DRIFTED`, `NO_CYCLE`) ou demanda emprestada | 2 ou mais ocorrências, ou `LOCKED` / `BUNDLED` / `ONE_WAY` |
+| Porte (frota de pico arredondada) | ≥ 3 carros | 2 carros | 1 carro |
+| Qualidade do dado | sem ocorrências | 1 ocorrência: `ASYMMETRIC`, `DRIFTED`, `NO_CYCLE` ou demanda emprestada | 2 ou mais, ou `LOCKED` / `BUNDLED` / `ONE_WAY` |
 
-- Demanda emprestada (`fromFallback`): além de contar no fator, mostra o badge `Demanda <dia base>`.
-- `NO_DEMAND`: sem badge, no fim da lista.
-- Sem sobra: sem badge (não há sugestão), posição 0.
-- `NO_KM` não conta: só afeta a coluna de km.
-- `ONE_WAY` é grave porque a meta deixa essas linhas de fora da sugestão e da geração.
-- Peso na ordenação: Alta 1,0 · Média 0,7 · Baixa 0,4.
-- `posição = sobra × peso`.
+- O aproveitamento (ganho ÷ sobra) é mostrado, não pesa: mede a perda por carros inteiros, não dúvida
+  sobre o dado.
+- `IRREGULAR` (frota dos blocos diferente da frequência) é só badge: diz respeito a como a meta regenera a
+  linha.
+- A sobra exclui o piso de serviço (1 carro e o intervalo máximo de 60′ por linha): oferta até ele é
+  serviço. Uma linha de 1 carro fica sem sobra.
+- Sem sobra ou `NO_DEMAND`: sem badge. Peso na ordenação: Alta 1,0 · Média 0,7 · Baixa 0,4.
+- A intensidade também limita o corte por faixa: Leve até ⅓ da frequência real, Moderada até metade,
+  Intensa sem limite.
 
 ## 5. Tela
 

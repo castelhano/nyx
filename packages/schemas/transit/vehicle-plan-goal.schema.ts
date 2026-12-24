@@ -37,6 +37,9 @@ export const vehiclePlanGoalSchema = z.object({
   // FEWEST_LINES: concentrate the changes on as few lines as possible (each line changed diverges
   // from its OSO); LEAST_IMPACT: the smallest change per line, spread over more lines
   strategy: z.enum(['FEWEST_LINES', 'LEAST_IMPACT']).default('FEWEST_LINES'),
+  // more hours the bands are cut at (decimal) — the adherence's band limits, so its cuts land on the
+  // same bands here
+  splits: z.array(z.number().min(0).max(30)).max(200).default([]),
 }).superRefine((goal, ctx) => {
   if (isFleetGoal(goal.kind) && !Number.isInteger(goal.amount)) {
     ctx.addIssue({ code: 'custom', path: ['amount'], message: 'Meta de frota em carros inteiros' })

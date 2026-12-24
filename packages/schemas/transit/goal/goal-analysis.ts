@@ -178,14 +178,14 @@ function spanSlots(from: number, to: number): number[] {
 }
 
 /** The hours a goal's bands are cut at: always the peaks' limits (so the plan's peak measures the
- *  same whatever the goal), plus a km goal's range — the analysis and the generation build the
- *  bands with the same splits, so a band index means the same in both. */
-export function goalBandSplits(goal: Pick<VehiclePlanGoal, 'kind' | 'kmWindow'>): number[] {
+ *  same whatever the goal), plus a km goal's range and the goal's own splits — the analysis and the
+ *  generation build the bands with the same splits, so a band index means the same in both. */
+export function goalBandSplits(goal: Pick<VehiclePlanGoal, 'kind' | 'kmWindow'> & { splits?: number[] }): number[] {
   const w = goal.kmWindow
   const range = (goal.kind === 'KM_REDUCE' || goal.kind === 'KM_INCREASE') && w.mode === 'RANGE' && w.from != null && w.to != null
     ? [w.from, w.to]
     : []
-  return [...GOAL_PEAK_HOURS.flat(), ...range]
+  return [...GOAL_PEAK_HOURS.flat(), ...range, ...(goal.splits ?? [])]
 }
 
 /** The band lies in the km window (after goalBandSplits, a band is never partly in it). */

@@ -1,8 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import {
-  analyzeAdherence, adherenceQuerySchema,
-  ADHERENCE_PEAK_HOURS, ADHERENCE_REFERENCE_PEAK, ADHERENCE_REFERENCE_OFF_PEAK,
-  type AdherenceUnit,
+  analyzeAdherence, adherenceQuerySchema, ADHERENCE_PEAK_HOURS, ADHERENCE_REFERENCES,
+  type AdherenceUnit, type AdherenceIntensity,
 } from '@nyx/schemas'
 import { PrismaService } from '../../../../../prisma/prisma.service'
 import { GoalContextLoader } from '../goal/goal-context.loader'
@@ -12,10 +11,12 @@ export interface AdherenceResult {
   // the plan, its lines (names, empresas running them) and its scope's empresas — the goal's options
   options:      GoalOptions
   // what the need is sized at, and the longest headway a cut may leave (maxGap's ideal)
-  reference:    { peakHours: [number, number][]; peak: number; offPeak: number; maxHeadway: number }
+  // and the most of a band's frequency a cut may take (null: no limit)
+  reference:    { peakHours: [number, number][]; peak: number; offPeak: number; maxCutShare: number | null; maxHeadway: number }
   // the query as applied
   branchIds:    string[]
   families:     boolean
+  intensity:    AdherenceIntensity
   units:        AdherenceUnit[]
   // names of the day types a demand was borrowed from (AdherenceUnit.demandFrom)
   dayTypeNames: Record<string, string>
@@ -33,13 +34,13 @@ export class VehiclePlanAdherenceService {
   async analyze(planId: string, query: unknown): Promise<AdherenceResult> {
     const parsed = adherenceQuerySchema.safeParse(query ?? {})
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map(i => i.message))
-    const { branches: branchIds, families } = parsed.data
+    const { branches: branchIds, families, intensity } = parsed.data
 
     const [options, { context, lineInputs, planCode, baseCode, parentOf }] = await Promise.all([
       this.goals.options(planId),
       this.contexts.load(planId),
     ])
-    const units = analyzeAdherence(context, lineInputs, { planDayTypeCode: planCode, baseDayTypeCode: baseCode, parentOf, families, branchIds })
+    const units = analyzeAdherence(context, lineInputs, { planDayTypeCode: planCode, baseDayTypeCode: baseCode, parentOf, families, branchIds, intensity })
 
     const borrowed = [...new Set(units.map(u => u.demandFrom).filter((c): c is string => !!c))]
     const dayTypes = borrowed.length > 0
@@ -49,11 +50,12 @@ export class VehiclePlanAdherenceService {
     return {
       options,
       reference:    {
-        peakHours: ADHERENCE_PEAK_HOURS, peak: ADHERENCE_REFERENCE_PEAK, offPeak: ADHERENCE_REFERENCE_OFF_PEAK,
+        peakHours: ADHERENCE_PEAK_HOURS, ...ADHERENCE_REFERENCES[intensity],
         maxHeadway: context.criteria.maxGap.idealMax,
       },
       branchIds,
       families,
+      intensity,
       units,
       dayTypeNames: Object.fromEntries(dayTypes.map(d => [d.code, d.name])),
     }

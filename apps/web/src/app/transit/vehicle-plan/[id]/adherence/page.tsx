@@ -8,13 +8,14 @@ import { Fragment, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  hourToLabel, adherenceCuts, adherenceCutsStorageKey,
-  type AdherenceUnit, type AdherenceBand, type AdherenceConfidence, type GoalLineAlert,
+  hourToLabel, adherenceCuts, adherenceCutsStorageKey, adherenceSplits, ADHERENCE_INTENSITIES, ADHERENCE_REFERENCES, ADHERENCE_CONFIDENCE_ALERTS,
+  type AdherenceUnit, type AdherenceBand, type AdherenceConfidence, type AdherenceIntensity, type GoalLineAlert,
 } from '@nyx/schemas'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
 import { Badge } from '@/components/ui/badge'
 import { MultiSelect } from '@/components/ui/multi-select'
 import { Switch } from '@/components/ui/switch'
+import { Select } from '@/components/ui/select'
 import { useTopbarActions } from '@/components/layout/topbar-actions-context'
 import { useShortcut } from '@/lib/keywatch'
 import { apiFetch } from '@/lib/auth'
@@ -27,9 +28,10 @@ interface AdherenceResult {
     lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
     branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
   }
-  reference:    { peakHours: [number, number][]; peak: number; offPeak: number; maxHeadway: number }
+  reference:    { peakHours: [number, number][]; peak: number; offPeak: number; maxCutShare: number | null; maxHeadway: number }
   branchIds:    string[]
   families:     boolean
+  intensity:    AdherenceIntensity
   units:        AdherenceUnit[]
   dayTypeNames: Record<string, string>
 }
@@ -53,6 +55,15 @@ const ALERT_LABEL: Record<GoalLineAlert, string> = {
   DRIFTED:    'Diverge da OSO',
 }
 
+const INTENSITY_LABEL: Record<AdherenceIntensity, string> = {
+  LIGHT:    'Leve',
+  MODERATE: 'Moderada',
+  INTENSE:  'Intensa',
+}
+
+// the most a band may lose, as the select shows it
+const shareLabel = (share: number | null) => (share == null ? 'sem limite por faixa' : `até ${share < 0.4 ? '⅓' : 'metade'} por faixa`)
+
 const fmt1   = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const fmtInt = (v: number) => Math.round(v).toLocaleString('pt-BR')
 const fmtMin = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}′` : '—')
@@ -62,16 +73,18 @@ export default function VehiclePlanAdherencePage() {
   const router  = useRouter()
   const [branchIds, setBranchIds] = useState<string[]>([])
   const [families, setFamilies]   = useState(true)
+  const [intensity, setIntensity] = useState<AdherenceIntensity>('MODERATE')
   const [open, setOpen]           = useState<Set<string>>(new Set())
   const [selected, setSelected]   = useState<Set<string>>(new Set())
   const [showLow, setShowLow]     = useState(false)
 
   const { data, error, isFetching } = useQuery<AdherenceResult>({
-    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families],
+    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families, intensity],
     queryFn:  async () => {
       const params = new URLSearchParams()
       if (branchIds.length > 0) params.set('branches', branchIds.join(','))
       if (!families) params.set('families', 'false')
+      params.set('intensity', intensity)
       const res  = await apiFetch(`/transit/vehicle-plan/${id}/adherence?${params}`)
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(extractError(json, 'Erro ao analisar a aderência'))
@@ -99,6 +112,8 @@ export default function VehiclePlanAdherencePage() {
     // kind and amount are placeholders the goal replaces (a valid km amount: the form's 0.5 step)
     const params = new URLSearchParams({ kind: 'KM_REDUCE', amount: '0.5', cuts: 'adherence' })
     params.set('lines', picked.flatMap(u => u.lineIds).join(','))
+    // the goal cuts its bands where these are cut, so the cuts land on the same bands
+    params.set('splits', adherenceSplits(picked).join(','))
     if (data.branchIds.length > 0) params.set('branches', data.branchIds.join(','))
     params.set('maxHeadway', String(data.reference.maxHeadway))
     router.push(`/transit/vehicle-plan/${id}/goal?${params}`)
@@ -128,6 +143,7 @@ export default function VehiclePlanAdherencePage() {
   // a filter change remakes the units (a family can split), so the selection starts over
   const changeBranches = (ids: string[]) => { setBranchIds(ids); setSelected(new Set()) }
   const toggleFamilies = () => { setFamilies(v => !v); setSelected(new Set()) }
+  const changeIntensity = (v: AdherenceIntensity) => { setIntensity(v); setSelected(new Set()) }
   const branchOptions = (data?.options.branches ?? []).map(b => ({ id: b.id, label: b.name, secondary: b.abbr }))
 
   const renderUnit = (unit: AdherenceUnit) => {
@@ -168,6 +184,16 @@ export default function VehiclePlanAdherencePage() {
         <div className="flex flex-col gap-1 w-72">
           <span className="text-xs text-muted-foreground">Empresas</span>
           <MultiSelect value={branchIds} options={branchOptions} onChange={changeBranches} placeholder="Todas" size="sm" />
+        </div>
+        <div className="flex flex-col gap-1 w-80" title="Quão cheia a faixa pode ficar (nos picos / fora deles) e quanto da frequência de uma faixa um corte pode tirar">
+          <span className="text-xs text-muted-foreground">Intensidade</span>
+          <Select size="sm" value={intensity} onChange={e => changeIntensity(e.target.value as AdherenceIntensity)}>
+            {ADHERENCE_INTENSITIES.map(k => (
+              <option key={k} value={k}>
+                {INTENSITY_LABEL[k]} ({ADHERENCE_REFERENCES[k].peak}% / {ADHERENCE_REFERENCES[k].offPeak}%, {shareLabel(ADHERENCE_REFERENCES[k].maxCutShare)})
+              </option>
+            ))}
+          </Select>
         </div>
         <label className="flex items-center gap-2 text-sm pb-1.5">
           <Switch checked={families} onToggle={toggleFamilies} />
@@ -220,8 +246,9 @@ export default function VehiclePlanAdherencePage() {
           <p className="text-xs text-muted-foreground">
             Oferta necessária a {data.reference.peak}% de ocupação nos picos
             ({data.reference.peakHours.map(([a, b]) => `${hourToLabel(a)}–${hourToLabel(b)}`).join(', ')})
-            e {data.reference.offPeak}% fora deles; um corte não deixa intervalo acima de {data.reference.maxHeadway}′.
-            Ordem: sobra × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
+            e {data.reference.offPeak}% fora deles; um corte não deixa intervalo acima de {data.reference.maxHeadway}′
+            ({shareLabel(data.reference.maxCutShare)}), e a oferta até esse intervalo (e 1 carro) é serviço, não sobra.
+            Confiança: porte da linha e qualidade do dado. Ordem: sobra × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
           </p>
         </>
       )}
@@ -252,10 +279,11 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
   onSelect:   (() => void) | null
 }) {
   const Chevron = isOpen ? Icons.ChevronDown : Icons.ChevronRight
-  const factors = [
-    `aprov. ${Math.round(unit.usage * 100)}%`,
-    `${unit.peakFleet} ${unit.peakFleet === 1 ? 'carro' : 'carros'}`,
-    ...unit.alerts.map(a => ALERT_LABEL[a].toLowerCase()),
+  // what the confidence weighed: the size, the alerts it counts, a borrowed demand — or nothing to cut
+  const cars    = Math.round(unit.peakFleet)
+  const factors = unit.gainVehHours <= 0 ? ['nenhum corte possível'] : [
+    `${cars} ${cars === 1 ? 'carro' : 'carros'} no pico`,
+    ...unit.alerts.filter(a => ADHERENCE_CONFIDENCE_ALERTS.includes(a)).map(a => ALERT_LABEL[a].toLowerCase()),
     ...(demandFrom ? [`demanda ${demandFrom}`] : []),
   ]
   return (
@@ -267,10 +295,10 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
           aria-label={`Selecionar ${unit.codes.join(' + ')}`}
           className="h-4 w-4 accent-current cursor-pointer disabled:cursor-default disabled:opacity-30"
         />
-        <button type="button" onClick={onToggle} className="text-muted-foreground hover:text-foreground" aria-label={isOpen ? 'Recolher' : 'Expandir'}>
+        <button type="button" onClick={onToggle} className="-m-1.5 p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent" aria-label={isOpen ? 'Recolher' : 'Expandir'}>
           <Chevron className="w-4 h-4" />
         </button>
-        <span className="font-semibold whitespace-nowrap">{unit.codes.join(' + ')}</span>
+        <button type="button" onClick={onToggle} className="font-semibold whitespace-nowrap hover:underline">{unit.codes.join(' + ')}</button>
         <span className="text-xs text-muted-foreground truncate">{name}{branches && ` · ${branches}`}</span>
         {unit.confidence && <span title={factors.join(' · ')}><Badge {...CONFIDENCE[unit.confidence]} /></span>}
         {demandFrom && <Badge label={`Demanda ${demandFrom}`} color="info" />}
@@ -283,9 +311,9 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
 
       {/* the numbers and the curve */}
       <div className="flex items-end gap-6 pl-14">
-        <Stat label="Frota pico" hint="Maior frota da linha numa faixa (ciclo ÷ intervalo)" value={unit.peakFleet} />
+        <Stat label="Frota pico" hint="Maior frequência da linha numa faixa, em carros (ciclo × partidas ÷ minutos)" value={fmt1(unit.peakFleet)} />
         <Stat label="Ocup. pico / entrepico" hint="Maior ocupação atual nas faixas de pico / fora do pico" value={<><Occ value={unit.occupancyPeak} /> <span className="text-muted-foreground">/</span> <Occ value={unit.occupancyOffPeak} /></>} />
-        <Stat label="Carros liberáveis" hint="Quanto a frota de pico da linha cai com os cortes propostos" value={unit.freedVehicles > 0 ? unit.freedVehicles : '—'} />
+        <Stat label="Carros liberáveis" hint="Quanto a frequência de pico da linha cai com os cortes propostos, em carros" value={unit.freedVehicles >= 0.05 ? fmt1(unit.freedVehicles) : '—'} />
         <Stat label="Km/dia liberável" hint="Km das viagens que deixam de rodar com os cortes propostos" value={unit.freedKm >= 0.5 ? fmtInt(unit.freedKm) : '—'} />
         <div className="ml-auto flex flex-col gap-1">
           <SparkLegend />
@@ -300,9 +328,9 @@ function UnitRow({ unit, name, branches, demandFrom, peakHours, isOpen, onToggle
 
 // what each column means — a header's tooltip
 const COLUMN_HINT = {
-  fleet:     'Carros da faixa no plano (ciclo ÷ intervalo)',
-  proposed:  'Carros da faixa com o corte proposto',
-  cut:       'Carros que a faixa perde',
+  fleet:     'Frequência real do plano na faixa, em carros: ciclo × partidas ÷ minutos',
+  proposed:  'Carros inteiros propostos para a faixa',
+  cut:       'Quanto a frequência cai, em carros: frota atual − proposta',
   occupancy: 'Ocupação da hora mais carregada da faixa, no sentido mais carregado: atual → com o corte / referência (90% nos picos, 80% fora deles)',
   headway:   'Intervalo entre partidas: atual → com o corte',
   needed:    'Frota que leva a hora mais carregada à ocupação de referência, sem arredondar',
@@ -339,12 +367,12 @@ function BandTable({ unit }: { unit: AdherenceUnit }) {
         </thead>
         <tbody className="divide-y divide-border">
           {unit.bands.map(band => {
-            const cut  = band.fleet - band.cutFleet
+            const changed = band.lines.some(l => l.proposed != null)
             const rows = band.lines.length
             return (
               <Fragment key={band.from}>
                 {band.lines.map((l, k) => (
-                  <tr key={l.lineId} className={cn('[&>td]:px-2 [&>td]:py-1 [&>td]:text-right', cut > 0 && 'bg-yellow-500/5')}>
+                  <tr key={l.lineId} className={cn('[&>td]:px-2 [&>td]:py-1 [&>td]:text-right', changed && 'bg-yellow-500/5')}>
                     {k === 0 && (
                       <td rowSpan={rows} className="!text-left align-top whitespace-nowrap">
                         {hourToLabel(band.from)}–{hourToLabel(band.to)}
@@ -352,19 +380,19 @@ function BandTable({ unit }: { unit: AdherenceUnit }) {
                       </td>
                     )}
                     {family && <td className="!text-left font-medium">{codeOf(l.lineId)}</td>}
-                    <td>{l.fleet}</td>
-                    <td>{l.fleet - l.cut}</td>
-                    <td className={cn(l.cut > 0 && 'font-semibold text-yellow-600 dark:text-yellow-400')}>{l.cut > 0 ? `−${l.cut}` : '—'}</td>
+                    <td>{fmt1(l.fleet)}</td>
+                    <td>{l.proposed ?? '—'}</td>
+                    <td className={cn(l.proposed != null && 'font-semibold text-yellow-600 dark:text-yellow-400')}>{l.proposed != null ? `−${fmt1(l.fleet - l.proposed)}` : '—'}</td>
                     {k === 0 && (
                       <td rowSpan={rows} className="align-top whitespace-nowrap">
                         <Occ value={band.occupancy} />
-                        {cut > 0 && <> → <Occ value={band.occupancyAfter} bold /></>}
+                        {changed && <> → <Occ value={band.occupancyAfter} bold /></>}
                         <span className="text-muted-foreground"> / {band.reference}%</span>
                       </td>
                     )}
                     <td className="whitespace-nowrap">
                       {fmtMin(l.headway)}
-                      {l.cut > 0 && <> → <span className="font-semibold">{fmtMin(l.headwayAfter)}</span></>}
+                      {l.proposed != null && <> → <span className="font-semibold">{fmtMin(l.headwayAfter)}</span></>}
                     </td>
                     {k === 0 && (
                       <>
@@ -413,7 +441,7 @@ function SparkLegend() {
       {item(<span className="inline-block w-3 h-0.5 bg-sky-500" />, 'oferta')}
       {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-foreground/20" />, 'necessária')}
       {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-yellow-500/40" />, 'sobra')}
-      {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-muted" />, 'pico')}
+      {item(<span className="inline-block w-2.5 h-2.5 rounded-[2px] bg-primary/15 border-t-2 border-primary/60" />, 'pico')}
     </div>
   )
 }
@@ -433,7 +461,12 @@ function Spark({ bands, peakHours }: { bands: AdherenceBand[]; peakHours: [numbe
   const supplyLine = bands.map((b, i) => `${i === 0 ? 'M' : 'L'}${x(b.from)},${y(b.fleet)} L${x(b.to)},${y(b.fleet)}`).join(' ')
   return (
     <svg width={W} height={H} className="block">
-      {peakHours.map(([a, b]) => <rect key={a} x={x(a)} y={0} width={x(b) - x(a)} height={PH} className="fill-muted/40" />)}
+      {peakHours.map(([a, b]) => (
+        <g key={a}>
+          <rect x={x(a)} y={0} width={x(b) - x(a)} height={PH} className="fill-primary/10" />
+          <rect x={x(a)} y={0} width={x(b) - x(a)} height={2} className="fill-primary/60" />
+        </g>
+      ))}
       {bands.map(b => b.fleet > need(b) && (
         <rect key={b.from} x={x(b.from)} y={y(b.fleet)} width={x(b.to) - x(b.from)} height={y(need(b)) - y(b.fleet)} className="fill-yellow-500/25" />
       ))}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  analyzeAdherence, buildGoalContext, adherenceCuts, mapAdherenceCuts, GOAL_PEAK_HOURS,
+  analyzeAdherence, buildGoalContext, adherenceCuts, adherenceSplits, mapAdherenceCuts, goalBandSplits, GOAL_PEAK_HOURS,
+  ADHERENCE_CONFIDENCE_ALERTS,
   type AdherenceOptions, type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction,
 } from '@nyx/schemas'
 
@@ -46,7 +47,8 @@ function shuttle(lineId: string, fleet: number, branchId: string = A): GoalBlock
 }
 
 const options = (extra: Partial<AdherenceOptions> = {}): AdherenceOptions => ({
-  planDayTypeCode: 'U', baseDayTypeCode: null, parentOf: {}, families: true, branchIds: [], ...extra,
+  // INTENSE: 90% in the peaks, 80% outside them — the references these cases are written for
+  planDayTypeCode: 'U', baseDayTypeCode: null, parentOf: {}, families: true, branchIds: [], intensity: 'INTENSE', ...extra,
 })
 
 function analyze(blocks: GoalBlockInput[], inputs: GoalLineInput[], opts: Partial<AdherenceOptions> = {}, maxGapIdeal?: number) {
@@ -128,12 +130,37 @@ describe('adherence — measurement', () => {
 })
 
 describe('adherence — confidence and order', () => {
-  it('a one-car line has slack but nothing to cut: low confidence', () => {
+  it('a one-car line has no slack: its car is the service floor', () => {
     const [u] = analyze(shuttle(L1, 1), [line(L1, '101', metrics(both(10)))])
+    expect(u.slackVehHours).toBe(0)
+    expect(u.gainVehHours).toBe(0)
+    expect(u.confidence).toBeNull()
+  })
+
+  it('slack that no cut takes is low confidence', () => {
+    // 2 cars, little demand: slack above the one-car floor, but LIGHT lets a band lose a third at most
+    const [u] = analyze(shuttle(L1, 2), [line(L1, '101', metrics(both(10)))], { intensity: 'LIGHT' })
     expect(u.slackVehHours).toBeGreaterThan(0)
     expect(u.gainVehHours).toBe(0)
-    expect(u.freedVehicles).toBe(0)
     expect(u.confidence).toBe('LOW')
+  })
+
+  it('an IRREGULAR line (the blocks\' fleet off the frequency\'s) shows it, its confidence untouched', () => {
+    const inputs = [line(L1, '101', metrics(both(100)))]
+    const ctx = buildGoalContext(shuttle(L1, 6), inputs, criteria())
+    ctx.lines[0].alerts.push('IRREGULAR')
+    const [u] = analyzeAdherence(ctx, inputs, options())
+    expect(u.alerts).toContain('IRREGULAR')
+    expect(ADHERENCE_CONFIDENCE_ALERTS).not.toContain('IRREGULAR')
+    expect(u.confidence).toBe('HIGH')
+  })
+
+  it('a light intensity takes a third of a band\'s frequency at most', () => {
+    // 6 cars, quiet bands: the headway would allow 1, LIGHT keeps 4, MODERATE 3
+    const inputs = [line(L1, '101', metrics(both(20)))]
+    expect(bandAt(analyze(shuttle(L1, 6), inputs, { intensity: 'LIGHT' })[0], 10).cutFleet).toBe(4)
+    expect(bandAt(analyze(shuttle(L1, 6), inputs, { intensity: 'MODERATE' })[0], 10).cutFleet).toBe(3)
+    expect(bandAt(analyze(shuttle(L1, 6), inputs, { intensity: 'INTENSE' })[0], 10).cutFleet).toBe(1)
   })
 
   it('a two-car line is at most medium', () => {
@@ -264,5 +291,71 @@ describe('adherence — to the goal', () => {
     expect(cutAt(16)).toBe(1)  // 15:30–18:00, all peak
     expect(cutAt(5)).toBe(0)   // 04:00–05:30 holds 04:00–05:00 (no cut) and 05:00–05:30 (1)
     expect(cutAt(18.5)).toBe(0) // 18:00–24:00 holds 18:00–19:00 (1) and 19:00–24:00 (none)
+  })
+})
+
+describe('adherence — real frequency, intensity, the goal\'s bands', () => {
+  // departures every 17 min on a 60-min cycle: 3.53 vehicles of frequency, 4 in the goal's count
+  const every17: GoalBlockInput[] = [{
+    id: 'b', branchId: A,
+    trips: Array.from({ length: 67 }, (_, i) => 240 + i * 17).flatMap(d => [
+      { lineId: L1, direction: 'OUTBOUND' as Direction, departureMinutes: d,      arrivalMinutes: d + 25 },
+      { lineId: L1, direction: 'INBOUND'  as Direction, departureMinutes: d + 30, arrivalMinutes: d + 55 },
+    ]),
+  }]
+
+  it('measures the plan by its real frequency, proposes whole vehicles', () => {
+    const [u] = analyze(every17, [line(L1, '101', metrics(both(100)))])
+    const l = bandAt(u, 10).lines[0]
+    expect(l.planFleet).toBe(4)
+    expect(l.fleet).toBeCloseTo(60 / 17, 1)
+    expect(l.headway).toBeCloseTo(17, 0)
+    // 100/h fits 2 cars at 80%: two off the goal's 4, 1.53 off the real frequency
+    expect(l.proposed).toBe(2)
+    expect(l.cut).toBe(2)
+    expect(bandAt(u, 10).fleet - bandAt(u, 10).cutFleet).toBeCloseTo(60 / 17 - 2, 1)
+  })
+
+  it('drops a proposal that takes less than 0.3 of a car off the real frequency', () => {
+    // every 28 min on a 60-min cycle: 2.14 vehicles, 3 in the goal's count; a 40-min ideal headway
+    // stops at 2 cars — 0.14 off the real frequency, not worth regenerating the band
+    const every28: GoalBlockInput[] = [{
+      id: 'b', branchId: A,
+      trips: Array.from({ length: 41 }, (_, i) => 240 + i * 28).flatMap(d => [
+        { lineId: L1, direction: 'OUTBOUND' as Direction, departureMinutes: d,      arrivalMinutes: d + 25 },
+        { lineId: L1, direction: 'INBOUND'  as Direction, departureMinutes: d + 30, arrivalMinutes: d + 55 },
+      ]),
+    }]
+    const [u] = analyze(every28, [line(L1, '101', metrics(both(20)))], {}, 40)
+    const l = bandAt(u, 10).lines[0]
+    expect(l.planFleet).toBe(3)
+    expect(l.proposed).toBeNull()
+    expect(l.cut).toBe(0)
+    expect(u.gainVehHours).toBe(0)
+  })
+
+  it('cuts less at a lighter intensity', () => {
+    // 6 cars, 200/h: INTENSE (80% off-peak) keeps 4 cars, LIGHT (60%) keeps 5
+    const inputs = [line(L1, '101', metrics(both(200)))]
+    const [intense] = analyze(shuttle(L1, 6), inputs, { intensity: 'INTENSE' })
+    const [light]   = analyze(shuttle(L1, 6), inputs, { intensity: 'LIGHT' })
+    expect(bandAt(intense, 10).cutFleet).toBe(4)
+    expect(bandAt(light, 10).cutFleet).toBe(5)
+    expect(bandAt(light, 10).reference).toBe(60)
+    expect(light.slackVehHours).toBeLessThan(intense.slackVehHours)
+  })
+
+  it('with its splits, the goal\'s bands are the adherence\'s and take the same cuts', () => {
+    const inputs = [line(L1, '101', metrics(both(204)))]
+    const [u] = analyze(shuttle(L1, 4), inputs)
+    const splits = goalBandSplits({ kind: 'FLEET_REDUCE', kmWindow: { mode: 'ALL', from: null, to: null }, splits: adherenceSplits([u]) })
+    const ctx = buildGoalContext(shuttle(L1, 4), inputs, criteria(), splits)
+    const measured = ctx.lines[0].bands.filter(b => b.fleet > 0 && b.cycleMinutes > 0)
+    expect(measured.map(b => [b.from, b.to])).toEqual(u.bands.map(b => [b.from, b.to]))
+    const levers = mapAdherenceCuts(ctx, adherenceCuts([u]))
+    for (const b of u.bands) {
+      const i = ctx.lines[0].bands.findIndex(g => g.from === b.from)
+      expect(levers.find(l => l.bandIndex === i)?.cut ?? 0).toBe(b.lines[0].cut)
+    }
   })
 })
