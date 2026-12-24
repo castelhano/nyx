@@ -7,7 +7,7 @@ import { Icons }             from '@/lib/icons'
 import { AutoBreadcrumb }    from '@/core/AutoBreadcrumb'
 import { usePageGuard }      from '@/core/usePageGuard'
 import { useRecordQuery }    from '@/core/useRecordQuery'
-import { useTopbarActions, type TopbarStatus, type TopbarStatusItem } from '@/components/layout/topbar-actions-context'
+import { useTopbarActions, type TopbarAction, type TopbarStatus, type TopbarStatusItem } from '@/components/layout/topbar-actions-context'
 import { apiFetch }          from '@/lib/auth'
 import { useToast }          from '@/lib/toast-context'
 import { useConfirm }        from '@/lib/confirm-context'
@@ -691,57 +691,69 @@ export default function VehiclePlanPage() {
         onClick:  () => setOptimizeTab(solverJob ? 'scenarios' : 'panel'),
         disabled: isPending || pendingCount > 0,
       }] : []),
-      // adherence: supply × demand per line, read-only on any status — reads the saved plan
-      ...(!isNew ? [{
-        label:    'Aderência',
-        icon:     Icons.Scale,
-        onClick:  () => router.push(`/transit/vehicle-plan/${id}/adherence`),
-        disabled: pendingCount > 0,
-        overflow: true,
-      }] : []),
-      // goal planning (docs/architecture/transit/goal-planning.md) — only on a draft, like the other generators
-      ...(!isNew && canUpdate ? [{
-        label:    'Planejar por meta',
-        icon:     Icons.Target,
-        onClick:  () => router.push(`/transit/vehicle-plan/${id}/goal`),
-        disabled: status !== 'DRAFT' || pendingCount > 0,
-        overflow: true,
-      }] : []),
-      // CSV export — reads the saved plan, so not with pending Gantt edits
-      ...(!isNew ? [{
-        label:    'Exportar Plano',
-        icon:     Icons.FileSpreadsheet,
-        onClick:  () => {
-          if (pendingCount > 0) { toast.error('Salve ou descarte as alterações pendentes antes de exportar'); return }
-          setCsvExportOpen(true)
-        },
-        overflow: true,
-      }] : []),
-      // a conventional plan (no base) duplicated into a special one — Férias, Especial
-      ...(!isNew && canUpdate && ganttData?.plan?.dayType && !ganttData.plan.baseDayType ? [{
-        label:    'Duplicar como dia especial',
-        icon:     Icons.Copy,
-        onClick:  () => setDuplicateSpecialOpen(true),
-        disabled: pendingCount > 0,
-        overflow: true,
-      }] : []),
-      // activate
-      ...(!solverJob?.running && canEdit ? [{
-        label:    isPending ? 'Ativando…' : 'Ativar',
-        icon:     Icons.CheckCircle,
-        onClick:  () => setActivationOpen(true),
-        disabled: isPending,
-        overflow: true,
-      }] : []),
-      // delete
-      ...(!solverJob?.running && canEdit ? [{
-        label:    'Excluir',
-        icon:     Icons.Trash2,
-        onClick:  handleDelete,
-        disabled: isPending,
-        variant:  'destructive' as const,
-        overflow: true,
-      }] : []),
+      // ⋯ menu, in groups split by separators — an empty group (no permission, new plan)
+      // drops out with its separator
+      ...[
+        // activate
+        [
+          ...(!solverJob?.running && canEdit ? [{
+            label:    isPending ? 'Ativando…' : 'Ativar',
+            icon:     Icons.CheckCircle,
+            onClick:  () => setActivationOpen(true),
+            disabled: isPending,
+            overflow: true,
+          }] : []),
+        ],
+        [
+          // CSV export — reads the saved plan, so not with pending Gantt edits
+          ...(!isNew ? [{
+            label:    'Exportar Plano',
+            icon:     Icons.FileSpreadsheet,
+            onClick:  () => {
+              if (pendingCount > 0) { toast.error('Salve ou descarte as alterações pendentes antes de exportar'); return }
+              setCsvExportOpen(true)
+            },
+            overflow: true,
+          }] : []),
+          // a conventional plan (no base) duplicated into a special one — Férias, Especial
+          ...(!isNew && canUpdate && ganttData?.plan?.dayType && !ganttData.plan.baseDayType ? [{
+            label:    'Duplicar como especial',
+            icon:     Icons.Copy,
+            onClick:  () => setDuplicateSpecialOpen(true),
+            disabled: pendingCount > 0,
+            overflow: true,
+          }] : []),
+        ],
+        // adherence (supply × demand per line, read-only on any status — reads the saved plan) and goal
+        // planning (docs/architecture/transit/goal-planning.md) — only on a draft, like the other generators
+        [
+          ...(!isNew ? [{
+            label:    'Aderência',
+            icon:     Icons.Scale,
+            onClick:  () => router.push(`/transit/vehicle-plan/${id}/adherence`),
+            disabled: pendingCount > 0,
+            overflow: true,
+          }] : []),
+          ...(!isNew && canUpdate ? [{
+            label:    'Planejar por meta',
+            icon:     Icons.Target,
+            onClick:  () => router.push(`/transit/vehicle-plan/${id}/goal`),
+            disabled: status !== 'DRAFT' || pendingCount > 0,
+            overflow: true,
+          }] : []),
+        ],
+        // delete
+        [
+          ...(!solverJob?.running && canEdit ? [{
+            label:    'Excluir',
+            icon:     Icons.Trash2,
+            onClick:  handleDelete,
+            disabled: isPending,
+            variant:  'destructive' as const,
+            overflow: true,
+          }] : []),
+        ],
+      ].filter(g => g.length > 0).flatMap((g, i): TopbarAction[] => i === 0 ? g : [{ separator: true, overflow: true }, ...g]),
     ]),
   ], [isPending, isSaving, solverJob, canUpdate, canEdit, canEditGantt, status, isNew, selectedLineIds, editBarOpen, pendingCount, linesPanelOpen, summaryLineIds, blockFilterOpen, issueStatus, ganttData?.plan?.dayType, ganttData?.plan?.baseDayType])
 
