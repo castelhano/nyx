@@ -95,6 +95,7 @@ const iconNames = [
   'Route',
   'Ruler',
   'Save',
+  'Scale',
   'Scissors',
   'Search',
   'Send',

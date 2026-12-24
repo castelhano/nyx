@@ -6,10 +6,11 @@
 // lines with cuts in the plan (a draft); optimizing afterwards is optional.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, isFleetGoal, isReduceGoal, trunkRoles, alignerStretch,
+  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, GOAL_KINDS, mapAdherenceCuts, adherenceCutsStorageKey,
+  type AdherenceCut, isFleetGoal, isReduceGoal, trunkRoles, alignerStretch,
   type VehiclePlanGoal, type VehiclePlanGoalInput, type GoalContext, type GoalLever, type GoalEvaluation,
   type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange, type GoalKind, type GoalKmWindow, type GoalTrunk,
 } from '@nyx/schemas'
@@ -114,6 +115,25 @@ const EMPTY_FORM: FormState = {
   maxCutPerBand: '', maxHeadwayMinutes: '', useLinesWithoutDemand: true, fewestLines: true,
 }
 
+/** A goal prefilled by the adherence's "Ajustar" — ?kind=&amount=&lines=&branches=&maxHeadway= (and
+ *  &cuts=adherence: its cuts wait in sessionStorage); without a known kind, the empty form. The window
+ *  is the whole day: the adherence measures every band. */
+function formFromParams(params: { get(name: string): string | null }): FormState {
+  const kind = params.get('kind')
+  if (!kind || !(GOAL_KINDS as readonly string[]).includes(kind)) return EMPTY_FORM
+  const list   = (name: string) => (params.get(name) ?? '').split(',').filter(Boolean)
+  const amount = Number(params.get('amount'))
+  return {
+    ...EMPTY_FORM,
+    kind:              kind as GoalKind,
+    amount:            amount > 0 ? amount : EMPTY_FORM.amount,
+    kmMode:            'ALL',
+    branchIds:         list('branches'),
+    lineIds:           list('lines'),
+    maxHeadwayMinutes: params.get('maxHeadway') ?? '',
+  }
+}
+
 const GOAL_KIND_LABEL: Record<GoalKind, string> = {
   FLEET_REDUCE:   'Reduzir frota',
   FLEET_INCREASE: 'Aumentar frota',
@@ -155,13 +175,31 @@ function toGoalInput(f: FormState): VehiclePlanGoalInput {
   }
 }
 
+/** The analysis with the adherence's cuts as its levers, and the goal made what they reach: the
+ *  cars off the plan's peak when they lower it, else the km they take off (rounded down to the form's
+ *  0.5 step, so the goal reads reached). */
+function withAdherenceCuts(result: GoalAnalysis, cuts: AdherenceCut[]): GoalAnalysis {
+  const levers = mapAdherenceCuts(result.context, cuts)
+  const ev     = evaluateGoal(result.context, result.goal, levers)
+  const goal: VehiclePlanGoal = ev.maxAfter < ev.reference
+    ? { ...result.goal, kind: 'FLEET_REDUCE', amount: ev.reference - ev.maxAfter }
+    : { ...result.goal, kind: 'KM_REDUCE', amount: Math.max(0.5, Math.floor((1 - ev.kmAfter / Math.max(ev.kmBefore, 1)) * 200) / 2) }
+  return { ...result, goal, levers }
+}
+
 export default function VehiclePlanGoalPage() {
   const { id }    = useParams<{ id: string }>()
   const router    = useRouter()
   const { toast } = useToast()
   const confirm   = useConfirm()
 
-  const [form, setForm]           = useState<FormState>(EMPTY_FORM)
+  const searchParams = useSearchParams()
+  const [form, setForm]           = useState<FormState>(() => formFromParams(searchParams))
+  // a prefilled goal is analyzed on arrival, once
+  const analyzeOnArrival = useRef(form !== EMPTY_FORM)
+  // the adherence's cuts: the first analysis takes them instead of its own suggestion
+  const pendingCuts = useRef<AdherenceCut[] | null>(null)
+  const [fromAdherence, setFromAdherence] = useState(false)
   const [analysis, setAnalysis]   = useState<GoalAnalysis | null>(null)
   const [levers, setLevers]       = useState<GoalLever[]>([])
   const [extraLines, setExtraLines] = useState<string[]>([])
@@ -238,7 +276,14 @@ export default function VehiclePlanGoalPage() {
       const res  = await apiFetch(`/transit/vehicle-plan/${id}/goal/analyze`, { method: 'POST', body: JSON.stringify(toGoalInput(form)) })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) { toast.error(extractError(json, 'Erro ao analisar')); return }
-      const result = json as GoalAnalysis
+      let result = json as GoalAnalysis
+      setFromAdherence(false)
+      if (pendingCuts.current) {
+        result = withAdherenceCuts(result, pendingCuts.current)
+        pendingCuts.current = null
+        setForm(f => ({ ...f, kind: result.goal.kind, amount: result.goal.amount }))
+        setFromAdherence(true)
+      }
       setAnalysis(result)
       setLevers(result.levers)
       setExtraLines([])
@@ -254,6 +299,7 @@ export default function VehiclePlanGoalPage() {
 
   function reset() {
     setForm(EMPTY_FORM)
+    setFromAdherence(false)
     setAnalysis(null)
     setLevers([])
     setExtraLines([])
@@ -408,6 +454,17 @@ export default function VehiclePlanGoalPage() {
   useShortcut('alt+v', backToPlan, { desc: 'Voltar ao plano', icon: Icons.ArrowLeft, origin: 'vehicle-plan/goal' })
   useShortcut('alt+l', reset, { desc: 'Limpar meta', icon: Icons.Undo2, display: false, origin: 'vehicle-plan/goal' })
 
+  useEffect(() => {
+    if (!analyzeOnArrival.current) return
+    analyzeOnArrival.current = false
+    if (searchParams.get('cuts') === 'adherence') {
+      const key = adherenceCutsStorageKey(id)
+      try { pendingCuts.current = JSON.parse(sessionStorage.getItem(key) ?? 'null') } catch { pendingCuts.current = null }
+      sessionStorage.removeItem(key)
+    }
+    ;(document.getElementById(FORM_ID) as HTMLFormElement | null)?.requestSubmit()
+  }, [id, searchParams])
+
   const lineOptions   = linesForBranches(form.branchIds).map(l => ({ id: l.lineId, label: l.code, secondary: l.name }))
   const branchOptions = (options?.branches ?? []).map(b => ({ id: b.id, label: b.name, secondary: b.abbr }))
 
@@ -425,6 +482,13 @@ export default function VehiclePlanGoalPage() {
         <div className="flex items-center gap-2 rounded-sm px-4 py-3 text-sm bg-yellow-500/15 text-yellow-700 dark:text-yellow-300">
           <Icons.Info className="w-4 h-4 shrink-0" />
           <span>Plano não é rascunho: a análise funciona, mas para gerar as tabelas é preciso criar uma cópia rascunho do plano.</span>
+        </div>
+      )}
+
+      {fromAdherence && (
+        <div className="flex items-center gap-2 rounded-sm px-4 py-3 text-sm bg-sky-500/15 text-sky-700 dark:text-sky-300">
+          <Icons.Info className="w-4 h-4 shrink-0" />
+          <span>Cortes trazidos da Aderência, faixa a faixa; a meta mostra o que eles alcançam. Analisar de novo troca pela sugestão da meta.</span>
         </div>
       )}
 

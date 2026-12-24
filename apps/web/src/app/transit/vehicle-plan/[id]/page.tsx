@@ -691,6 +691,14 @@ export default function VehiclePlanPage() {
         onClick:  () => setOptimizeTab(solverJob ? 'scenarios' : 'panel'),
         disabled: isPending || pendingCount > 0,
       }] : []),
+      // adherence: supply × demand per line, read-only on any status — reads the saved plan
+      ...(!isNew ? [{
+        label:    'Aderência',
+        icon:     Icons.Scale,
+        onClick:  () => router.push(`/transit/vehicle-plan/${id}/adherence`),
+        disabled: pendingCount > 0,
+        overflow: true,
+      }] : []),
       // goal planning (docs/architecture/transit/goal-planning.md) — only on a draft, like the other generators
       ...(!isNew && canUpdate ? [{
         label:    'Planejar por meta',
