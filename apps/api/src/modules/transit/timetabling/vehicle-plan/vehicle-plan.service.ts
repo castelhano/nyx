@@ -1072,7 +1072,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
         if (u.departureMinutes !== undefined) patch.departureMinutes = u.departureMinutes
         if (u.arrivalMinutes   !== undefined) patch.arrivalMinutes   = u.arrivalMinutes
         const data: typeof patch & { constraints?: unknown; markings?: unknown; notes?: unknown; stopPattern?: unknown; requiredVehicleType?: unknown; bundleId?: string | null } = { ...patch }
-        if (u.constraints !== undefined) data.constraints = u.constraints
+        if (u.constraints !== undefined) data.constraints = u.constraints ?? Prisma.DbNull
         if (u.markings    !== undefined) data.markings    = u.markings ?? Prisma.DbNull
         if (u.notes       !== undefined) data.notes       = u.notes
         if (u.stopPattern !== undefined) data.stopPattern = u.stopPattern

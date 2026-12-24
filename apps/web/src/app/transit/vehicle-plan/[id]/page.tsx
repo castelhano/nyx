@@ -126,7 +126,7 @@ export default function VehiclePlanPage() {
     depotModal, setDepotModal,
     addIntervalModal, setAddIntervalModal,
     bundleCrewId, setBundleCrewId,
-    tripDetailsModalTripIds, setTripDetailsModalTripIds, handleUpdateMarkings, handleUpdateNotes, handleUpdateStopPattern,
+    tripDetailsModalTripIds, setTripDetailsModalTripIds, handleUpdateConstraints, handleUpdateMarkings, handleUpdateNotes, handleUpdateStopPattern,
     handleConvertToDeadrun, convertToTripSeed, setConvertToTripSeed, handleConvertToTripPendingAdd,
     moveTargetBlockId, setMoveTargetBlockId,
     pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,
@@ -1255,6 +1255,7 @@ export default function VehiclePlanPage() {
               onClose={() => setRedistributeModal(null)}
               onPendingAdd={handlePendingAdd}
               onQueueTripDeletes={queueTripDeletes}
+              onClearTripLocks={tripIds => handleUpdateConstraints(tripIds, null)}
             />
           )
         })()}

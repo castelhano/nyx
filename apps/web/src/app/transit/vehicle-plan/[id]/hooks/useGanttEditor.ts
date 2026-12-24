@@ -728,7 +728,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
   // lines here would produce an operationally meaningless spacing.
   const headwayRangeInfo = useMemo(() => {
     if (!mergedPlottedData || !tripSeqRangeIds || tripSeqRangeIds.size < 3) return null
-    const trips: Array<{ segId: string; tripId: string; lineId: string; blockId: string; dep: number; arr: number }> = []
+    const trips: Array<{ segId: string; tripId: string; lineId: string; blockId: string; dep: number; arr: number; lockDep: boolean }> = []
     for (const block of mergedPlottedData.blocks) {
       for (const bt of block.blockTrips) {
         if (tripSeqRangeIds.has(bt.id)) {
@@ -739,6 +739,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
             blockId: block.id,
             dep:     bt.trip.departureMinutes,
             arr:     bt.trip.arrivalMinutes,
+            lockDep: bt.trip.constraints?.locked?.includes('departureMinutes') ?? false,
           })
         }
       }
@@ -1307,6 +1308,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       if (rest) bkOverrides.set(bkId, rest)
     }
     let tripsWithWindow = 0
+    // a generator: it ignores the trip locks and clears them from every trip it targets
+    let unlockedCount   = 0
 
     // Process per block: a block = one vehicle.
     // Merge trips, deadruns and breaks into chronological order so deadruns/breaks
@@ -1369,6 +1372,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
           const patch: TripPatch = {}
           if (effectiveDep !== trip.departureMinutes) patch.departureMinutes = effectiveDep
           if (newArrival   !== trip.arrivalMinutes)   patch.arrivalMinutes   = newArrival
+          if (trip.constraints?.locked?.length) { patch.constraints = null; unlockedCount++ }
           if (Object.keys(patch).length > 0) overrides.set(trip.id, { ...overrides.get(trip.id), ...patch })
 
           prevArrival     = newArrival
@@ -1431,7 +1435,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     setPendingDeadrunChanges(drOverrides)
     setPendingIntervalChanges(bkOverrides)
 
-    const tripCount    = overrides.size
+    const unlockedNote = unlockedCount > 0 ? ` (${unlockedCount} ${unlockedCount === 1 ? 'trava removida' : 'travas removidas'})` : ''
+    const tripCount    = [...overrides.values()].filter(p => p.departureMinutes !== undefined || p.arrivalMinutes !== undefined).length
     const deadrunCount = drOverrides.size
     const breakCount   = bkOverrides.size
     if (tripCount > 0 || deadrunCount > 0 || breakCount > 0) {
@@ -1440,7 +1445,9 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
         deadrunCount > 0 ? `${deadrunCount} ${deadrunCount === 1 ? 'vazio' : 'vazios'}`   : null,
         breakCount   > 0 ? `${breakCount} ${breakCount === 1 ? 'intervalo' : 'intervalos'}` : null,
       ].filter(Boolean).join(' e ')
-      toast.success(`${parts} ajustados — use Salvar para persistir`)
+      toast.success(`${parts} ajustados${unlockedNote} — use Salvar para persistir`)
+    } else if (unlockedCount > 0) {
+      toast.success(`Ciclo já está correto em todas as viagens${unlockedNote} — use Salvar para persistir`)
     } else if (tripsWithWindow > 0) {
       toast.success('Ciclo já está correto em todas as viagens — nenhuma alteração realizada')
     } else {
@@ -1449,9 +1456,9 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
   }
 
   // Evenly distributes the headway of the trips in the selected range
-  // (shift+pagedown/pageup), keeping the range's first and last trip fixed
-  // as anchors. Doesn't touch cycle time (each trip's dep→arr duration is
-  // preserved, only the whole pair shifts) — a future setting will allow
+  // (shift+pagedown/pageup), keeping the range's first and last trip — and any
+  // departure-locked trip in it — fixed as anchors. Doesn't touch cycle time
+  // (each trip's dep→arr duration is preserved, only the whole pair shifts) — a future setting will allow
   // this function some margin to also adjust the cycle.
   //
   // A deadrun/break sitting next to the trip being moved isn't a wall — it's
@@ -1480,10 +1487,15 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       return
     }
 
-    const n        = rangeTrips.length
-    const firstDep = rangeTrips[0].dep
-    const lastDep  = rangeTrips[n - 1].dep
-    const idealGap = (lastDep - firstDep) / (n - 1)
+    const n = rangeTrips.length
+    // anchors: the range's ends plus every departure-locked trip — those never move, the
+    // trips between two anchors are spread evenly over that stretch
+    const anchors = rangeTrips.flatMap((t, i) => (i === 0 || i === n - 1 || t.lockDep ? [i] : []))
+    function idealDepOf(i: number): number {
+      const b = anchors.find(a => a > i)!
+      const a = anchors[anchors.indexOf(b) - 1]
+      return Math.round(rangeTrips[a].dep + (i - a) * (rangeTrips[b].dep - rangeTrips[a].dep) / (b - a))
+    }
 
     function blockTimeline(blockId: string) {
       const block = mergedPlottedData!.blocks.find(b => b.id === blockId)!
@@ -1533,8 +1545,9 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
 
     for (let i = 1; i < n - 1; i++) {
       const rt       = rangeTrips[i]
+      if (rt.lockDep) continue
       const duration = rt.arr - rt.dep
-      const idealDep = Math.round(firstDep + i * idealGap)
+      const idealDep = idealDepOf(i)
 
       const timeline = blockTimeline(rt.blockId)
       const ownIdx   = timeline.findIndex(it => it.kind === 'trip' && it.id === rt.segId)
@@ -1616,7 +1629,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     }
     if (!foundBlock) return
 
-    type TItem = { kind: 'trip';    id: string; tripId: string; dep: number; arr: number }
+    type TItem = { kind: 'trip';    id: string; tripId: string; dep: number; arr: number; lockDep: boolean; lockCycle: boolean }
     type DItem = { kind: 'deadrun'; id: string; drId:  string;  dep: number; arr: number }
     type BItem = { kind: 'break';   id: string; bkId:  string;  dep: number; arr: number }
     type Item  = TItem | DItem | BItem
@@ -1625,6 +1638,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       ...foundBlock.blockTrips.map(bt => ({
         kind: 'trip' as const, id: bt.id, tripId: bt.trip.id,
         dep: bt.trip.departureMinutes, arr: bt.trip.arrivalMinutes,
+        lockDep:   bt.trip.constraints?.locked?.includes('departureMinutes') ?? false,
+        lockCycle: bt.trip.constraints?.locked?.includes('cycleTime') ?? false,
       })),
       ...foundBlock.blockDeadruns.map(dr => ({
         kind: 'deadrun' as const, id: dr.id, drId: dr.id,
@@ -1655,7 +1670,26 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
 
     const itemBefore = markedIdx > 0 ? items[markedIdx - 1] : null
     const nextItem    = markedIdx + 1 < items.length ? items[markedIdx + 1] : null
-    const subsequent = items.slice(markedIdx + 1)
+    // Trip locks (Trip.constraints.locked) — manual ops only, generators ignore them.
+    // A trip with its departure locked never moves; one with its cycle locked never
+    // changes its duration.
+    if (marked.kind === 'trip') {
+      const DEP_OPS   = ['push', 'pull', 'pushOnly', 'pullOnly', 'growStart', 'shrinkStart']
+      const CYCLE_OPS = ['grow', 'shrink', 'growOnly', 'shrinkOnly', 'growStart', 'shrinkStart']
+      if ((marked as TItem).lockDep   && DEP_OPS.includes(op))   return
+      if ((marked as TItem).lockCycle && CYCLE_OPS.includes(op)) return
+    }
+
+    // A propagation stops at the first departure-locked trip after the marked one —
+    // it and everything after it stay put.
+    const lockIdx    = items.findIndex((it, i) => i > markedIdx && it.kind === 'trip' && (it as TItem).lockDep)
+    const subsequent = items.slice(markedIdx + 1, lockIdx === -1 ? undefined : lockIdx)
+    // Moving the chain forward closes the gap before that locked trip — rejected once
+    // it's down to 1 minute (nothing gives way: not even a break shrinks).
+    function roomBeforeLock(): boolean {
+      if (lockIdx === -1) return true
+      return items[lockIdx].dep - items[lockIdx - 1].arr > 1
+    }
 
     const newTrips = new Map(pendingChanges)
     const newDrs   = new Map(pendingDeadrunChanges)
@@ -1799,7 +1833,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     switch (effectiveOp) {
       case 'grow': {
         // Propagates — shiftSubsequent carries every item after it along by the
-        // same delta, so the gap on that side never changes. Nothing to check.
+        // same delta, so the gap on that side never changes — up to a locked trip.
+        if (!roomBeforeLock()) return
         setMarked(marked.dep, marked.arr + 1)
         shiftSubsequent(1)
         break
@@ -1815,7 +1850,8 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
       }
       case 'push': {
         // Marked moves away from itemBefore (never closer) and shiftSubsequent
-        // carries the forward chain along with it — safe on both sides.
+        // carries the forward chain along with it — up to a locked trip.
+        if (!roomBeforeLock()) return
         setMarked(marked.dep + 1, marked.arr + 1)
         shiftSubsequent(1)
         break
@@ -2865,7 +2901,7 @@ export function useGanttEditor({ id, canEditGantt, canEditStructural, isActivePl
     depotModal, setDepotModal,
     addIntervalModal, setAddIntervalModal,
     bundleCrewId, setBundleCrewId,
-    tripDetailsModalTripIds, setTripDetailsModalTripIds, handleUpdateMarkings, handleUpdateNotes, handleUpdateStopPattern,
+    tripDetailsModalTripIds, setTripDetailsModalTripIds, handleUpdateConstraints, handleUpdateMarkings, handleUpdateNotes, handleUpdateStopPattern,
     handleConvertToDeadrun, convertToTripSeed, setConvertToTripSeed, handleConvertToTripPendingAdd,
     moveTargetBlockId, setMoveTargetBlockId,
     pendingAdds, pendingDeletes, pendingDeadrunDeletes, pendingIntervalDeletes,

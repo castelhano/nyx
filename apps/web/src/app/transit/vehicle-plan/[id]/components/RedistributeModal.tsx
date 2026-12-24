@@ -39,11 +39,13 @@ interface Props {
   onClose:            () => void
   onPendingAdd:       (entry: PendingAddEntry) => void
   onQueueTripDeletes: (tripIds: string[]) => void
+  // clears the trip locks (Trip.constraints) of the targeted trips that stay
+  onClearTripLocks:   (tripIds: string[]) => void
 }
 
 export function RedistributeModal({
   planId, lineId, lineCode, lineName, lineMetrics, dayTypeCode, blocks, coveringTripIds, hasPendingChanges,
-  onClose, onPendingAdd, onQueueTripDeletes,
+  onClose, onPendingAdd, onQueueTripDeletes, onClearTripLocks,
 }: Props) {
   useShortcutContext('redistribute_md')
   const { toast } = useToast()
@@ -113,6 +115,8 @@ export function RedistributeModal({
     // Signature (ordered "tripId:arrivalMinutes") of each original block's line trips — a
     // proposed group identical to one is skipped instead of deleted and recreated for no reason
     const originalSignatures = new Set<string>()
+    // a generator ignores the trip locks and clears them from every trip it targets
+    const lockedTripIds: string[] = []
 
     for (const block of blocks) {
       const lineTrips = block.blockTrips.filter(bt => bt.trip.route.line.id === lineId)
@@ -126,6 +130,7 @@ export function RedistributeModal({
       const sortedLineTrips = [...lineTrips].sort((a, b) => a.trip.departureMinutes - b.trip.departureMinutes)
       for (const bt of sortedLineTrips) {
         const t = bt.trip
+        if (t.constraints?.locked?.length) lockedTripIds.push(t.id)
         localityNameById.set(t.route.originLocality.id,      t.route.originLocality.name)
         localityNameById.set(t.route.destinationLocality.id, t.route.destinationLocality.name)
         const direction = t.route.direction as Direction
@@ -160,6 +165,10 @@ export function RedistributeModal({
         !originalSignatures.has(b.tripIds.map(id => `${tripOf.get(id)}:${arrivalOf(proposal, draftById.get(id)!)}`).join('|')))
       const touched = changed.flatMap(b => b.tripIds)
       const shrunk = Object.keys(proposal.arrivals).length
+      // the touched trips are deleted and re-added (no lock); the rest stay and are unlocked
+      const deleted  = new Set(touched.map(id => tripOf.get(id)!))
+      const unlocked = lockedTripIds.filter(id => !deleted.has(id))
+      if (unlocked.length > 0) onClearTripLocks(unlocked)
 
       if (touched.length === 0) {
         toast.success('Nenhuma alteração necessária — distribuição atual já é a mais eficiente dentro da margem informada')

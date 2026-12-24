@@ -337,17 +337,26 @@ When an `ActionItem` has `splitMenu`, the bar renders a split button:
 
 ## Trip Constraints
 
-`TripConstraints` is a JSON column on `TransitTrip` that controls solver behavior for individual trips:
+`TripConstraints` is a JSON column on `TransitTrip` holding per-trip locks for the **manual** Gantt edits:
 
 ```typescript
 export interface TripConstraints {
-  locked?: string[]   // field names the solver cannot modify
+  locked?: string[]   // field names the manual edits cannot modify
 }
 ```
 
 Recognised `locked` field names: `'departureMinutes'`, `'cycleTime'`.
 
 `arrivalMinutes` is intentionally not a lockable field — if both `departureMinutes` and `cycleTime` are locked, `arrivalMinutes` is implicitly fixed.
+
+### What the locks do
+
+Only the manual edits honor them (`handleTripTimingOp`, `handleDistributeHeadway` in `useGanttEditor.ts`); a lock that blocks an op makes the key a silent no-op.
+
+- **`departureMinutes`** — the trip never moves: push/pull (with or without shift) and growStart/shrinkStart do nothing on it; `+`/`-` still work (they only move the arrival). A propagating op (space, backspace, `+`, `-`) on an earlier trip of the block carries the chain only up to the first departure-locked trip — it and everything after it stay put. Moving forward, once the item right before the locked trip is down to a 1-minute gap the op does nothing (a break before it does not shrink). Headway distribution (`q+space`) keeps a locked trip as one more anchor and spreads the others evenly between anchors.
+- **`cycleTime`** — the trip's duration never changes: grow/shrink (with or without shift) and growStart/shrinkStart do nothing on it; it still moves (push/pull, or carried by a propagation).
+
+The generators ignore the locks and **clear them from every trip they target**, changed or not: Ajustar Ciclo (every trip on the selected lines' blocks) and Redistribuir (the line's eligible trips — the ones it re-creates have none). The schedule generator and Trocar OSO delete and re-create the line's trips, so their locks go with them. The vehicle solver only reassigns trips to blocks and doesn't read them (it honors the **block** lock, `VehicleBlock.constraints.locked`).
 
 ### Lock action in the vehicles view
 
