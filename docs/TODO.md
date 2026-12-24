@@ -22,7 +22,7 @@
 [ ] Na importação do funcionario inserir campo foto (ideia nao eh carregar a imagem em si, mais o nome do arquivo que seria salvo direto na pasta de destino)
 [ ] Implementar o modal de operador e de linha (F2 / F4)
 [ ] Planos gerados guardar parametros de geração? ou logica conseguir inferir para carregar dados do plano
-[ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante
+[ ] Demanda linha, registrar data de atualização e algum eventual metadado relevante. Ferramenta adherence deve ler essa data para confirmar confiança na sugestão
 
 ## Baixo
 [ ] Tipar parâmetro db/tx (PrismaService | Prisma.TransactionClient) nos services/utils que hoje usam `any` pra aceitar os dois — eslint tem no-unsafe-* desligado em apps/api por causa disso (eslint.config.mjs)
