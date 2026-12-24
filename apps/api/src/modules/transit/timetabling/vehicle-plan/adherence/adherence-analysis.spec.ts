@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   analyzeAdherence, buildGoalContext, adherenceCuts, adherenceSplits, mapAdherenceCuts, goalBandSplits, GOAL_PEAK_HOURS,
-  ADHERENCE_CONFIDENCE_ALERTS,
+  ADHERENCE_CONFIDENCE_ALERTS, ADHERENCE_PEAK_HOURS, adherenceQuerySchema,
   type AdherenceOptions, type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction,
 } from '@nyx/schemas'
 
@@ -357,5 +357,23 @@ describe('adherence — real frequency, intensity, the goal\'s bands', () => {
       const i = ctx.lines[0].bands.findIndex(g => g.from === b.from)
       expect(levers.find(l => l.bandIndex === i)?.cut ?? 0).toBe(b.lines[0].cut)
     }
+  })
+})
+
+describe('adherence — peaks set by the user', () => {
+  it('takes its own peak windows: a Saturday with a single morning peak', () => {
+    const [u] = analyze(shuttle(L1, 6), [line(L1, '101', metrics(both(100)))], { peaks: [[5, 12]] })
+    expect(bandAt(u, 10).isPeak).toBe(true)
+    expect(bandAt(u, 16).isPeak).toBe(false)
+    expect(bandAt(u, 16).reference).toBe(80)
+    // cut at its limits (and the goal's)
+    expect(u.bands.some(b => b.to === 12)).toBe(true)
+  })
+
+  it('reads the peaks from the query: missing is the default, empty is none', () => {
+    expect(adherenceQuerySchema.parse({}).peaks).toEqual(ADHERENCE_PEAK_HOURS)
+    expect(adherenceQuerySchema.parse({ peaks: '' }).peaks).toEqual([])
+    expect(adherenceQuerySchema.parse({ peaks: '5-12,16.5-18' }).peaks).toEqual([[5, 12], [16.5, 18]])
+    expect(adherenceQuerySchema.safeParse({ peaks: '12-5' }).success).toBe(false)
   })
 })

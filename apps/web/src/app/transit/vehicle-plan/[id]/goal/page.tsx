@@ -34,7 +34,7 @@ import { extractError, cn } from '@/lib/utils'
 const FORM_ID = 'vehicle-plan-goal-form'
 
 interface GoalOptions {
-  plan:     { id: string; description: string | null; status: string; dayTypeName: string }
+  plan:     { id: string; description: string | null; status: string; dayTypeCode: string; dayTypeName: string }
   lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
   branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
 }

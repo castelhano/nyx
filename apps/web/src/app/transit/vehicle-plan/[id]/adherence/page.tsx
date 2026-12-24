@@ -4,7 +4,7 @@
 // demand needs, ordered by that slack weighted by the confidence of the suggestion. Read-only on any
 // status; "Ajustar" (a draft only) takes the selected lines to the goal planning, prefilled.
 
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -21,10 +21,11 @@ import { useShortcut } from '@/lib/keywatch'
 import { apiFetch } from '@/lib/auth'
 import { Icons } from '@/lib/icons'
 import { extractError, cn } from '@/lib/utils'
+import { PeaksModal, storedPeaks, peaksParam, adherencePeaksKey } from './PeaksModal'
 
 interface AdherenceResult {
   options: {
-    plan:     { id: string; description: string | null; status: string; dayTypeName: string }
+    plan:     { id: string; description: string | null; status: string; dayTypeCode: string; dayTypeName: string }
     lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
     branches: { id: string; name: string; abbr: string; isControlled: boolean }[]
   }
@@ -77,14 +78,31 @@ export default function VehiclePlanAdherencePage() {
   const [open, setOpen]           = useState<Set<string>>(new Set())
   const [selected, setSelected]   = useState<Set<string>>(new Set())
   const [showLow, setShowLow]     = useState(false)
+  const [peaksOpen, setPeaksOpen] = useState(false)
+  // peaks applied in this visit, by day type — over the ones this browser keeps
+  const [applied, setApplied]     = useState<Record<string, [number, number][]>>({})
+
+  const { data: planInfo } = useQuery<{ plan: { dayTypeCode: string; dayTypeName: string } }>({
+    queryKey: ['transit', 'vehicle-plan', id, 'goal-options'],
+    queryFn:  async () => {
+      const res = await apiFetch(`/transit/vehicle-plan/${id}/goal/options`)
+      if (!res.ok) throw new Error('Erro ao carregar o plano')
+      return res.json()
+    },
+  })
+  const dayTypeCode = planInfo?.plan.dayTypeCode
+  // null until the plan's day type is known; memoized: the topbar and the query key depend on it
+  const peaks = useMemo(() => (dayTypeCode ? applied[dayTypeCode] ?? storedPeaks(dayTypeCode) : null), [dayTypeCode, applied])
 
   const { data, error, isFetching } = useQuery<AdherenceResult>({
-    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families, intensity],
+    queryKey: ['transit', 'vehicle-plan', id, 'adherence', branchIds, families, intensity, peaks],
+    enabled:  peaks != null,
     queryFn:  async () => {
       const params = new URLSearchParams()
       if (branchIds.length > 0) params.set('branches', branchIds.join(','))
       if (!families) params.set('families', 'false')
       params.set('intensity', intensity)
+      params.set('peaks', peaksParam(peaks ?? []))
       const res  = await apiFetch(`/transit/vehicle-plan/${id}/adherence?${params}`)
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(extractError(json, 'Erro ao analisar a aderência'))
@@ -123,6 +141,7 @@ export default function VehiclePlanAdherencePage() {
   useTopbarActions(
     [
       { label: 'Voltar ao plano', icon: Icons.ArrowLeft, onClick: backToPlan, variant: 'ghost' as const, keybind: 'ALT+V' },
+      { label: 'Picos', icon: Icons.Settings2, onClick: () => setPeaksOpen(true), disabled: !dayTypeCode || peaks == null },
       {
         label:    picked.length > 0 ? `Ajustar (${picked.length})` : 'Ajustar',
         icon:     Icons.Target,
@@ -131,7 +150,7 @@ export default function VehiclePlanAdherencePage() {
         primary:  true,
       },
     ],
-    [data, selected],
+    [data, selected, dayTypeCode, peaks],
   )
   useShortcut('alt+v', backToPlan, { desc: 'Voltar ao plano', icon: Icons.ArrowLeft, origin: 'vehicle-plan/adherence' })
 
@@ -144,6 +163,17 @@ export default function VehiclePlanAdherencePage() {
   const changeBranches = (ids: string[]) => { setBranchIds(ids); setSelected(new Set()) }
   const toggleFamilies = () => { setFamilies(v => !v); setSelected(new Set()) }
   const changeIntensity = (v: AdherenceIntensity) => { setIntensity(v); setSelected(new Set()) }
+  // kept per day type in this browser; null: back to the default
+  function applyPeaks(next: [number, number][] | null) {
+    if (!dayTypeCode) return
+    if (next) localStorage.setItem(adherencePeaksKey(dayTypeCode), JSON.stringify(next))
+    else localStorage.removeItem(adherencePeaksKey(dayTypeCode))
+    setApplied(prev => ({ ...prev, [dayTypeCode]: next ?? storedPeaks(dayTypeCode) }))
+    setSelected(new Set())
+    setPeaksOpen(false)
+  }
+  const peaksLabel = (list: [number, number][]) =>
+    list.length === 0 ? 'sem pico' : list.map(([a, b]) => `${hourToLabel(a)}–${hourToLabel(b)}`).join(', ')
   const branchOptions = (data?.options.branches ?? []).map(b => ({ id: b.id, label: b.name, secondary: b.abbr }))
 
   const renderUnit = (unit: AdherenceUnit) => {
@@ -178,7 +208,9 @@ export default function VehiclePlanAdherencePage() {
         <div className="flex flex-col gap-0.5">
           <h2 className="text-lg font-semibold">Aderência à demanda</h2>
           <span className="text-xs text-muted-foreground">
-            {data ? `${data.options.plan.dayTypeName} · ${measured.length} ${measured.length === 1 ? 'linha' : 'linhas'} com demanda` : '…'}
+            {data
+              ? `${data.options.plan.dayTypeName} · picos ${peaksLabel(data.reference.peakHours)} · ${measured.length} ${measured.length === 1 ? 'linha' : 'linhas'} com demanda`
+              : '…'}
           </span>
         </div>
         <div className="flex flex-col gap-1 w-72">
@@ -190,7 +222,7 @@ export default function VehiclePlanAdherencePage() {
           <Select size="sm" value={intensity} onChange={e => changeIntensity(e.target.value as AdherenceIntensity)}>
             {ADHERENCE_INTENSITIES.map(k => (
               <option key={k} value={k}>
-                {INTENSITY_LABEL[k]} ({ADHERENCE_REFERENCES[k].peak}% / {ADHERENCE_REFERENCES[k].offPeak}%, {shareLabel(ADHERENCE_REFERENCES[k].maxCutShare)})
+                {INTENSITY_LABEL[k]} ({ADHERENCE_REFERENCES[k].peak}% / {ADHERENCE_REFERENCES[k].offPeak}%)
               </option>
             ))}
           </Select>
@@ -244,13 +276,16 @@ export default function VehiclePlanAdherencePage() {
           )}
 
           <p className="text-xs text-muted-foreground">
-            Oferta necessária a {data.reference.peak}% de ocupação nos picos
-            ({data.reference.peakHours.map(([a, b]) => `${hourToLabel(a)}–${hourToLabel(b)}`).join(', ')})
+            Oferta necessária a {data.reference.peak}% de ocupação nos picos ({peaksLabel(data.reference.peakHours)})
             e {data.reference.offPeak}% fora deles; um corte não deixa intervalo acima de {data.reference.maxHeadway}′
             ({shareLabel(data.reference.maxCutShare)}), e a oferta até esse intervalo (e 1 carro) é serviço, não sobra.
             Confiança: porte da linha e qualidade do dado. Ordem: sobra × confiança (Alta 1,0 · Média 0,7 · Baixa 0,4).
           </p>
         </>
+      )}
+
+      {peaksOpen && peaks && planInfo && (
+        <PeaksModal dayTypeName={planInfo.plan.dayTypeName} peaks={peaks} onApply={applyPeaks} onClose={() => setPeaksOpen(false)} />
       )}
     </div>
   )

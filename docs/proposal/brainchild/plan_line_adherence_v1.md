@@ -26,7 +26,8 @@ critério da medição.
 | Relação com a meta | Recurso próprio, mesmo motor (`goal-analysis`). A meta continua sendo onde o ajuste é feito |
 | Status do plano | A tela abre em qualquer status. **Ajustar** só em `DRAFT` |
 | Medição | Sobra por faixa = oferta atual − oferta necessária pela demanda, em veículo-hora |
-| Referência do necessário | **Intensidade** escolhida na tela: Leve (80% pico / 60% fora), Moderada (85% / 70%, padrão), Intensa (90% / 80%). Picos: 5h–8h, 15h–19h |
+| Referência do necessário | **Intensidade** escolhida na tela: Leve (80% pico / 60% fora), Moderada (85% / 70%, padrão), Intensa (90% / 80%) |
+| Picos | Padrão 5h–8h e 15h–19h; ajustáveis por tipo de dia no botão **Picos** da topbar (modal), guardados no navegador (`localStorage`), não no servidor — o sábado tem só o pico da manhã |
 | Medição da oferta | Pela **frequência real** do plano (ciclo × partidas ÷ minutos, fracionária), a mesma do resumo por hora da meta. A proposta é em carros inteiros; uma proposta que tira menos de 0,3 carro da frequência real é descartada |
 | Faixas na meta | O Ajustar envia os limites de faixa da Aderência (`splits` da meta), e as faixas das duas telas ficam iguais |
 | Faixa | A janela de frequência (mesma frota e ciclo), como na meta. Sem medir por hora na v1 |

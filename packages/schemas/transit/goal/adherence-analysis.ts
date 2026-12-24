@@ -12,7 +12,8 @@ import type { Direction } from '../line-generator/line-generator'
 import type { GoalBand, GoalContext, GoalLever, GoalLine, GoalLineAlert, GoalLineInput } from './goal-analysis'
 import { bandHeadway, bandMinutes, GOAL_PEAK_HOURS } from './goal-analysis'
 
-// the need is sized at a higher occupancy in the peaks than outside them; bands are cut at these hours
+// the need is sized at a higher occupancy in the peaks than outside them; bands are cut at their limits.
+// The default — the user sets them per day type on the page (a Saturday has no afternoon peak)
 export const ADHERENCE_PEAK_HOURS: [number, number][] = [[5, 8], [15, 19]]
 
 // the intensity the user picks: how full the need lets a band run (%), in the peaks and outside them,
@@ -60,6 +61,8 @@ export interface AdherenceOptions {
   // empresas whose lines are measured — empty: all
   branchIds:       string[]
   intensity:       AdherenceIntensity
+  // the peak windows, decimal hours [from, to) — missing: ADHERENCE_PEAK_HOURS
+  peaks?:          [number, number][]
 }
 
 export interface AdherenceBandLine {
@@ -153,7 +156,6 @@ function demandOf(input: GoalLineInput, baseCode: string | null): { demand: Dema
 
 const measurable = (b: GoalBand) => b.fleet > 0 && b.cycleMinutes > 0
 
-const isPeakAt = (h: number) => ADHERENCE_PEAK_HOURS.some(([a, b]) => h >= a && h < b)
 
 /** The band's headway: the plan's real one (`proposed` null), or with whole `proposed` vehicles. */
 const headwayOf = (band: GoalBand, proposed: number | null) =>
@@ -220,8 +222,10 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
   const maxHeadway = context.criteria.maxGap.idealMax
 
   const refs  = ADHERENCE_REFERENCES[options.intensity]
-  const bands = segments(members).map(([from, to]) => {
-    const isPeak    = isPeakAt((from + to) / 2)
+  const peaks = options.peaks ?? ADHERENCE_PEAK_HOURS
+  const bands = segments(members, peaks).map(([from, to]) => {
+    const mid       = (from + to) / 2
+    const isPeak    = peaks.some(([a, b]) => mid >= a && mid < b)
     const reference = isPeak ? refs.peak : refs.offPeak
     // each member's band holding the segment, with the minutes it runs inside it
     const running = members.flatMap(m => {
@@ -324,7 +328,7 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
 /** The unit's segments: its lines' band limits together with the peak limits, so that in each
  *  segment every line has a single fleet, the reference is a single one, and the goal has a single
  *  band. */
-function segments(members: Member[]): [number, number][] {
+function segments(members: Member[], peaks: [number, number][]): [number, number][] {
   const edges = new Set<number>()
   for (const m of members) {
     for (const b of m.line.bands) {
@@ -334,7 +338,7 @@ function segments(members: Member[]): [number, number][] {
   if (edges.size === 0) return []
   const lo = Math.min(...edges), hi = Math.max(...edges)
   // the goal's peak limits too: each segment then lies inside one goal band (mapAdherenceCuts)
-  for (const h of [...ADHERENCE_PEAK_HOURS.flat(), ...GOAL_PEAK_HOURS.flat()]) if (h > lo && h < hi) edges.add(h)
+  for (const h of [...peaks.flat(), ...GOAL_PEAK_HOURS.flat()]) if (h > lo && h < hi) edges.add(h)
   const sorted = [...edges].sort((a, b) => a - b)
   return sorted.slice(1).map((to, i) => [sorted[i], to])
 }
@@ -366,13 +370,27 @@ const worst = (...levels: AdherenceConfidence[]) =>
 
 // ── the API's query ──────────────────────────────────────────────────────────
 
-// GET …/adherence?branches=<id>,<id>&families=false&intensity=LIGHT — all optional
+// GET …/adherence?branches=<id>,<id>&families=false&intensity=LIGHT&peaks=5-12 — all optional
 export const adherenceQuerySchema = z.object({
   branches: z.string().optional()
     .transform(v => (v ?? '').split(',').map(s => s.trim()).filter(Boolean))
     .pipe(z.array(z.uuid())),
   families: z.enum(['true', 'false']).optional().transform(v => v !== 'false'),
   intensity: z.enum(ADHERENCE_INTENSITIES).default('MODERATE'),
+  // "5-12,16.5-18" — missing: the default; empty: no peak
+  peaks: z.string().optional().transform((v, ctx) => {
+    if (v == null) return ADHERENCE_PEAK_HOURS
+    const out: [number, number][] = []
+    for (const part of v.split(',').map(p => p.trim()).filter(Boolean)) {
+      const [a, b] = part.split('-').map(Number)
+      if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b > 30 || b <= a) {
+        ctx.addIssue({ code: 'custom', message: `Pico inválido: ${part}` })
+        return z.NEVER
+      }
+      out.push([a, b])
+    }
+    return out
+  }),
 })
 export type AdherenceQuery = z.output<typeof adherenceQuerySchema>
 

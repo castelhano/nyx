@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common'
 import {
-  analyzeAdherence, adherenceQuerySchema, ADHERENCE_PEAK_HOURS, ADHERENCE_REFERENCES,
+  analyzeAdherence, adherenceQuerySchema, ADHERENCE_REFERENCES,
   type AdherenceUnit, type AdherenceIntensity,
 } from '@nyx/schemas'
 import { PrismaService } from '../../../../../prisma/prisma.service'
@@ -34,13 +34,13 @@ export class VehiclePlanAdherenceService {
   async analyze(planId: string, query: unknown): Promise<AdherenceResult> {
     const parsed = adherenceQuerySchema.safeParse(query ?? {})
     if (!parsed.success) throw new BadRequestException(parsed.error.issues.map(i => i.message))
-    const { branches: branchIds, families, intensity } = parsed.data
+    const { branches: branchIds, families, intensity, peaks } = parsed.data
 
     const [options, { context, lineInputs, planCode, baseCode, parentOf }] = await Promise.all([
       this.goals.options(planId),
       this.contexts.load(planId),
     ])
-    const units = analyzeAdherence(context, lineInputs, { planDayTypeCode: planCode, baseDayTypeCode: baseCode, parentOf, families, branchIds, intensity })
+    const units = analyzeAdherence(context, lineInputs, { planDayTypeCode: planCode, baseDayTypeCode: baseCode, parentOf, families, branchIds, intensity, peaks })
 
     const borrowed = [...new Set(units.map(u => u.demandFrom).filter((c): c is string => !!c))]
     const dayTypes = borrowed.length > 0
@@ -50,7 +50,7 @@ export class VehiclePlanAdherenceService {
     return {
       options,
       reference:    {
-        peakHours: ADHERENCE_PEAK_HOURS, ...ADHERENCE_REFERENCES[intensity],
+        peakHours: peaks, ...ADHERENCE_REFERENCES[intensity],
         maxHeadway: context.criteria.maxGap.idealMax,
       },
       branchIds,

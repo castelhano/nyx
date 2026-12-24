@@ -14,7 +14,7 @@ import { vehicleStandRule } from '../block-issues.utils'
 import { GoalContextLoader } from './goal-context.loader'
 
 export interface GoalOptions {
-  plan:     { id: string; description: string | null; status: string; dayTypeName: string }
+  plan:     { id: string; description: string | null; status: string; dayTypeCode: string; dayTypeName: string }
   // branchIds: the empresas whose blocks run the line in this plan
   lines:    { lineId: string; code: string; name: string; branchIds: string[] }[]
   // isControlled off: planned together but run by others (ScopeOperator)
@@ -102,7 +102,7 @@ export class VehiclePlanGoalService {
       where:  { id: planId },
       select: {
         id: true, description: true, status: true,
-        dayType: { select: { name: true } },
+        dayType: { select: { code: true, name: true } },
         lines:   { select: { lineId: true, line: { select: { code: true, name: true } } } },
         scope:   { select: { operators: { select: { branchId: true, abbr: true, isControlled: true, branch: { select: { name: true } } } } } },
       },
@@ -121,7 +121,7 @@ export class VehiclePlanGoalService {
       }
     }
     return {
-      plan:     { id: plan.id, description: plan.description, status: plan.status, dayTypeName: plan.dayType.name },
+      plan:     { id: plan.id, description: plan.description, status: plan.status, dayTypeCode: plan.dayType.code, dayTypeName: plan.dayType.name },
       lines:    plan.lines
         .map(l => ({ lineId: l.lineId, code: l.line.code, name: l.line.name, branchIds: [...(branchesByLine.get(l.lineId) ?? [])] }))
         .sort((a, b) => a.code.localeCompare(b.code, 'pt-BR', { numeric: true })),
