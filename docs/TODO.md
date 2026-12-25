@@ -14,12 +14,10 @@
 
 
 ## Alto
-[ ] Planejamento por meta combinado? Ajustar a oferta a demanda
-[ ] BUG no completar meta: cenario, mandei sugerir redução de 4 carros > desmarquei uma linha e mandei Completar Meta, adicionou 3 novas linhas com redução em todas elas chegando a 6 carros de redução (dois acima do devido..)
+[-] BUG no completar meta: cenario, mandei sugerir redução de 4 carros > desmarquei uma linha e mandei Completar Meta, adicionou 3 novas linhas com redução em todas elas chegando a 6 carros de redução (dois acima do devido..)
 [ ] Ao editar feriado, alt+g parece nao estar ativo para gravar (confirmar)
 [ ] Relatorio linha (horarios corridos)
 [ ] Edição da escala diária
-[ ] Na tela de planejamento por meta, alt+l deve limpar filtros da url
 
 ## Medio
 [ ] Na importação do funcionario inserir campo foto (ideia nao eh carregar a imagem em si, mais o nome do arquivo que seria salvo direto na pasta de destino)
