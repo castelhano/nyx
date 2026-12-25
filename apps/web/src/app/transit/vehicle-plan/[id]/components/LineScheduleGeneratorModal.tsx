@@ -29,7 +29,7 @@ import {
 } from '@nyx/schemas'
 import { useLineServiceRequirements } from '../../../use-line-service-requirements'
 import {
-  detectDeltaGroups, resolveGroupOffsets, interleaveDeltaGroup, measureInterleaveShift, earliestCrossingMinutes,
+  detectDeltaGroups, resolveGroupOffsets, interleaveDeltaGroup, measureInterleaveShift, measureTrunkMisfit, earliestCrossingMinutes,
   DEFAULT_MIN_TRUNK_HEADWAY_MINUTES, DEFAULT_MAX_SHIFT_FRACTION,
   FLEXIBLE_START_RANGE_MINUTES, FLEXIBLE_START_STEP_MINUTES,
   type DeltaGroup, type PriorityMode, type RouteLegRef,
@@ -1166,7 +1166,8 @@ export function LineScheduleGeneratorModal({
           const candStart = st.opStart + off
           if (candStart < 0 || candStart >= st.opEnd) continue
           const cand = generateRounds(effectiveWindowsByLineId.get(lineId)!, candStart, st.opEnd, st.firstTripDirection, st.lastTripDirection, anchorsByLineId.get(lineId), st.maneuverMargin)
-          if (cand.rounds.length === 0) continue
+          // a phase that runs fewer trips scores better for having fewer crossings, not a better fit
+          if (cand.rounds.length === 0 || cand.rounds.length < perLineRounds.get(lineId)!.length) continue
 
           const violatesOrder = orderGuards.some(g => {
             const myFirst = earliestCrossingMinutes(cand.rounds, g.direction, g.offset)
@@ -1188,10 +1189,12 @@ export function LineScheduleGeneratorModal({
               principalLineId:        priorityMode === 'delta' ? (principalLineId ?? undefined) : undefined,
               maneuverMarginByLineId,
             })
-            score += measureInterleaveShift(subset, interleaved)
+            // where the line lands between the others, then how much it took to get there
+            score += measureTrunkMisfit(interleaved, lineId, offsets, group.direction) + measureInterleaveShift(subset, interleaved)
           }
 
-          if (score < bestScore) { bestScore = score; bestOffset = off; bestRounds = cand.rounds; bestWarnings = cand.warnings }
+          // a tie keeps the start closest to the informed one
+          if (score < bestScore || (score === bestScore && Math.abs(off) < Math.abs(bestOffset))) { bestScore = score; bestOffset = off; bestRounds = cand.rounds; bestWarnings = cand.warnings }
         }
 
         if (bestOffset !== 0) {

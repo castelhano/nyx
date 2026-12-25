@@ -417,11 +417,40 @@ export function earliestCrossingMinutes(
   return earliest
 }
 
+/** How far a line's crossings sit from the middle of the gap the other lines leave
+ *  at the delta (minutes, summed) — 0 when every crossing falls halfway between the
+ *  others'. Crossings before the others' first or after their last have no gap and
+ *  don't count. The flexible-start search (4.4) scores the interleaved result with
+ *  it: the shift alone can't tell a good phase from a stuck one, since a line whose
+ *  vehicles have no idle time can't be shifted at all and every start costs 0. */
+export function measureTrunkMisfit(
+  rounds: Map<string, GeneratedRound[]>,
+  lineId: string,
+  crossingOffsetMinutes: Map<string, number>,
+  direction: Direction,
+): number {
+  const crossings = (id: string) => {
+    const offset = crossingOffsetMinutes.get(id)
+    if (offset == null) return []
+    return (rounds.get(id) ?? []).flatMap(r => {
+      const leg = productiveLeg(r, direction)
+      return leg ? [leg.departureMinutes + offset] : []
+    })
+  }
+  const others = [...rounds.keys()].filter(id => id !== lineId).flatMap(crossings).sort((a, b) => a - b)
+  let total = 0
+  for (const c of crossings(lineId)) {
+    const next = others.findIndex(o => o > c)
+    if (next <= 0) continue
+    total += Math.abs(c - (others[next - 1] + others[next]) / 2)
+  }
+  return total
+}
+
 /** Total absolute movement interleaveDeltaGroup applied to a set of rounds —
- *  compares each round's anchor-leg departure before/after. Used as the
- *  scoring function for the flexible-start search (4.4): the candidate start
- *  that leaves the least work for the interleave sweep is the
- *  best-phase-aligned one. */
+ *  compares each round's anchor-leg departure before/after. Part of the
+ *  flexible-start search's (4.4) score, next to measureTrunkMisfit: between two
+ *  equally good phases, the one that moves less wins. */
 export function measureInterleaveShift(
   before: Map<string, GeneratedRound[]>,
   after:  Map<string, GeneratedRound[]>,
