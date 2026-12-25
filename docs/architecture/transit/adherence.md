@@ -27,7 +27,7 @@ Per band of a line (the goal's bands, cut also at the peak limits):
 
 | | |
 |---|---|
-| Supply | The plan's **real frequency** in vehicles: cycle × departures ÷ minutes (`bandRealFleet`), fractional. It's the measure the goal's hourly summary uses, not the rounded-up `band.fleet` |
+| Supply | The plan's **real frequency** in vehicles: cycle × departures ÷ minutes (`bandRealFleet`), fractional. It's the measure the goal's hourly summary uses, not the rounded `band.fleet` |
 | Demand | The busiest hour of the band, in the busiest direction of that hour |
 | Seats | Real frequency × vehicle capacity × (1 + `metrics.renewalIndex.overall` / 100) |
 | Need | The continuous fleet that brings that hour to the **reference occupancy** |
@@ -57,7 +57,7 @@ per day type; a Saturday, for instance, has only a morning peak. They are kept i
 ## Proposals
 
 Proposals are in **whole vehicles**. They start from the goal's fleet (`band.fleet`, the real
-frequency rounded up), because a goal lever is a whole-car change on it and can't land in between.
+frequency rounded to the nearest car), because a goal lever is a whole-car change on it and can't land in between.
 
 - **Excess.** A car at a time comes off the line running the most (the base line first). A cut is
   allowed while:
@@ -66,10 +66,10 @@ frequency rounded up), because a goal lever is a whole-car change on it and can'
   - each line keeps one car;
   - the cut stays within the intensity's share.
 
-  A cut taking less than 0.3 of a car off the real frequency is dropped: regenerating a band for that
-  isn't worth it.
+  Since the goal's fleet is rounded to the nearest car, the first car off always takes at least half
+  a car off the real frequency.
 - **Shortage.** Cars go onto the line running the most until the occupancy is back within the reference,
-  with no per-band limit. A shortage the rounding up already covers gets no reinforcement (the goal
+  with no per-band limit. A shortage the rounding already covers gets no reinforcement (the goal
   can't express it).
 
 ### Base line and variants

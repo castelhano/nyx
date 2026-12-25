@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildGoalContext, suggestGoalLevers, bandDepartures, serviceSpan, cutCost, trunkPartners, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema, goalBandSplits, bandInKmWindow,
+  buildGoalContext, suggestGoalLevers, goalPeakReached, FLEET_TOLERANCE, bandDepartures, serviceSpan, cutCost, trunkPartners, evaluateGoal, splitBandFleet, vehiclePlanGoalSchema, goalBandSplits, bandInKmWindow,
   type GoalBlockInput, type GoalLineInput, type GoalCriteria, type LineGenMetrics, type Direction, type GoalTrunk,
 } from '@nyx/schemas'
 
@@ -113,7 +113,7 @@ describe('goal analysis — fleet by frequency', () => {
 
     const g = goal(1, { branchIds: [A] })
     const ev = evaluateGoal(ctx, g, suggestGoalLevers(ctx, g))
-    expect(ev.reference).toBe(3)
+    expect(ev.reference).toBeCloseTo(3)
     expect(ev.reached).toBe(true)
     expect(ev.levers.every(l => l.gain >= 1)).toBe(true)
   })
@@ -211,6 +211,51 @@ describe('goal analysis — fleet by frequency', () => {
 
     expect(suggestGoalLevers({ ...ctx, trunks: [] }, goal(2)).every(l => l.lineId === L3)).toBe(true)
     expect(suggestGoalLevers(ctx, goal(2)).every(l => l.lineId !== L3)).toBe(true)
+  })
+
+  it('measures a fleet goal on the fractional peak, not on the rounded one', () => {
+    // 44.58 → 41.43 rounds to 45 → 41, but takes only 3.15 cars off: not a goal of 4
+    expect(goalPeakReached('FLEET_REDUCE', 41.43, 44.58 - 4)).toBe(false)
+    expect(goalPeakReached('FLEET_REDUCE', 40.65, 44.58 - 4)).toBe(true)
+    // an increase never past its ceiling, and within half a car of it
+    expect(goalPeakReached('FLEET_INCREASE', 47.7, 44.58 + 3)).toBe(false)
+    expect(goalPeakReached('FLEET_INCREASE', 47.2, 44.58 + 3)).toBe(true)
+    expect(goalPeakReached('FLEET_INCREASE', 47.0, 44.58 + 3)).toBe(false)
+
+    const ctx = buildGoalContext([...shuttle(L1, 6), ...shuttle(L2, 5)], [line(L1, metrics()), line(L2, metrics())], criteria)
+    const g = goal(2)
+    const ev = evaluateGoal(ctx, g, suggestGoalLevers(ctx, g))
+    expect(ev.reached).toBe(true)
+    expect(ev.reference - ev.maxAfter).toBeGreaterThanOrEqual(2 - FLEET_TOLERANCE)
+  })
+
+  it('takes a whole car of the line over a cycle, never cutting a band below a quieter neighbor', () => {
+    // half-hour bands on a 60-min cycle, demand rising to 8h: a cut band alone would take only part
+    // of a car off the road, and the cheapest band (the quietest) would be cut deeper
+    const demand = Object.fromEntries(Array.from({ length: 24 }, (_, h) => [String(h), [5, 6, 7, 8].includes(h) ? 100 + h * 40 : 60]))
+    const splits = Array.from({ length: 36 }, (_, k) => 4.5 + k / 2)
+    const ctx = buildGoalContext(shuttle(L1, 6), [line(L1, metrics(demand))], criteria, splits)
+    const g = goal(1, { splits })
+    const levers = suggestGoalLevers(ctx, g)
+    const ev = evaluateGoal(ctx, g, levers)
+    expect(ev.reached).toBe(true)
+    expect(ev.reference - ev.maxAfter).toBeGreaterThanOrEqual(1 - FLEET_TOLERANCE)
+
+    const bands = ctx.lines[0].bands
+    const cut = (i: number) => levers.find(l => l.bandIndex === i)?.cut ?? 0
+    // one car, never two in a band
+    expect(levers.every(l => l.cut === 1)).toBe(true)
+    // the cut bands run without a gap and cover at least a cycle
+    const cutIdx = levers.map(l => l.bandIndex).sort((a, b) => a - b)
+    expect(cutIdx.every((i, k) => k === 0 || i === cutIdx[k - 1] + 1)).toBe(true)
+    expect(cutIdx.reduce((m, i) => m + (bands[i].to - bands[i].from) * 60, 0)).toBeGreaterThanOrEqual(60)
+    // profile: a band with more demand is never cut more than its quieter neighbor
+    for (let i = 1; i < bands.length; i++) {
+      const [a, b] = [bands[i - 1], bands[i]]
+      if (a.peakDemand == null || b.peakDemand == null || a.peakDemand === b.peakDemand) continue
+      const [quiet, busy] = a.peakDemand < b.peakDemand ? [i - 1, i] : [i, i - 1]
+      expect(cut(busy)).toBeLessThanOrEqual(cut(quiet))
+    }
   })
 
   it('FLEET_INCREASE adds cars only where the supply is short, up to the ceiling', () => {

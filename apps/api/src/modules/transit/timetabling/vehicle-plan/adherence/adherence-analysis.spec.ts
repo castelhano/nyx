@@ -329,9 +329,9 @@ describe('adherence — real frequency, intensity, the goal\'s bands', () => {
     expect(bandAt(u, 10).fleet - bandAt(u, 10).cutFleet).toBeCloseTo(60 / 17 - 2, 1)
   })
 
-  it('drops a proposal that takes less than 0.3 of a car off the real frequency', () => {
-    // every 28 min on a 60-min cycle: 2.14 vehicles, 3 in the goal's count; a 40-min ideal headway
-    // stops at 2 cars — 0.14 off the real frequency, not worth regenerating the band
+  it('proposes nothing when the ideal headway keeps the goal fleet', () => {
+    // every 28 min on a 60-min cycle: 2.14 vehicles, 2 in the goal's count; a 40-min ideal headway
+    // keeps the 2 cars — the 0.14 left isn't a car to take off
     const every28: GoalBlockInput[] = [{
       id: 'b', branchId: A,
       trips: Array.from({ length: 41 }, (_, i) => 240 + i * 28).flatMap(d => [
@@ -341,7 +341,7 @@ describe('adherence — real frequency, intensity, the goal\'s bands', () => {
     }]
     const [u] = analyze(every28, [line(L1, '101', metrics(both(20)))], {}, 40)
     const l = bandAt(u, 10).lines[0]
-    expect(l.planFleet).toBe(3)
+    expect(l.planFleet).toBe(2)
     expect(l.proposed).toBeNull()
     expect(l.cut).toBe(0)
     expect(u.gainVehHours).toBe(0)

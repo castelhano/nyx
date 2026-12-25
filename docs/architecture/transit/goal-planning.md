@@ -81,7 +81,8 @@ The page also opens prefilled from the adherence (`adherence.md`, "To the goal")
 
 ### Fleet of a line: by frequency
 
-A line's fleet in a band is `cycle ÷ headway`, rounded up. Interlining and block count are not part of it: the line is measured in isolation, as operations see it ("7 cars at the morning peak").
+A line's fleet in a band is `cycle ÷ headway`, rounded to the nearest whole car (at least 1). Interlining and block count are not part of it: the line is measured in isolation, as operations see it ("7 cars at the morning peak").
+- **Rounded to the nearest, not up.** Rounding up counted a car the band doesn't run (8.2 cars at 15′ on a 123′ cycle read as 9 cars at 14′). The first cut of that phantom car only made the real headway whole (15′ → 16′), and the band read as losing one car more than it did. The headway with the plan's own fleet is the real one, service minutes ÷ departures (`bandHeadway`). A changed band runs whole vehicles (`wholeFleetHeadway`).
 
 - **Bands.** `goalSeedWindows` builds them from the line's registered cycle windows (`metrics.windows`). Cycle windows within 3′ of each other merge and the fleet follows the demand hour by hour (`seedLineWindowsByCycle`) — fixed, so the goal doesn't move with the line generator's tolerance switch, which smooths the fleet instead (`FLEET_DENSITY`). They are always split at the peak limits (`GOAL_PEAK_HOURS`), plus the km `RANGE` limits and the goal's own `splits` (`goalBandSplits`; the adherence sends its band limits there). So the plan's peak measures the same for every goal, and a band is never half inside the km window. The generation rebuilds the bands with the same splits, so a band index means the same in both.
 - **Departures by rate (`bandDepartures`).** Each outbound departure counts 1, spread evenly from half the gap before it to half the gap after it. A band gets the share that falls inside it.
@@ -89,7 +90,8 @@ A line's fleet in a band is `cycle ÷ headway`, rounded up. Interlining and bloc
 - **Service span (`serviceFrom` / `serviceTo`).** The band clipped to the line's service span (`serviceSpan`). Rates are per minute of service, so a 19–24 h band isn't diluted after the last departure.
 - **Fleet curve.** Per half hour, a line's vehicles on the road are the round trips started within the last cycle: Σ band rate × overlap minutes. In a band longer than the cycle this equals `cycle ÷ headway`. At a peak shorter than the cycle it counts the vehicles still out from the lower frequency before it.
   - Summing `cycle ÷ headway` per band overestimated the weekday plan at 215 vs 184 blocks. The window model gave 181.
-  - The plan curve is the sum over lines, rounded. A line without a registered cycle uses its in-service vehicles.
+  - The plan curve is the sum over lines. A line without a registered cycle uses its in-service vehicles.
+  - **The goal is measured on the fractional curve.** The reference peak, the ceiling (peak ∓ amount) and the peak after are fractional, with a 0.1-car tolerance (`FLEET_TOLERANCE`, `goalPeakReached`). Rounding the peak before and after let a goal of 4 be met with 3.15 cars off (44.58 → 41.43 read as 45 → 41), or ask for almost 5. An increase never passes its ceiling and is reached within half a car of it, since cars come whole. The screen shows the peaks with one decimal; the hourly table stays in whole cars and highlights the half hours above the ceiling.
 - **Empresas.** A band's fleet is split among empresas in proportion to their trips (`splitBandFleet`, largest remainder). With an empresa filter, the curve, the reference and the km count only those empresas. A shared line is always changed as a whole, with an alert about the other empresas. A line shared with an uncontrolled company (solver.md › Uncontrolled companies) is regenerated with its trips too and its part follows the same proportion, so it may get more or fewer cars: the line's card says it's shared and to check the split on the Gantt afterwards. Without a filter that company counts in the goal.
 - **Km.** A band's km is its round trips × the line's round-trip km. The round-trip km is `metrics.extensionKm` per direction, else the matrix distance of the primary route. The reference km is the plan's actual productive km.
 
@@ -105,9 +107,11 @@ The cost is the weighted mean of three components:
 |---|---|---|
 | Occupancy | `demandMatch.modifier` | Busiest hour's demand ÷ supply (capacity × (1 + renewal)) |
 | Headway | `maxGap.modifier` | `cycle ÷ fleet` |
-| Frequency | 20 | Relative loss, `1 / (fleet + 1)` |
+| Frequency | 35 | Share of the plan's frequency lost, `1 − headway before ÷ headway after` |
 
-Each criterion grows slowly up to its `idealMax` and 4× faster past it (`criterionCost`). Vehicle capacity comes from `settings.vehicleCapacity` (planning settings, per vehicle type: the line's preferred type, else `STANDARD`). It is the single source for this routine, the line generator and the line score.
+Each criterion grows slowly up to its `idealMax` and 4× faster past it (`criterionCost`).
+
+The occupancy and headway components measure the state the band is left in against absolute criteria. Alone, they let a frequent line be cut far: 15′ → 31′ still reads as a good headway against a 60′ `idealMax`, so the greedy kept cutting it before a line already at 28′. The frequency component measures the change instead. It counts the loss from the plan's headway, not from the step before, so each further cut of the same band costs more the further the band already is from the plan, and the cuts spread across lines. It is negative for a car added. The weight 35 was calibrated on a real plan: 20 still took a 15′ band to 25′, while 35 kept every band within ~1.4× its headway. Vehicle capacity comes from `settings.vehicleCapacity` (planning settings, per vehicle type: the line's preferred type, else `STANDARD`). It is the single source for this routine, the line generator and the line score.
 
 **Trunks.** Two lines whose routes pass the same registered stops share a stretch. On the share of the trip run in a trunk (`trunkShares`), the headway and frequency components count the partner's buses, with the partner's own cuts at that step (`trunkPartners`). So a cut the partner covers costs less, and cutting both lines of a trunk costs more.
 - Occupancy stays the line's own: demand isn't split by stretch.
@@ -128,10 +132,20 @@ Greedy, one car at a time, recalculated after each pick, tier by tier:
 
 | Goal | Candidates | Score |
 |---|---|---|
-| `FLEET_REDUCE` | Bands whose trips are on the road in a half hour above the ceiling | Cost ÷ excess relieved |
+| `FLEET_REDUCE` | One car of a line over a run of half hours above the ceiling: the line running N cars there runs N − 1, from a cycle before the run to its end | Cost (bands weighted by hours) ÷ excess relieved |
 | `KM_REDUCE` | Bands in the km window | Cost ÷ km per hour of the band |
 | `FLEET_INCREASE` | Short bands (occupancy past `idealMax`, else headway past `maxGap.idealMax`) that raise the curve where the plan is at its peak; no half hour past peak + X | Most cost relieved |
 | `KM_INCREASE` | Bands in the km window, short ones first; the peak can't grow | Most cost relieved per km per hour |
+
+**A car of the line over a period.** The planner's steps: find the half hours above the ceiling, pick the line, and run it with one car less in its own terms ("the 313 runs 8 cars at the peak, now 7").
+- **Where.** A vehicle is on the road for a whole cycle, so a half hour has one car of the line less only when its frequency drops over the cycle before it. A step of `FLEET_REDUCE` aims at a run of half hours above the ceiling (`excessRuns`). It covers the line's bands from a cycle before the run to its end (`lineSpans`: the window, and the core bands overlapping the run itself). The excess is measured again after each step, so the next steps aim at what is left.
+- **How much (`capStep`).** It is a cap, not one car off every band. The line runs N cars in the core (its most there), so it runs N − 1: every band of the window above N − 1 comes down to it, and the bands already at or below stay. A shoulder band with more cars than the peak (308 at 5h30: 8 cars, demand 34) comes down to the cap too; it doesn't set N.
+- **Profile follows the demand.** A quieter neighbor (demand at most the band's) left with more cars than the cap comes down too, so 0–5h doesn't keep 7 cars while 5h30–8h, busier, runs 6. In a km goal this only reaches bands inside the km window.
+- **History.**
+  - Cutting bands one by one bought a fraction of a car per band shorter than the cycle (313: 60-min bands, 123-min cycle), so the greedy cut the cheapest band deeper. The 313 ended 7 → 5 → 6 cars at 5h30 → 6h → 7h with the demand rising (134 → 177 → 204).
+  - Spans of one cycle each left seams over a long excess.
+  - Taking one car off every band of the span cut bands that already ran fewer, and left 7 cars at 0–5h30 against 6 at the peak.
+- A plan with a long plateau needs cuts off the morning peak too. With the cap, the lines already lower off-peak keep their midday service.
 
 The km scores are per **hour** of the band. The cost is a state the band keeps for all its hours, so a long band (08–11) isn't cheaper per km just because a car there runs more km.
 
@@ -207,7 +221,7 @@ On the weekday test plan, 29 lines take about 0.1 s and the write takes about 11
 
 - **From registered stops, never the map.** The stop order gives the flow's direction; map geometry can't tell an avenue's two lanes apart. Two routes, in whatever direction labels, form a trunk when they pass at least 2 registered stops in the same order (longest common subsequence). Only routes with a stop registered between origin and destination take part: the lines the planner registered.
 - **Roles (`trunkRoles`).** A regenerated line fits into a line that isn't regenerated, using its current times. When both are regenerated, the one with fewer departures fits into the other, which is generated first.
-- **Planner confirmation.** The analysis returns the trunks. The screen lists those touching a regenerated line ("308 se encaixa no 308B — Term Cpa 3 → Est Alencastro"). They come checked, and an unchecked one is neither interleaved nor counted in the cost.
+- **Planner confirmation.** The analysis returns the trunks. The screen lists those touching a regenerated line ("308 se encaixa no 308B — Term Cpa 3 → Est Alencastro"). They come unchecked: only a checked one is interleaved and counted in the cost.
 
 ---
 

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import {
-  vehiclePlanGoalSchema, vehiclePlanGoalGenerateSchema, suggestGoalLevers, evaluateGoal,
+  vehiclePlanGoalSchema, vehiclePlanGoalGenerateSchema, suggestGoalLevers, evaluateGoal, goalPeakReached,
   goalSeedWindows, goalBandSplits, goalGenerationWindows, assignBlockBranches, distributeDepots, buildGoalLineAdds,
   generateRounds, assignRoundsToBlocks, goalLineEnds, trimRoundsToService, fillOtherEnds, detectGoalTrunks, trunkRoles, alignerStretch, interleaveRounds, legHeldBy, routeStopFractions, repairFragment, DEFAULT_MANEUVER_MARGIN_MINUTES, GOAL_NO_BRANCH,
   type VehiclePlanGoal, type GoalContext, type GoalLever, type GoalEvaluation, type GoalWindowChange,
@@ -44,7 +44,7 @@ export interface GoalGenerationLine {
 
 export interface GoalGenerationResult {
   kind:      GoalKind
-  // the plan's peak before, the goal's ceiling, the generated plan's peak (same measure)
+  // the plan's peak before, the goal's ceiling, the generated plan's peak (same measure, fractional)
   reference: number
   ceiling:   number
   after:     number
@@ -413,12 +413,9 @@ export class VehiclePlanGoalService {
     const after    = evaluateGoal((await this.contexts.load(planId, splits)).context, goal, [])
     result.after   = after.reference
     result.kmAfter = after.kmBefore
-    switch (goal.kind) {
-      case 'FLEET_REDUCE':   result.reached = result.after <= result.ceiling; break
-      case 'FLEET_INCREASE': result.reached = result.after >= result.ceiling; break
-      case 'KM_REDUCE':      result.reached = result.kmAfter <= result.kmTarget! + 0.5 && result.after <= result.reference; break
-      case 'KM_INCREASE':    result.reached = result.kmAfter >= result.kmTarget! - 0.5 && result.after <= result.reference; break
-    }
+    result.reached = goalPeakReached(goal.kind, result.after, result.ceiling)
+    if (goal.kind === 'KM_REDUCE')   result.reached &&= result.kmAfter <= result.kmTarget! + 0.5
+    if (goal.kind === 'KM_INCREASE') result.reached &&= result.kmAfter >= result.kmTarget! - 0.5
     return result
   }
 

@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
-  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, GOAL_KINDS, mapAdherenceCuts, adherenceCutsStorageKey,
+  evaluateGoal, suggestGoalLevers, hourToLabel, GOAL_NO_BRANCH, GOAL_KINDS, mapAdherenceCuts, adherenceCutsStorageKey, FLEET_TOLERANCE,
   type AdherenceCut, isFleetGoal, isReduceGoal, trunkRoles, alignerStretch,
   type VehiclePlanGoal, type VehiclePlanGoalInput, type GoalContext, type GoalLever, type GoalEvaluation,
   type GoalLeverDetail, type GoalLine, type GoalLineAlert, type GoalWindowChange, type GoalKind, type GoalKmWindow, type GoalTrunk,
@@ -161,6 +161,8 @@ const LINE_ALERT: Record<GoalLineAlert, string> = {
 
 const fmtMin    = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}'` : '—')
 const fmtKm     = (v: number) => `${Math.round(v).toLocaleString('pt-BR')} km`
+// the goal's peaks are fractional (vehicles on the road on average per half hour) — one decimal
+const fmtCars   = (v: number) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} carros`
 const fmtPct    = (v: number | null) => (v == null ? '—' : `${Math.round(v)}%`)
 
 function toGoalInput(f: FormState): VehiclePlanGoalInput {
@@ -187,12 +189,15 @@ function withAdherenceCuts(result: GoalAnalysis, cuts: AdherenceCut[]): GoalAnal
   const ev      = evaluateGoal(result.context, result.goal, levers)
   const adds    = levers.some(l => l.cut < 0)
   const kmShare = Math.max(0.5, Math.floor(Math.abs(ev.kmAfter / Math.max(ev.kmBefore, 1) - 1) * 200) / 2)
+  // whole cars the peak moved (the goal's tolerance and half-car rule, so it reads reached)
+  const carsOff = Math.floor(ev.reference - ev.maxAfter + FLEET_TOLERANCE)
+  const carsOn  = Math.round(ev.maxAfter - ev.reference)
   const goal: VehiclePlanGoal = adds
-    ? ev.maxAfter > ev.reference
-      ? { ...result.goal, kind: 'FLEET_INCREASE', amount: ev.maxAfter - ev.reference }
+    ? carsOn >= 1
+      ? { ...result.goal, kind: 'FLEET_INCREASE', amount: carsOn }
       : { ...result.goal, kind: 'KM_INCREASE', amount: kmShare }
-    : ev.maxAfter < ev.reference
-      ? { ...result.goal, kind: 'FLEET_REDUCE', amount: ev.reference - ev.maxAfter }
+    : carsOff >= 1
+      ? { ...result.goal, kind: 'FLEET_REDUCE', amount: carsOff }
       : { ...result.goal, kind: 'KM_REDUCE', amount: kmShare }
   return { ...result, goal, levers }
 }
@@ -233,12 +238,12 @@ export default function VehiclePlanGoalPage() {
     },
   })
 
-  const [rejectedTrunks, setRejectedTrunks] = useState<string[]>([])
+  const [acceptedTrunks, setAcceptedTrunks] = useState<string[]>([])
   const activeLevers = useMemo(() => levers.filter(l => !excludedLines.includes(l.lineId)), [levers, excludedLines])
-  // a trunk the planner unchecked is a mistaken one: it doesn't relieve the cost either
+  // trunks start unchecked: one the planner didn't check doesn't relieve the cost either
   const context = useMemo(
-    () => (analysis ? { ...analysis.context, trunks: analysis.trunks.filter(t => !rejectedTrunks.includes(`${t.lineId}|${t.partnerLineId}`)) } : null),
-    [analysis, rejectedTrunks],
+    () => (analysis ? { ...analysis.context, trunks: analysis.trunks.filter(t => acceptedTrunks.includes(`${t.lineId}|${t.partnerLineId}`)) } : null),
+    [analysis, acceptedTrunks],
   )
   const evaluation = useMemo(
     () => (analysis && context ? evaluateGoal(context, analysis.goal, activeLevers) : null),
@@ -267,7 +272,7 @@ export default function VehiclePlanGoalPage() {
       }]
     })
   }, [analysis, activeLevers])
-  const confirmedTrunks = trunkRows.filter(r => !rejectedTrunks.includes(r.key))
+  const confirmedTrunks = trunkRows.filter(r => acceptedTrunks.includes(r.key))
 
   const branchAbbr = (key: string) =>
     key === GOAL_NO_BRANCH ? 'Sem empresa' : options?.branches.find(b => b.id === key)?.abbr ?? key.slice(0, 6)
@@ -301,7 +306,7 @@ export default function VehiclePlanGoalPage() {
       setSubstituteLines([])
       setGeneration(null)
       setProgress(null)
-      setRejectedTrunks([])
+      setAcceptedTrunks([])
     } finally {
       setIsPending(false)
     }
@@ -317,7 +322,7 @@ export default function VehiclePlanGoalPage() {
     setSubstituteLines([])
     setGeneration(null)
     setProgress(null)
-    setRejectedTrunks([])
+    setAcceptedTrunks([])
   }
 
   // step 3 — rewrites the lines with cuts in the plan; the analysis is stale afterwards
@@ -523,8 +528,8 @@ export default function VehiclePlanGoalPage() {
           {trunkRows.length > 0 && (
             <TrunkPanel
               rows={trunkRows}
-              rejected={rejectedTrunks}
-              onToggle={key => setRejectedTrunks(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))}
+              checked={acceptedTrunks}
+              onToggle={key => setAcceptedTrunks(prev => (prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]))}
             />
           )}
           <GoalSummary evaluation={evaluation} goal={analysis.goal} lineCount={new Set(activeLevers.map(l => l.lineId)).size} />
@@ -743,8 +748,8 @@ function kindHint(kind: GoalKind): string {
  *  starts from the generated plan). */
 function remainingAmount(r: GoalGenerationResult): number {
   switch (r.kind) {
-    case 'FLEET_REDUCE':   return Math.max(1, r.after - r.ceiling)
-    case 'FLEET_INCREASE': return Math.max(1, r.ceiling - r.after)
+    case 'FLEET_REDUCE':   return Math.max(1, Math.ceil(r.after - r.ceiling - FLEET_TOLERANCE))
+    case 'FLEET_INCREASE': return Math.max(1, Math.round(r.ceiling - r.after))
     case 'KM_REDUCE':      return Math.max(0.5, Math.round((r.kmAfter - r.kmTarget!) / r.kmAfter * 200) / 2)
     case 'KM_INCREASE':    return Math.max(0.5, Math.round((r.kmTarget! - r.kmAfter) / r.kmAfter * 200) / 2)
   }
@@ -753,25 +758,25 @@ function remainingAmount(r: GoalGenerationResult): number {
 function GoalSummary({ evaluation, goal, lineCount }: { evaluation: GoalEvaluation; goal: VehiclePlanGoal; lineCount: number }) {
   const ev = evaluation
   const fleet = isFleetGoal(ev.kind)
-  const missing = ev.kind === 'FLEET_REDUCE' ? `Faltam ${ev.maxAfter - ev.ceiling} carros`
-    : ev.kind === 'FLEET_INCREASE' ? `${ev.maxAfter - ev.reference} de ${goal.amount} carros usados`
-    : ev.maxAfter > ev.ceiling ? `Pico subiu ${ev.maxAfter - ev.reference}`
+  const missing = ev.kind === 'FLEET_REDUCE' ? `Faltam ${fmtCars(ev.maxAfter - ev.ceiling)}`
+    : ev.kind === 'FLEET_INCREASE' ? `${fmtCars(ev.maxAfter - ev.reference)} de ${goal.amount} usados`
+    : ev.maxAfter > ev.ceiling + FLEET_TOLERANCE ? `Pico subiu ${fmtCars(ev.maxAfter - ev.reference)}`
     : `Faltam ${fmtKm(Math.abs(ev.kmAfter - ev.kmTarget!))}`
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 md:grid-cols-5">
         {fleet ? (
           <>
-            <Stat label="Pico atual" value={`${ev.reference} carros`} />
-            <Stat label={ev.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={`${ev.ceiling} carros`}
+            <Stat label="Pico atual" value={fmtCars(ev.reference)} />
+            <Stat label={ev.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={fmtCars(ev.ceiling)}
               sub={`${ev.kind === 'FLEET_REDUCE' ? '−' : '+'}${goal.amount}`} />
-            <Stat label="Pico depois" value={`${ev.maxAfter} carros`} sub={`km ${fmtKm(ev.kmBefore)} → ${fmtKm(ev.kmAfter)}`} />
+            <Stat label="Pico depois" value={fmtCars(ev.maxAfter)} sub={`km ${fmtKm(ev.kmBefore)} → ${fmtKm(ev.kmAfter)}`} />
           </>
         ) : (
           <>
             <Stat label="Km produtiva atual" value={fmtKm(ev.kmBefore)} />
             <Stat label="Meta de km" value={fmtKm(ev.kmTarget!)} sub={`${ev.kind === 'KM_REDUCE' ? '−' : '+'}${goal.amount}%`} />
-            <Stat label="Km depois" value={fmtKm(ev.kmAfter)} sub={`pico ${ev.reference} → ${ev.maxAfter} carros`} />
+            <Stat label="Km depois" value={fmtKm(ev.kmAfter)} sub={`pico ${fmtCars(ev.reference)} → ${fmtCars(ev.maxAfter)}`} />
           </>
         )}
         <Stat label="Meta" value={ev.reached ? 'Atingida' : missing} tone={ev.reached ? 'success' : 'warning'}
@@ -818,7 +823,7 @@ function CurveTable({ evaluation }: { evaluation: GoalEvaluation }) {
             {hours.map(h => {
               const v = at(evaluation.curveAfter, h)
               return (
-                <td key={h} className={cn('px-1.5 py-1.5 text-center', v > evaluation.ceiling && 'text-yellow-600 dark:text-yellow-400 font-semibold')}>
+                <td key={h} className={cn('px-1.5 py-1.5 text-center', (evaluation.excessSlots.includes(h * 2) || evaluation.excessSlots.includes(h * 2 + 1)) && 'text-yellow-600 dark:text-yellow-400 font-semibold')}>
                   {v}
                 </td>
               )
@@ -1102,9 +1107,9 @@ function GenerationBar({ canGenerate, isDraft, optimizeAfter, onToggleOptimize, 
 
 const DIRECTION_LABEL: Record<string, string> = { OUTBOUND: 'ida', INBOUND: 'volta', CIRCULAR: 'circular' }
 
-function TrunkPanel({ rows, rejected, onToggle }: {
+function TrunkPanel({ rows, checked, onToggle }: {
   rows: { key: string; aligner: string; base: string; baseRegenerated: boolean; stretch: { direction: string; stops: string[] } }[]
-  rejected: string[]
+  checked: string[]
   onToggle: (key: string) => void
 }) {
   return (
@@ -1112,14 +1117,14 @@ function TrunkPanel({ rows, rejected, onToggle }: {
       <div className="flex flex-col">
         <span className="text-sm font-medium">Intercalação</span>
         <span className="text-xs text-muted-foreground">
-          Linhas com paradas cadastradas em comum. A geração desloca as partidas de uma para passar entre as da outra no trecho comum. Desmarque o que não deve ser intercalado.
+          Linhas com paradas cadastradas em comum. A geração desloca as partidas de uma para passar entre as da outra no trecho comum. Marque o que deve ser intercalado.
         </span>
       </div>
       <ul className="flex flex-col gap-1 text-sm">
         {rows.map(r => (
-          <li key={r.key} className={cn(rejected.includes(r.key) && 'opacity-50')}>
+          <li key={r.key} className={cn(!checked.includes(r.key) && 'opacity-50')}>
             <label className="flex flex-wrap items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!rejected.includes(r.key)} onChange={() => onToggle(r.key)} className="h-4 w-4 accent-current cursor-pointer" />
+              <input type="checkbox" checked={checked.includes(r.key)} onChange={() => onToggle(r.key)} className="h-4 w-4 accent-current cursor-pointer" />
               <span><span className="font-semibold">{r.aligner}</span> se encaixa no <span className="font-semibold">{r.base}</span></span>
               <span className="text-xs text-muted-foreground">
                 {r.stretch.stops.join(' → ')} ({DIRECTION_LABEL[r.stretch.direction] ?? r.stretch.direction} do {r.aligner})
@@ -1207,9 +1212,9 @@ function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult
       </div>
       {isFleetGoal(result.kind) ? (
         <div className="grid gap-3 md:grid-cols-3">
-          <Stat label="Pico antes" value={`${result.reference} carros`} />
-          <Stat label={result.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={`${result.ceiling} carros`} />
-          <Stat label="Pico depois" value={`${result.after} carros`} tone={result.reached ? 'success' : 'warning'}
+          <Stat label="Pico antes" value={fmtCars(result.reference)} />
+          <Stat label={result.kind === 'FLEET_REDUCE' ? 'Teto da meta' : 'Limite da meta'} value={fmtCars(result.ceiling)} />
+          <Stat label="Pico depois" value={fmtCars(result.after)} tone={result.reached ? 'success' : 'warning'}
             sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
         </div>
       ) : (
@@ -1218,7 +1223,7 @@ function GenerationResult({ result, onOpenPlan }: { result: GoalGenerationResult
           <Stat label="Meta de km" value={fmtKm(result.kmTarget!)} />
           <Stat label="Km depois" value={fmtKm(result.kmAfter)} tone={result.reached ? 'success' : 'warning'}
             sub={result.reached ? undefined : 'Analise de novo para completar a meta'} />
-          <Stat label="Pico" value={`${result.reference} → ${result.after} carros`} />
+          <Stat label="Pico" value={`${fmtCars(result.reference)} → ${fmtCars(result.after)}`} />
         </div>
       )}
 

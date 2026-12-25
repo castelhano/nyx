@@ -10,7 +10,7 @@
 import { z } from 'zod'
 import type { Direction } from '../line-generator/line-generator'
 import type { GoalBand, GoalContext, GoalLever, GoalLine, GoalLineAlert, GoalLineInput } from './goal-analysis'
-import { bandHeadway, bandMinutes, GOAL_PEAK_HOURS } from './goal-analysis'
+import { wholeFleetHeadway, bandMinutes, GOAL_PEAK_HOURS } from './goal-analysis'
 
 // the need is sized at a higher occupancy in the peaks than outside them; bands are cut at their limits.
 // The default — the user sets them per day type on the page (a Saturday has no afternoon peak)
@@ -46,9 +46,6 @@ const HARD_ALERTS: GoalLineAlert[] = ['LOCKED', 'BUNDLED', 'ONE_WAY']
 const SOFT_ALERTS: GoalLineAlert[] = ['ASYMMETRIC', 'DRIFTED', 'NO_CYCLE']
 // the alerts the confidence counts
 export const ADHERENCE_CONFIDENCE_ALERTS: GoalLineAlert[] = [...HARD_ALERTS, ...SOFT_ALERTS]
-// a cut taking less than this off a line's real frequency (vehicles) is dropped: regenerating the band
-// (and diverging from its OSO) for a tenth of a car isn't worth it
-const MIN_REAL_CUT = 0.3
 const CONFIDENCE_WEIGHT: Record<AdherenceConfidence, number> = { HIGH: 1, MEDIUM: 0.7, LOW: 0.4 }
 const CONFIDENCE_RANK:   Record<AdherenceConfidence, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 }
 
@@ -75,7 +72,7 @@ export interface AdherenceBandLine {
   lineId:       string
   // the plan's real frequency in vehicles: cycle × departures ÷ minutes (fractional)
   fleet:        number
-  // the goal's fleet of the band: the real one rounded up — what a goal lever cuts from
+  // the goal's fleet of the band: the real one rounded — what a goal lever cuts from
   planFleet:    number
   // whole vehicles proposed — null: no change
   proposed:     number | null
@@ -170,7 +167,7 @@ const measurable = (b: GoalBand) => b.fleet > 0 && b.cycleMinutes > 0
 
 /** The band's headway: the plan's real one (`proposed` null), or with whole `proposed` vehicles. */
 const headwayOf = (band: GoalBand, proposed: number | null) =>
-  proposed == null ? band.cycleMinutes / bandRealFleet(band) : bandHeadway(band, proposed)
+  proposed == null ? band.cycleMinutes / bandRealFleet(band) : wholeFleetHeadway(band, proposed)
 
 /** Passengers per hour the line's band carries (occupancy 100%). */
 const seatsPerHour = (m: Member, band: GoalBand, proposed: number | null) =>
@@ -267,13 +264,13 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
     const order   = () => running.map((_, k) => k).sort((a, b) => current(b) - current(a) || a - b)
     if (occupancy != null && mode === 'EXCESS') {
       // one whole car at a time from the line running the most (ties: the unit's order, the base
-      // first), starting from the goal's fleet (the real one rounded up, so the first car off is below
-      // the plan), each line keeping one car and its headway within the ideal, the occupancy within the
-      // reference, and the cut within the intensity's share
+      // first), starting from the goal's fleet (the real one rounded, so the first car off takes at
+      // least half a car off the real frequency), each line keeping one car and its headway within
+      // the ideal, the occupancy within the reference, and the cut within the intensity's share
       for (;;) {
         const pick = order().find(k => {
           const next = (proposed[k] ?? running[k].band.fleet) - 1
-          if (next < 1 || bandHeadway(running[k].band, next) > maxHeadway + 1e-9) return false
+          if (next < 1 || wholeFleetHeadway(running[k].band, next) > maxHeadway + 1e-9) return false
           if (refs.maxCutShare != null && running[k].real - next > refs.maxCutShare * running[k].real + 1e-9) return false
           const occ = occupancyWith(proposed.map((p, j) => j === k ? next : p))
           return occ != null && occ <= reference + 1e-9
@@ -281,13 +278,11 @@ function measureUnit(members: Member[], context: GoalContext, options: Adherence
         if (pick == null) break
         proposed[pick] = (proposed[pick] ?? running[pick].band.fleet) - 1
       }
-      // dropping one only adds seats: the others stay within the reference
-      running.forEach((r, k) => { if (proposed[k] != null && r.real - proposed[k]! < MIN_REAL_CUT) proposed[k] = null })
     }
     if (occupancy != null && mode === 'SHORTAGE' && occupancy > reference + 1e-9) {
-      // whole cars on the goal's fleets (the real ones rounded up — a goal lever can't land between),
+      // whole cars on the goal's fleets (the real ones rounded — a goal lever can't land between),
       // then one at a time on the line running the most (the base first) until the occupancy is back
-      // within the reference; a band that the rounding up already brings there has nothing to add
+      // within the reference; a band that the rounding already brings there has nothing to add
       const atPlan = running.map(r => r.band.fleet)
       if ((occupancyWith(atPlan) ?? 0) > reference + 1e-9) {
         atPlan.forEach((f, k) => { proposed[k] = f })
