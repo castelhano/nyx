@@ -313,6 +313,8 @@ export default function VehiclePlanGoalPage() {
   }
 
   function reset() {
+    // a goal prefilled from the URL would come back on reload
+    if (searchParams.toString()) router.replace(`/transit/vehicle-plan/${id}/goal`)
     setForm(EMPTY_FORM)
     setFromAdherence(false)
     setAnalysis(null)
