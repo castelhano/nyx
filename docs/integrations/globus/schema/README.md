@@ -45,10 +45,16 @@ All Globus tables live in the schema **`GLOBUS45`** (6,921 tables, 2026-12-03). 
 | Staff | `FLP_FUNCAO` | Functions (cargos): `CODFUNCAO`, `DESCFUNCAO`; `240` MOTORISTA | `JobTitle` | `found` |
 | Staff | `BGM_FUFIXO_FUNCAO` | Functions each module treats as driver/conductor/mechanic | — | `found` |
 | Staff | `FLP_CONDICAO`, `FLP_MOTIVODESLIG` | Leave reasons; termination reasons | — | `found` |
-| Staff | `FLP_FERIAS` | Vacations: `GOZOINIFER`…`GOZOFINFER`, valid if `STATUSFERIAS = 'N'` | `CrewOccurrence` | `found` |
+| Staff | [FLP_FERIAS](tables/GLOBUS45.FLP_FERIAS.md) | Vacations: `GOZOINIFER`…`GOZOFINFER`, valid if `STATUSFERIAS = 'N'` | `CrewOccurrence` | `partial` |
 | Staff | `T_ESC_TURNO` | Shift names per company (`1P MANHA`…) | `CrewShift` | `found` |
 | Staff | [T_ESC_SEQUENCIAFOLGAFUNC](tables/GLOBUS45.T_ESC_SEQUENCIAFOLGAFUNC.md) | Day-off sequence per employee, dated | — (shown, not mapped) | `partial` |
-| Staff | `T_ESC_AFASTAMENTO`, `T_ESC_TIPOAFASTAMENTO` | Scheduling-side absences, with substitute | `CrewOccurrence` | `found` |
+| Staff | `T_ESC_SEQUENCIAFOLGA`, `T_ESC_TIPOFOLGA` | Day-off sequences and the pattern behind each | — | `found` |
+| Staff | [T_ESC_CALENDARIOFOLGA](tables/GLOBUS45.T_ESC_CALENDARIOFOLGA.md) | Dates of each day-off sequence | — | `partial` |
+| Staff | [T_ESC_SUBSTFOLGA](tables/GLOBUS45.T_ESC_SUBSTFOLGA.md) | Days off entered per employee, and swaps; types in `T_ESC_TIPOSUBSTFOLGA` | — | `partial` |
+| Staff | [T_ESC_RETIRAFOLGA](tables/GLOBUS45.T_ESC_RETIRAFOLGA.md) | Calendar days off removed for an employee | — | `partial` |
+| Staff | [FRQ_DIGITACAOMOVIMENTO](tables/GLOBUS45.FRQ_DIGITACAOMOVIMENTO.md) | Attendance: planned and recorded occurrence per employee and day | — | `partial` |
+| Staff | `FRQ_OCORRENCIA`, `FRQ_DIGITACAO` | Attendance occurrence codes; daily hours (parent of the entries) | — | `found` |
+| Staff | [T_ESC_AFASTAMENTO](tables/GLOBUS45.T_ESC_AFASTAMENTO.md) | Scheduling-side absences; types in `T_ESC_TIPOAFASTAMENTO` | `CrewOccurrence` | `partial` |
 
 ---
 

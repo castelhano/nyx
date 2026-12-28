@@ -11,6 +11,7 @@
 | `T_TRF_` | Traffic (tráfego) | 2026-12-03 |
 | `T_ESC_` | Crew scheduling (escala) | 2026-12-03 |
 | `PLT_` | Plantão / traffic control `?` | 2026-12-03 |
+| `FRQ_` | Attendance (frequência) | 2026-12-28 |
 | `FRE_`, `FREM_` | Charter (fretamento) `?` | 2026-12-03 |
 | `T_ARR_` | Fare collection (arrecadação) `?` | 2026-12-03 |
 | `TMP_` | Temporary / work tables | 2026-12-03 |
@@ -35,6 +36,9 @@
 | `DESLIG` | Termination (desligamento) | `CODMTDESLIG` | 2026-12-03 |
 | `CONDI` | Leave reason (condição) | `CODCONDI` | 2026-12-03 |
 | `ADM` | Hire (admissão) | `DTADMFUNC` | 2026-12-03 |
+| `FOLGA`, `FLG` in `DTSEQFLGFUNC` | Day off | `DATA_FOLGA` | 2026-12-28 |
+| `GOZO` | Vacation days taken | `GOZOINIFER` | 2026-12-28 |
+| `ABPEC` | Vacation days sold (abono pecuniário) | `DIASABPECFER` | 2026-12-28 |
 
 ## Coded values
 
@@ -54,4 +58,6 @@
 | `STATUSHISTSAL`, `STATUSQUITA`, `STATUSFERIAS` | `N` | Valid row (`S` = deleted or cancelled) | 2026-12-03 |
 | `FLP_FUNCAO.CODFUNCAO` | `240` | MOTORISTA | 2026-12-03 |
 | `T_ESC_PARAMFUNC.FLG_TURNO1..3` | `S` | Shift 1P manhã / 2P tarde / 3P dupla pegada | 2026-12-03 |
+| `FRQ_DIGITACAOMOVIMENTO.TIPODIGIT` | `P` / `F` | Planned / attendance | 2026-12-28 |
+| `FRQ_DIGITACAOMOVIMENTO.STATUSDIGIT` | `N` / `S` | Valid / cancelled | 2026-12-28 |
 | `FLP_QUITACAO.CODMTDESLIG` | `30` | Transfer to another company | 2026-12-03 |

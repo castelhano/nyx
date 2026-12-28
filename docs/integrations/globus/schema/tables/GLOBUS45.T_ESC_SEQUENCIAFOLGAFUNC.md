@@ -39,5 +39,6 @@ Active drivers of companies 7 (RC) and 9 (VP), code in force on 2026-12-21:
 ## Notes
 
 - **Rows are entered ahead of time.** The latest row may not be in force yet: take the latest with `DTSEQFLGFUNC` up to the day wanted.
-- `55` and `56` look like the two groups of one alternating cycle `?`.
+- `55` and `56` are the two groups of one alternating cycle: opposite weekend days ([calendar](GLOBUS45.T_ESC_CALENDARIOFOLGA.md), 2026-12-28).
+- The dates of each code are in `T_ESC_CALENDARIOFOLGA`. How they become the employee's days off: [days-off.md](../../days-off.md).
 - `T_ESC_PARAMFUNC` also has a `COD_SEQ_FOLGA`, nearly always empty: don't use it.

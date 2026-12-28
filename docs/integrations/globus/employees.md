@@ -108,6 +108,8 @@ Globus's crew scheduling keeps one row per employee in `T_ESC_PARAMFUNC` (`COD_F
 
 ## Absences (for `CrewOccurrence`, later)
 
+Days off, and how absences cross them: [days-off.md](days-off.md).
+
 | Globus | Period | Valid rows | Use |
 |---|---|---|---|
 | `FLP_AFASTADOS` | `DTAFAST` … `DTRETAFAST` (null = open) | all | Leaves (INSS, maternity, unpaid…); reason `CODCONDI` |
