@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { addDays, type Day } from '../../timetabling/plan-validity'
-import { DAY_CODES, daysOf, type DayCode, type PlanPerson } from './day-off-plan.calc'
+import { DAY_CODES, daysOf, pendingOf, type DayCode, type PlanPerson } from './day-off-plan.calc'
 
 // The weekly day-off workbook: Resumo, Planejamento (where the user gives the days), Mapa (a letter
 // per driver and day, and the counting) and Parâmetros. Everything after the Globus data is a
@@ -281,7 +281,14 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     heads.forEach((h, i) => put(ws, `${col(i + 1)}${HDR}`, h, { ...HEAD, fill: i >= W0 - 1 && i < W0 + 6 ? (outside(week[i - W0 + 1]) ? GREY : 'FF2E8B57') : NAVY }))
     ws.getRow(HDR).height = 32
 
-    people.forEach((p, i) => {
+    // by company, who is owed the most first, then by name as they come
+    const periodDays = daysOf(period.from, period.to)
+    const sorted = people.map(p => {
+      const short = shortOf.get(p.branchName)!
+      const off = new Set(data.holidays.filter(h => !h.branch || h.branch === short).map(h => h.day))
+      return { p, branch: shorts.indexOf(short), pending: pendingOf(p, periodDays, d => off.has(d)) }
+    }).sort((x, y) => x.branch - y.branch || y.pending - x.pending)
+    sorted.forEach(({ p }, i) => {
       const r = FIRST + i, short = shortOf.get(p.branchName)!, b = shorts.indexOf(short)
       const at = (k: string) => `INDEX(Mapa!$${k}$${FIRST}:$${k}$${last},$X${r})`
       const typed = `$${wA}${r}:$${wZ}${r}`, orig = `$${oA}${r}:$${oZ}${r}`

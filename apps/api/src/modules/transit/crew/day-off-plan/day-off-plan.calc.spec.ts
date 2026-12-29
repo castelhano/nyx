@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DayOffData } from '../../../integrations/globus/globus-day-off.source'
-import { attendanceUntil, buildPlan, daysOf } from './day-off-plan.calc'
+import { attendanceUntil, buildPlan, daysOf, pendingOf } from './day-off-plan.calc'
 
 const person = { code: '1', branchName: 'RC', fullName: 'A', shiftCode: '1P', sequence: 55, hireDate: '2020-01-01' }
 const att = (day: string, x: object) => ({ code: '1', day, plannedWork: false, recorded: true, worked: false, givenOff: false, ...x })
@@ -48,5 +48,20 @@ describe('attendanceUntil', () => {
   it('does not count as missing a day off given after the plan', () => {
     const rows = [att(days[0], { plannedWork: true }), att(days[0], { code: '2', plannedWork: true, recorded: false })]
     expect(attendanceUntil(rows, [{ code: '2', day: days[0], kind: 'ENTERED' }], days)).toBe(days[0])
+  })
+})
+
+describe('pendingOf', () => {
+  const days = daysOf('2027-01-01', '2027-01-10')
+  it('counts the roster, not the extra day off nor one entered on a holiday', () => {
+    const p = plan({ daysOff: [
+      { code: '1', day: '2027-01-01', kind: 'HOLIDAY' }, { code: '1', day: '2027-01-03', kind: 'BASE' }, { code: '1', day: '2027-01-05', kind: 'ENTERED' },
+    ] })
+    expect(pendingOf(p, days, () => false)).toBe(1)
+    expect(pendingOf(p, days, d => d === '2027-01-05')).toBe(2)
+  })
+
+  it('owes nothing to who is away the whole period', () => {
+    expect(pendingOf(plan({ absences: [{ code: '1', kind: 'LEAVE', start: '2026-12-01', end: null, expectedReturn: null }] }), days, () => false)).toBe(0)
   })
 })

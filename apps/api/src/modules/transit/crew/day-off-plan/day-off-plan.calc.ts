@@ -77,6 +77,15 @@ export function buildPlan(data: DayOffData, days: Day[], period: { from: Day; to
   })
 }
 
+// Days off still owed in the period as the workbook opens: roster only, 2 a week. Only sorts
+// Planejamento; the figure shown there is the workbook's own formula.
+export function pendingOf(p: PlanPerson, periodDays: Day[], isHoliday: (d: Day) => boolean): number {
+  const codes = periodDays.map(d => [d, p.codes[d]] as const)
+  const available = codes.filter(([, c]) => !c || !'VAN'.includes(c)).length
+  const given = codes.filter(([d, c]) => c === 'E' || c === 'T' || (c === 'F' && !isHoliday(d))).length
+  return Math.ceil(available * 2 / 7) - given
+}
+
 // The last day up to which the attendance is in: every day until then has 90% or more of the
 // planned work recorded. null: not even the first one. The plan can lag behind the roster: a day off
 // given after it was generated is not missing work.

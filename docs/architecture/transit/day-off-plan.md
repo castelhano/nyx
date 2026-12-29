@@ -34,7 +34,7 @@ The API writes an `.xlsx` with ExcelJS and LibreOffice converts it (`core/xlsx-c
 | Tab | Content |
 |---|---|
 | Resumo | Per company: quota, given, pending, drivers by situation, weekly progress against the expected, drivers off per day, pending in both scenarios. Prints on one page |
-| Planejamento | A row per driver. The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
+| Planejamento | A row per driver, by company and then who is owed the most (as generated; it doesn't re-sort while typing). The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
 | Mapa | A letter per driver and day, and the counts every other tab uses |
 | Parâmetros | Yellow cells can be changed: quota, holidays, limits, scenario. Also the legend |
 
