@@ -29,12 +29,32 @@ The API writes an `.xlsx` with ExcelJS and LibreOffice converts it (`core/xlsx-c
 
 ---
 
+## Suggestions (user, 2026-12-29)
+
+The user generates and closes the week's rosters in Globus first. Then `day-off-plan.suggest.ts` takes who is **left over** on each day (no service, day off nor absence: [daily-roster.md](../../integrations/globus/daily-roster.md)) and suggests days off with them, per company:
+
+| Rule | Detail |
+|---|---|
+| Blocks | SEG+TER+QUA whole to who was off on the Sunday before; QUI+SEX whole to who is off on the week's Saturday |
+| Order | Most days owed first. Who is left over goes ahead of someone owed just one more, as nobody has to cover |
+| Swap | Otherwise the left-over driver covers the services of who gets the day off; the same one for the whole block when possible, the least owed first |
+| Shift | Same shift only. A 3P also covers a 1P, with a note |
+| Broken block | Only after the whole ones, with a note: fewer days owed than the block, or not enough people left over |
+| Weekend | What is left over on Saturday and Sunday goes one day each to who got nothing in the week |
+| Limits | One turn per driver in the week, never more than owed, never on a holiday or out of the period |
+
+Not looked at: line qualification, rest between days, services with no driver (some are left open on purpose). A block with a day that has no roster yet gets no suggestion, and the workbook says so.
+
+---
+
 ## Workbook
 
 | Tab | Content |
 |---|---|
 | Resumo | Per company: quota, given, pending, drivers by situation, weekly progress against the expected, drivers off per day, pending in both scenarios. Prints on one page |
-| Planejamento | A row per driver, by company and then who is owed the most (as generated; it doesn't re-sort while typing). The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
+| Planejamento | A row per driver, by company and then who is owed the most (as generated; it doesn't re-sort while typing). The suggestions come filled in, in green. The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
+| Ajustes | A row per suggestion: who is off, their services, who covers. Consecutive days share a row (`04 a 06 • seg-qua`) while the services and the cover are the same. `Conferência` says "Folga removida" when the `F`s are erased on Planejamento, or which days were (`Removida: 05`); the swap isn't worked out again |
+| Sobra | Left over per day, company and shift, and what each was used for. Free ones are for the user to decide |
 | Mapa | A letter per driver and day, and the counts every other tab uses |
 | Parâmetros | Yellow cells can be changed: quota, holidays, limits, scenario. Also the legend |
 

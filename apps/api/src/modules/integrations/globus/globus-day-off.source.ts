@@ -18,6 +18,8 @@ export interface DayOffRow     { code: string; day: string; kind: DayOffKind }
 export interface AbsenceRow    { code: string; kind: 'VACATION' | 'LEAVE' | 'OFF_ROSTER'; start: string; end: string | null; expectedReturn: string | null }
 // what the attendance has for a day. recorded: something was entered, worked or not
 export interface AttendanceRow { code: string; day: string; plannedWork: boolean; recorded: boolean; worked: boolean; givenOff: boolean }
+// a driver's piece of work on the daily roster; branchName: the company the line belongs to
+export interface ServiceRow    { code: string; branchName: string; day: string; line: string; start: string; end: string }
 export interface DayOffData    { people: DayOffPerson[]; daysOff: DayOffRow[]; absences: AbsenceRow[]; attendance: AttendanceRow[] }
 
 const DRIVERS = (companies: number[]) => `drivers as (
@@ -108,6 +110,16 @@ join drivers d on d.codintfunc = m.codintfunc
 where m.dtdigit between ${D('ini')} and ${D('fim')} and m.statusdigit = 'N' and m.tipodigit in ('P', 'F')
 group by d.chapafunc, m.dtdigit`
 
+// The daily roster: docs/integrations/globus/daily-roster.md
+const SERVICES_SQL = (c: number[]) => `select f.chapafunc chapa, l.codigoempresa empresa, ${T('s.dat_escala')} dia, trim(l.codigolinha) linha,
+       to_char(s.hor_inicio_servico, 'HH24:MI') ini, to_char(s.hor_fim_servico, 'HH24:MI') fim
+from globus45.t_esc_servicodiaria s
+join globus45.t_esc_escaladiaria e on e.dat_escala = s.dat_escala and e.cod_intescala = s.cod_intescala
+join globus45.bgm_cadlinhas l on l.codintlinha = e.cod_intlinha
+join globus45.flp_funcionarios f on f.codintfunc = s.cod_motorista
+where s.dat_escala between ${D('ini')} and ${D('fim')} and l.codigoempresa in (${c.join(', ')})
+order by s.dat_escala, s.hor_inicio_servico`
+
 @Injectable()
 export class GlobusDayOffSource {
   readonly branchNames = Object.values(COMPANY_BRANCH)
@@ -131,5 +143,13 @@ export class GlobusDayOffSource {
       absences:   absences.map(r => ({ code: codeOf(r.CHAPA), kind: r.TIPO, start: r.INI, end: r.FIM, expectedReturn: r.PREV })),
       attendance: attendance.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, plannedWork: !!r.PREVISTO, recorded: !!r.LANCADO, worked: !!r.TRABALHOU, givenOff: !!r.FOLGOU })),
     }
+  }
+
+  // Nothing on a day: its roster hasn't been generated in Globus yet
+  async services(branchNames: string[], from: string, to: string): Promise<ServiceRow[]> {
+    const c = companiesOf(branchNames)
+    if (!c.length) return []
+    const rows = await this.db.query<{ CHAPA: string; EMPRESA: number; DIA: string; LINHA: string; INI: string; FIM: string }>(SERVICES_SQL(c), { ini: from, fim: to })
+    return rows.map(r => ({ code: codeOf(r.CHAPA), branchName: COMPANY_BRANCH[r.EMPRESA], day: r.DIA, line: r.LINHA, start: r.INI, end: r.FIM }))
   }
 }

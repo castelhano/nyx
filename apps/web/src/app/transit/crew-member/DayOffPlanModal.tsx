@@ -128,7 +128,7 @@ export function DayOffPlanModal({ onClose }: { onClose: () => void }) {
             ))}
           </fieldset>
           {shown && <p className="flex gap-2 text-sm text-destructive"><Icons.AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{shown}</p>}
-          <p className="text-xs text-muted-foreground">Lê as folgas no Globus e gera um ODS novo. Lance no Globus as folgas da semana anterior antes de gerar.</p>
+          <p className="text-xs text-muted-foreground">Lê a escala e as folgas no Globus e gera um ODS novo, com folgas sugeridas pela sobra de cada dia. Antes de gerar, feche no Globus a escala da semana e lance as folgas da anterior.</p>
         </div>
 
         <footer className="flex items-center justify-end gap-3 px-6 py-3 border-t border-border">

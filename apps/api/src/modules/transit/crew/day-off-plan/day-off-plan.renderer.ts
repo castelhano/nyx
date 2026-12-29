@@ -1,8 +1,10 @@
 import ExcelJS from 'exceljs'
 import { addDays, type Day } from '../../timetabling/plan-validity'
 import { DAY_CODES, daysOf, pendingOf, type DayCode, type PlanPerson } from './day-off-plan.calc'
+import type { Adjustment, Suggestions } from './day-off-plan.suggest'
 
-// The weekly day-off workbook: Resumo, Planejamento (where the user gives the days), Mapa (a letter
+// The weekly day-off workbook: Resumo, Planejamento (where the user gives the
+// days), Ajustes and Sobra (the days suggested and who was left over), Mapa (a letter
 // per driver and day, and the counting) and Parâmetros. Everything after the Globus data is a
 // formula, no macros. Layout and rules: docs/architecture/transit/day-off-plan.md
 //
@@ -11,6 +13,7 @@ import { DAY_CODES, daysOf, pendingOf, type DayCode, type PlanPerson } from './d
 export interface DayOffWorkbookData {
   branches:  { short: string; name: string; attendanceUntil: Day | null }[]
   people:    PlanPerson[]
+  suggestions: Suggestions
   period:    { from: Day; to: Day }
   weekStart: Day
   // of the days on the Mapa; branch: null = every branch
@@ -96,10 +99,12 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
   }
   const resumo = sheet('Resumo', NAVY)
   const plan   = sheet('Planejamento', 'FF2E8B57', 3, HDR)
+  const swaps  = sheet('Ajustes', 'FF553C8B', 0, 4)
+  const spare  = sheet('Sobra', 'FF553C8B', 0, 0)
   const mapa   = sheet('Mapa', BLUE, 3, HDR)
   const param  = sheet('Parâmetros', 'FFE0A800')
 
-  const { period, weekStart, branches, people } = data
+  const { period, weekStart, branches, people, suggestions } = data
   const weekEnd = addDays(weekStart, 6)
   const last = FIRST + Math.max(people.length, 1) - 1
   const shortOf = new Map(branches.map(b => [b.name, b.short]))
@@ -131,6 +136,8 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
   renderParameters()
   renderMap()
   renderPlan()
+  renderSwaps()
+  renderSpare()
   renderSummary()
   return wb
 
@@ -258,7 +265,7 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     const LAST_COL = 23
     const outside = (d: Day) => d < period.from || d > period.to
     banner(ws, LAST_COL, `Planejamento de folgas · semana de ${full(weekStart)} a ${full(weekEnd)}`,
-      f(`"Digite F nos dias em amarelo · cota do período cheio: "&${P.quota}&" folgas · cenário: "&IF(${ON},"considera a frequência","só a escala")${week.some(outside) ? '&" · dias em cinza: fora do período, não contam"' : ''}`))
+      f(`"Folgas em verde são sugestão ou digitadas; ajuste com F · cota do período cheio: "&${P.quota}&" folgas · cenário: "&IF(${ON},"considera a frequência","só a escala")${week.some(outside) ? '&" · dias em cinza: fora do período, não contam"' : ''}`))
     const widths = [9, 11, 38, 8, 7, 11, 11, 8, 8, 8, 8, 8, 8, 8, 8, 10, 8, 10, 13, 10, 34, 34, 9]
     widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
 
@@ -281,12 +288,13 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     heads.forEach((h, i) => put(ws, `${col(i + 1)}${HDR}`, h, { ...HEAD, fill: i >= W0 - 1 && i < W0 + 6 ? (outside(week[i - W0 + 1]) ? GREY : 'FF2E8B57') : NAVY }))
     ws.getRow(HDR).height = 32
 
-    // by company, who is owed the most first, then by name as they come
+    const suggested = new Set(suggestions.adjustments.map(a => `${a.person.code} ${a.day}`))
+    // by company, who is owed the most first (the suggestions counted), then by name as they come
     const periodDays = daysOf(period.from, period.to)
     const sorted = people.map(p => {
       const short = shortOf.get(p.branchName)!
       const off = new Set(data.holidays.filter(h => !h.branch || h.branch === short).map(h => h.day))
-      return { p, branch: shorts.indexOf(short), pending: pendingOf(p, periodDays, d => off.has(d)) }
+      return { p, branch: shorts.indexOf(short), pending: pendingOf(p, periodDays, d => off.has(d)) - suggestions.adjustments.filter(a => a.person === p).length }
     }).sort((x, y) => x.branch - y.branch || y.pending - x.pending)
     sorted.forEach(({ p }, i) => {
       const r = FIRST + i, short = shortOf.get(p.branchName)!, b = shorts.indexOf(short)
@@ -304,7 +312,7 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
       put(ws, `G${r}`, f(isOff(dayCol(saturday))), { align: 'center' })
       week.forEach((d, j) => {
         const c = `${col(W0 + j)}${r}`, code = p.codes[d] ?? null
-        put(ws, c, code, { align: 'center', bold: true, fill: INPUT })
+        put(ws, c, suggested.has(`${p.code} ${d}`) ? 'F' : code, { align: 'center', bold: true, fill: INPUT })
         ws.getCell(c).border = { bottom: { style: 'thin', color: { argb: LINE } }, left: { style: 'hair', color: { argb: LINE } }, right: { style: 'hair', color: { argb: LINE } } }
         ws.getCell(c).dataValidation = { type: 'list', allowBlank: true, formulae: ['"F"'], showErrorMessage: true, errorTitle: 'Folga', error: 'Digite F para dar a folga, ou deixe em branco' }
         put(ws, `${col(ORIG0 + j)}${r}`, code)
@@ -346,6 +354,119 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     ws.autoFilter = `A${HDR}:${oZ}${last}`
     ws.pageSetup.printArea = `A1:${col(LAST_COL)}${last}`
     ws.pageSetup.printTitlesRow = `${HDR}:${HDR}`
+  }
+
+  // what is typed for a driver on a day of the week, on Planejamento
+  function typedOn(code: string, d: Day): string {
+    const c = col(W0 + week.indexOf(d))
+    return `INDEX(Planejamento!$${c}$${FIRST}:$${c}$${last},MATCH(${code},Planejamento!$B$${FIRST}:$B$${last},0))`
+  }
+
+  function missingText(): string {
+    return suggestions.missing.map(m => `${shortOf.get(m.branchName)} ${m.days.map(ddmm).join(', ')}`).join(' · ')
+  }
+
+  // consecutive days of the same person go together, as long as the services and the cover are the same
+  function joinDays(list: Adjustment[]): { a: Adjustment; days: Day[] }[] {
+    const work = (a: Adjustment) => a.services.map(s => `${s.line} ${s.start} ${s.end}`).join('|')
+    const rows: { a: Adjustment; days: Day[] }[] = []
+    for (const a of [...list].sort((x, y) => x.day.localeCompare(y.day))) {
+      const row = rows.find(r => r.a.person === a.person && r.a.cover === a.cover && r.a.note === a.note
+        && work(r.a) === work(a) && addDays(r.days[r.days.length - 1], 1) === a.day)
+      if (row) row.days.push(a.day)
+      else rows.push({ a, days: [a.day] })
+    }
+    return rows
+  }
+
+  // "04 a 06 • seg-qua", "08 • sex"
+  function spanText(days: Day[]): string {
+    const ends = days.length > 1 ? [days[0], days[days.length - 1]] : days
+    return `${ends.map(d => d.slice(8, 10)).join(' a ')} • ${ends.map(d => weekday(d).toLowerCase()).join('-')}`
+  }
+
+  function renderSwaps() {
+    const ws = swaps
+    const rows = joinDays(suggestions.adjustments)
+    const widths = [9, 18, 11, 36, 7, 48, 11, 36, 7, 22, 46]
+    widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
+    banner(ws, widths.length, `Ajustes sugeridos · semana de ${full(weekStart)} a ${full(weekEnd)}`,
+      'Quem folga (Atual) e quem assume a escala (Folguista). Sem folguista: a pessoa já estava na sobra.')
+    if (suggestions.missing.length) put(ws, 'A3', `Escala não gerada no Globus: ${missingText()}. O bloco com um desses dias ficou sem sugestão.`, { bold: true, color: TONE.red.ink, line: false, indent: 1 })
+    ;['Empresa', 'Data', 'Atual', 'Nome', 'Per', 'Escala', 'Folguista', 'Nome', 'Per', 'Conferência', 'Observação']
+      .forEach((h, i) => put(ws, `${col(i + 1)}4`, h, HEAD))
+    ws.getRow(4).height = 24
+    rows.forEach(({ a, days: off }, i) => {
+      const r = 5 + i
+      put(ws, `A${r}`, shortOf.get(a.branchName), { align: 'center' })
+      put(ws, `B${r}`, spanText(off), { align: 'center' })
+      put(ws, `C${r}`, Number(a.person.code), { align: 'center', fmt: '0' })
+      put(ws, `D${r}`, a.person.fullName, { size: 9 })
+      put(ws, `E${r}`, a.person.shiftCode ?? '—', { align: 'center' })
+      put(ws, `F${r}`, a.services.map(s => `${s.line} • ${s.start} - ${s.end}`).join(' | ') || '—', { size: 9 })
+      put(ws, `G${r}`, a.cover ? Number(a.cover.code) : '—', { align: 'center', fmt: '0' })
+      put(ws, `H${r}`, a.cover?.fullName ?? '—', { size: 9 })
+      put(ws, `I${r}`, a.cover?.shiftCode ?? '—', { align: 'center' })
+      const kept = off.map(d => `(${typedOn(`$C${r}`, d)}="F")`)
+      const gone = off.map((d, j) => `IF(${kept[j]},""," ${d.slice(8, 10)}")`)
+      put(ws, `J${r}`, f(`IF(${kept.join('+')}=${off.length},"OK",IF(${kept.join('+')}=0,"Folga removida","Removida:"&${gone.join('&')}))`), { align: 'center', size: 9 })
+      put(ws, `K${r}`, a.note || null, { size: 9, color: GREY })
+    })
+    const end = 4 + Math.max(rows.length, 1)
+    if (!rows.length) put(ws, 'A5', 'Nenhuma folga a sugerir', { color: GREY, italic: true, line: false, indent: 1 })
+    rules(ws, `J5:J${end}`, [['J5="OK"', 'green'], ['J5="Folga removida"', 'red'], ['LEFT(J5,9)="Removida:"', 'amber']])
+    ws.autoFilter = `A4:K${end}`
+    ws.pageSetup.printArea = `A1:K${end}`
+    ws.pageSetup.printTitlesRow = '4:4'
+  }
+
+  function renderSpare() {
+    const ws = spare
+    const widths = [9, 16, 11, 36, 9, 20, 36, 10, 10]
+    widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
+    banner(ws, widths.length, `Sobra do dia · semana de ${full(weekStart)} a ${full(weekEnd)}`,
+      'Motoristas sem escala, folga nem ausência no dia. Livre: não usado na sugestão.')
+    if (suggestions.missing.length) put(ws, 'A3', `Escala não gerada no Globus: ${missingText()}`, { bold: true, color: TONE.red.ink, line: false, indent: 1 })
+
+    // per day and company: how many by shift, and how many are still free
+    const rows = suggestions.leftovers
+    const groups = week.flatMap(d => branches.map(b => ({ d, b }))).filter(({ d, b }) => rows.some(l => l.day === d && l.branchName === b.name))
+    const list0 = 4 + groups.length + 3, end = list0 + Math.max(rows.length, 1)
+    const rg = (c: string) => `$${c}$${list0 + 1}:$${c}$${end}`
+    ;['Empresa', 'Data', 'Sobra', 'Por período', 'Livres'].forEach((h, i) => put(ws, `${col(i + 1)}4`, h, HEAD))
+    groups.forEach(({ d, b }, i) => {
+      const r = 5 + i, here = rows.filter(l => l.day === d && l.branchName === b.name)
+      const shifts = [...new Set(here.map(l => l.person.shiftCode ?? '—'))].sort()
+      put(ws, `A${r}`, b.short, { align: 'center' })
+      put(ws, `B${r}`, date(d), { align: 'center', fmt: '[$-416]ddd dd/mm/yyyy' })
+      put(ws, `C${r}`, here.length, { align: 'center', bold: true, fmt: '0' })
+      put(ws, `D${r}`, shifts.map(s => `${here.filter(l => (l.person.shiftCode ?? '—') === s).length} ${s}`).join(' + '), { align: 'center' })
+      put(ws, `E${r}`, f(`COUNTIFS(${rg('A')},A${r},${rg('B')},B${r},${rg('F')},"Livre")`), { align: 'center', bold: true, fmt: '0' })
+    })
+
+    ;['Empresa', 'Data', 'Matrícula', 'Nome', 'Per', 'Uso', 'Cobre', 'Folga DOM', 'Folga SÁB'].forEach((h, i) => put(ws, `${col(i + 1)}${list0}`, h, HEAD))
+    ws.getRow(list0).height = 24
+    const off = (p: PlanPerson, d: Day) => 'EFTD'.includes(p.codes[d] ?? '-') ? 'Sim' : '—'
+    rows.forEach((l, i) => {
+      const r = list0 + 1 + i
+      put(ws, `A${r}`, shortOf.get(l.branchName), { align: 'center' })
+      put(ws, `B${r}`, date(l.day), { align: 'center', fmt: '[$-416]ddd dd/mm/yyyy' })
+      put(ws, `C${r}`, Number(l.person.code), { align: 'center', fmt: '0' })
+      put(ws, `D${r}`, l.person.fullName, { size: 9 })
+      put(ws, `E${r}`, l.person.shiftCode ?? '—', { align: 'center' })
+      // follows Planejamento: the F may go, of who is left over or of who is covered
+      const target = l.use === 'COVER' ? String(Number(l.covers!.code)) : `$C${r}`
+      put(ws, `F${r}`, f(l.use === 'COVER'
+        ? `IF(${typedOn(`$C${r}`, l.day)}="F","Folga",IF(${typedOn(target, l.day)}="F","Folguista","Livre"))`
+        : `IF(${typedOn(target, l.day)}="F","Folga","Livre")`), { align: 'center', size: 9 })
+      put(ws, `G${r}`, l.covers ? f(`IF(F${r}="Folguista","${l.covers.fullName.replace(/"/g, '')}","—")`) : '—', { size: 9 })
+      put(ws, `H${r}`, off(l.person, sunday), { align: 'center' })
+      put(ws, `I${r}`, off(l.person, saturday), { align: 'center' })
+    })
+    if (!rows.length) put(ws, `A${list0 + 1}`, 'Ninguém sobrando', { color: GREY, italic: true, line: false, indent: 1 })
+    rules(ws, `F${list0 + 1}:F${end}`, [[`F${list0 + 1}="Livre"`, 'amber'], [`F${list0 + 1}="Folga"`, 'green'], [`F${list0 + 1}="Folguista"`, 'blue']])
+    ws.autoFilter = `A${list0}:I${end}`
+    ws.pageSetup.printArea = `A1:I${end}`
   }
 
   function renderSummary() {

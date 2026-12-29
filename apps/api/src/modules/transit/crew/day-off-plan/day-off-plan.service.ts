@@ -7,6 +7,7 @@ import { GlobusDayOffSource } from '../../../integrations/globus/globus-day-off.
 import { addDays, dayOf, toDbDate, type Day } from '../../timetabling/plan-validity'
 import { attendanceUntil, buildPlan, daysOf } from './day-off-plan.calc'
 import { renderDayOffPlan } from './day-off-plan.renderer'
+import { suggestDaysOff } from './day-off-plan.suggest'
 
 // The weekly day-off workbook, rebuilt from Globus every time: docs/architecture/transit/day-off-plan.md
 @Injectable()
@@ -26,8 +27,9 @@ export class DayOffPlanService {
     const weekEnd = addDays(dto.weekStart, 6), before = addDays(dto.weekStart, -7)
     const from = before < dto.from ? before : dto.from
     const to   = weekEnd > dto.to ? weekEnd : dto.to
-    const [data, holidays] = await Promise.all([
+    const [data, services, holidays] = await Promise.all([
       this.globus.fetch(branches.map(b => b.name), from, to, dto.weekStart),
+      this.globus.services(branches.map(b => b.name), dto.weekStart, weekEnd),
       this.prisma.holiday.findMany({
         where: { date: { gte: toDbDate(from), lte: toDbDate(to) }, OR: [{ branchId: null }, { branchId: { in: dto.branchIds } }] },
         orderBy: { date: 'asc' }, include: { branch: { select: { name: true } } },
@@ -37,13 +39,17 @@ export class DayOffPlanService {
     const branchOf = new Map(data.people.map(p => [p.code, p.branchName]))
     const short = (name: string) => name.split(' ')[0]
 
+    const period = { from: dto.from, to: dto.to }
+    const people = buildPlan(data, daysOf(from, to), period, byBranch)
+
     const workbook = renderDayOffPlan({
       branches: branches.map(b => ({
         short: short(b.name), name: b.name,
         attendanceUntil: attendanceUntil(data.attendance.filter(a => branchOf.get(a.code) === b.name), data.daysOff, daysOf(from, to)),
       })),
-      people:      buildPlan(data, daysOf(from, to), { from: dto.from, to: dto.to }, byBranch),
-      period:      { from: dto.from, to: dto.to },
+      people,
+      suggestions: suggestDaysOff({ people, services, weekStart: dto.weekStart, period, holidays: byBranch }),
+      period,
       weekStart:   dto.weekStart,
       holidays:    holidays.map(h => ({ day: dayOf(h.date), name: h.name, branch: h.branch ? short(h.branch.name) : null })),
       generatedAt: new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
