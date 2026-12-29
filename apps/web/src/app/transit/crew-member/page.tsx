@@ -7,17 +7,20 @@ import { Icons } from '@/lib/icons'
 import { ResourceListContent } from '@/core/ResourceList'
 import { usePageGuard } from '@/core/usePageGuard'
 import { CrewSyncModal } from './CrewSyncModal'
+import { DayOffPlanModal } from './DayOffPlanModal'
 
 const DOMAIN   = 'transit'
 const RESOURCE = 'crew-member'
 
 // The generic crew list plus "Sincronizar" in Importar's dropdown (compare with an external
-// register — Globus — and apply what the user confirms). The detail page stays the generic one.
+// register — Globus — and apply what the user confirms) and "Planejar folgas" (the week's day-off
+// workbook, read from Globus). The detail page stays the generic one.
 export default function CrewMemberListPage() {
   const searchParams = useSearchParams()
   const queryClient  = useQueryClient()
   const { guardNode, meta } = usePageGuard(DOMAIN, RESOURCE)
   const [syncing, setSyncing] = useState(false)
+  const [planning, setPlanning] = useState(false)
 
   if (guardNode) return guardNode
 
@@ -35,7 +38,10 @@ export default function CrewMemberListPage() {
       meta={meta}
       filters={filters}
       contextQuery={contextQuery}
-      importMenu={canSync ? [{ label: 'Sincronizar', icon: Icons.RefreshCw, onClick: () => setSyncing(true) }] : []}
+      importMenu={[
+        ...(canSync ? [{ label: 'Sincronizar', icon: Icons.RefreshCw, onClick: () => setSyncing(true) }] : []),
+        { label: 'Planejar folgas', icon: Icons.CalendarDays, onClick: () => setPlanning(true) },
+      ]}
       importMenuKey={String(canSync)}
     >
       {syncing && (
@@ -47,6 +53,7 @@ export default function CrewMemberListPage() {
           }}
         />
       )}
+      {planning && <DayOffPlanModal onClose={() => setPlanning(false)} />}
     </ResourceListContent>
   )
 }

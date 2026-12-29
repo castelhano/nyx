@@ -3,7 +3,7 @@ import type { Response } from 'express'
 import { JwtAuthGuard } from '../../../../auth/policies.guard'
 import { PrismaService } from '../../../../prisma/prisma.service'
 import { VehiclePlanExportService } from './vehicle-plan-export.service'
-import { convertXlsxToPdf } from './oso/xlsx-to-pdf.util'
+import { convertXlsx } from '../../../../core/xlsx-convert.util'
 
 @Controller('transit/vehicle-plan/:id/oso')
 @UseGuards(JwtAuthGuard)
@@ -64,7 +64,7 @@ export class VehiclePlanExportController {
     const xlsxBuffer = Buffer.from(await workbook.xlsx.writeBuffer())
 
     if (format === 'pdf') {
-      const pdfBuffer = await convertXlsxToPdf(xlsxBuffer)
+      const pdfBuffer = await convertXlsx(xlsxBuffer, 'pdf')
       res.setHeader('Content-Type', 'application/pdf')
       res.setHeader('Content-Disposition', 'attachment; filename="oso.pdf"')
       res.send(pdfBuffer)

@@ -320,7 +320,7 @@ Finally, re-generate the travel-time matrix from the UI (**Matriz de Tempos** â†
 
 The OSO export (`POST /transit/vehicle-plan/:id/oso/export` with `format: "pdf"`) generates the
 `.xlsx` workbook and then shells out to the `soffice` (LibreOffice) binary to convert it to PDF
-(`apps/api/.../vehicle-plan/oso/xlsx-to-pdf.util.ts`). This is a **system binary dependency, not
+(`apps/api/src/core/xlsx-convert.util.ts`). This is a **system binary dependency, not
 an npm package** â€” it must be installed on every machine that runs the API, dev or production.
 Without it, the `.xlsx` export path still works fine; only `format: "pdf"` fails.
 

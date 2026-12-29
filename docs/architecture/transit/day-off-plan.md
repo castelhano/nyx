@@ -1,0 +1,61 @@
+# Day-off plan (Planejar folgas)
+
+> The weekly ODS used to give drivers their days off: who is owed how many in the period, who fits each group of the week, and a summary per company. Built from Globus every time, never stored.
+> Code: `apps/api/src/modules/transit/crew/day-off-plan/` (rules, workbook), `apps/api/src/modules/integrations/globus/globus-day-off.source.ts` (reading), `apps/web/src/app/transit/crew-member/DayOffPlanModal.tsx`.
+> Where the data comes from: [days-off.md](../../integrations/globus/days-off.md).
+
+---
+
+## Flow
+
+Crew list → Importar's menu → **Planejar folgas** → week, period (default: the month of the week's Monday) and companies → ODS. `POST /transit/crew-member/day-off-plan`, needs `CrewMember` read on the branches asked.
+
+The user marks the days on the workbook and enters them **in Globus**. The next workbook starts from scratch and reads them back; what wasn't entered shows up as pending again. nyx writes nothing.
+
+The API writes an `.xlsx` with ExcelJS and LibreOffice converts it (`core/xlsx-convert.util.ts`), so the server needs `soffice`. The conversion drops each sheet's frozen panes and hidden grid lines; `core/ods-views.util.ts` writes them back.
+
+---
+
+## Rules (user, 2026-12-28)
+
+| Rule | Detail |
+|---|---|
+| Quota | Days × 2 ÷ 7, rounded up. January: 31 → 9 |
+| Absences | Vacation, leave and off-roster days leave the count: 12 days of vacation in January → (31 − 12) × 2 ÷ 7 → 6 |
+| Few days | Fewer than 7 effective days in the period: flagged ⚑, the quota is still worked out |
+| Holidays | From nyx's `Holiday` (all branches + the branch's own). The extra day off of a holiday doesn't count, nor does a day entered on one. A **weekly** day off that falls on a holiday counts. Legal may still review this |
+| Groups | SEG+TER+QUA go to who is off on the Sunday before the week, QUI+SEX to who is off on the week's Saturday. The workbook only tells the two ("Folga DOM", "Folga SÁB"), the user filters on them. Who alternates has both one week and none the next |
+| Attendance | Off by default (roster only). On: a worked day off is taken away, and one given only in the attendance is added |
+
+---
+
+## Workbook
+
+| Tab | Content |
+|---|---|
+| Resumo | Per company: quota, given, pending, drivers by situation, weekly progress against the expected, drivers off per day, pending in both scenarios. Prints on one page |
+| Planejamento | A row per driver. The user types `F` on the five yellow days. Filters on Sunday/Saturday off, situation, shift… |
+| Mapa | A letter per driver and day, and the counts every other tab uses |
+| Parâmetros | Yellow cells can be changed: quota, holidays, limits, scenario. Also the legend |
+
+Situation, up to the end of the planned week: `Concluída`, `Excedente`, `No ritmo`, `Em atraso` (below the expected share of the quota by more than the tolerance, 1), `Pendente` (still owed when the week closes the period), `Sem cota` (away the whole period).
+
+**How it's wired**
+
+- Everything after the Globus data is a formula; no macros.
+- Mapa's five planned days read Planejamento, and all counting is done on Mapa. An absence stays on Mapa whatever is typed over it.
+- The two tabs find each other's rows by matrícula, so both can be sorted. Planejamento's hidden columns (what Globus had on the five days) are inside the filter range for that reason.
+- "Dias seguidos" is the longest run of work reaching the planned week, counted from the Monday before it.
+
+**Limits**
+
+- Medical certificates that are only in the attendance (short ones) don't reduce the quota: only `FLP_AFASTADOS` and `T_ESC_AFASTAMENTO` do.
+- A week across two months counts only the days inside the period.
+- Attendance arrives days late; Parâmetros shows up to which day it is in.
+
+---
+
+## Checks (2026-12-28, real data)
+
+- Period 16 to 31/12: 145 (RC) and 261 (VP) pending, the same as a separate calculation outside the workbook.
+- On the generated ODS, through LibreOffice: typing days, adding a holiday, changing the quota, switching the scenario and sorting all recalculated as expected.

@@ -8,9 +8,9 @@ import { maskCpf, normalizeName } from '../../transit/crew/crew-sync/crew-sync.n
 // what the sync does with it: employee-sync.md. A value missing from a map is never guessed.
 
 // company (CTR_CADEMP.CODIGOEMPRESA) → nyx Branch.name
-const COMPANY_BRANCH: Record<number, string> = { 7: 'RC Jd Vitoria', 9: 'VP Rod Parque' }
+export const COMPANY_BRANCH: Record<number, string> = { 7: 'RC Jd Vitoria', 9: 'VP Rod Parque' }
 // crew functions (FLP_FUNCAO.CODFUNCAO) → nyx JobTitle.name
-const FUNCTION_JOB_TITLE: Record<number, string> = { 240: 'Motorista' }
+export const FUNCTION_JOB_TITLE: Record<number, string> = { 240: 'Motorista' }
 // employment bond (FLP_FUNCIONARIOS.CODVINC) → nyx ContractType
 const CONTRACT_TYPE: Record<number, ContractType> = { 10: 'CLT', 55: 'APPRENTICE' }
 // T_ESC_PARAMFUNC.FLG_TURNO1..3 → nyx CrewShift.code
@@ -97,10 +97,10 @@ export class GlobusCrewSource implements CrewSource {
   }
 }
 
-const companiesOf = (branchNames: string[]) =>
+export const companiesOf = (branchNames: string[]) =>
   Object.entries(COMPANY_BRANCH).filter(([, b]) => branchNames.includes(b)).map(([c]) => Number(c))
 
-const codeOf = (chapa: string) => chapa.replace(/^0+/, '')
+export const codeOf = (chapa: string) => chapa.replace(/^0+/, '')
 
 function toRecord(r: Row): SourceCrewRecord {
   const shiftIndex = [r.T1, r.T2, r.T3].findIndex(f => f === 'S')

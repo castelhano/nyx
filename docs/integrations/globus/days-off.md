@@ -1,6 +1,6 @@
 # Globus — days off and vacations
 
-> Where Globus keeps each employee's days off (folgas), vacations and absences, and how to get the real day-off list of a period. Read-only research, 2026-12-28; nothing is synced yet.
+> Where Globus keeps each employee's days off (folgas), vacations and absences, and how to get the real day-off list of a period. Read-only research, 2026-12-28; nothing is synced.
 > Queries: [queries/days-off.sql](queries/days-off.sql) (roster), [queries/attendance.sql](queries/attendance.sql) (attendance).
 
 ---
@@ -27,6 +27,10 @@ T_ESC_SEQUENCIAFOLGAFUNC   which sequence the employee follows, from a date on
 `VW_FOLGAS` (`COD_FUNC`, `DATA`, `SEQ_FOLGA`, `CODOCORR`, `FOLGACOMPENS`) applies this rule and works for our user. It's enough for a plain list; the query keeps the origin of each day and the absence covering it.
 
 **The calendar alone is not the roster.** For the codes in use by drivers it only has the weekend day and the holidays. The second day off of the 5x2 is in `T_ESC_SUBSTFOLGA`, entered per person, so a future period is complete only after the scheduling team has entered it (on 2026-12-28, January had 23 rows; December had 1,011).
+
+**Weekly day off or holiday?** On the calendar, type `3` is the extra day off of a holiday, and null is the weekly one, even when it falls on a holiday. A swapped day keeps the kind of the day given up: Christmas swapped for New Year is still a holiday's day off.
+
+nyx uses all this in the weekly day-off workbook: [day-off-plan.md](../../architecture/transit/day-off-plan.md).
 
 ---
 

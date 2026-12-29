@@ -43,6 +43,7 @@
     "argon2": "^0.44.0",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
+    "jszip": "^3.10.1",
     "multer": "^2.1.1",
     "oracledb": "^26.1.0",
     "passport": "^0.7.0",
