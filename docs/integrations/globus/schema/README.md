@@ -55,6 +55,10 @@ All Globus tables live in the schema **`GLOBUS45`** (6,921 tables, 2026-12-03). 
 | Staff | [FRQ_DIGITACAOMOVIMENTO](tables/GLOBUS45.FRQ_DIGITACAOMOVIMENTO.md) | Attendance: planned and recorded occurrence per employee and day | — | `partial` |
 | Staff | `FRQ_OCORRENCIA`, `FRQ_DIGITACAO` | Attendance occurrence codes; daily hours (parent of the entries) | — | `found` |
 | Staff | [T_ESC_AFASTAMENTO](tables/GLOBUS45.T_ESC_AFASTAMENTO.md) | Scheduling-side absences; types in `T_ESC_TIPOAFASTAMENTO` | `CrewOccurrence` | `partial` |
+| Planning | [T_ESC_SERVICODIARIA](tables/GLOBUS45.T_ESC_SERVICODIARIA.md) | Services of the roster of a date, with driver and vehicle | — | `partial` |
+| Planning | `T_ESC_ESCALADIARIA` | Rosters generated for a date (`DAT_ESCALA` + `COD_INTESCALA`), with line and day type | — | `found` |
+| Planning | [T_ESC_SERVICOPADRAO](tables/GLOBUS45.T_ESC_SERVICOPADRAO.md) | Services of a standard roster, with the usual driver | — | `partial` |
+| Planning | `T_ESC_ESCALAPADRAO` | Standard rosters: line, day type, active or not | — | `found` |
 
 ---
 

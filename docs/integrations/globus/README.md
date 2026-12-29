@@ -28,6 +28,7 @@ Nothing is written to Globus through the database: the user is read-only, and ch
 | [employee-sync.md](employee-sync.md) | Crew sync: what the "Sincronizar" action reads, suggests and writes; normalization |
 | [employees.md](employees.md) | Staff: nyx `Employee` / `CrewMember` ↔ Globus, status rules, new crew, work shift |
 | [days-off.md](days-off.md) | Days off, vacations and absences: which tables, how they combine, check against the Globus report |
+| [daily-roster.md](daily-roster.md) | Daily roster, and the drivers left out of it (sobra): the rule, checked against the Globus report |
 | [questions.md](questions.md) | Open questions for Praxio / SkyOne, and their answers |
 | [schema/](schema/README.md) | Map of the database: tables, columns and relationships, built up as needed |
 | [mappings/](mappings/README.md) | nyx ↔ Globus record mappings, one CSV per kind of record |
