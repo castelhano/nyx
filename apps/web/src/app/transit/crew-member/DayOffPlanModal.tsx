@@ -65,6 +65,7 @@ export function DayOffPlanModal({ onClose }: { onClose: () => void }) {
       const url = URL.createObjectURL(await res.blob())
       Object.assign(document.createElement('a'), { href: url, download: `folgas-semana-${weekStart}.ods` }).click()
       URL.revokeObjectURL(url)
+      onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {

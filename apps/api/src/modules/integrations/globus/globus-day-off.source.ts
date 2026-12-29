@@ -7,6 +7,8 @@ import { codeOf, COMPANY_BRANCH, companiesOf, FUNCTION_JOB_TITLE } from './globu
 
 export interface DayOffPerson {
   code: string; branchName: string; fullName: string; shiftCode: string | null
+  // COD_SEQ_FOLGA of the day-off sequence in force on the day asked
+  sequence: number | null
   hireDate: string
 }
 // BASE: the sequence's own weekly day off, even when it falls on a holiday. HOLIDAY: the extra day
@@ -34,7 +36,10 @@ const T = (column: string) => `to_char(${column}, 'YYYY-MM-DD')`
 const PEOPLE_SQL = (c: number[]) => `with ${DRIVERS(c)}
 select d.codigoempresa empresa, d.chapafunc chapa, d.nome, ${T('d.dtadmfunc')} admissao,
        case when p.flg_turno1 = 'S' then '1P' when p.flg_turno2 = 'S' then '2P'
-            when p.flg_turno3 = 'S' then '3P' when p.flg_turno4 = 'S' then '4P' end turno
+            when p.flg_turno3 = 'S' then '3P' when p.flg_turno4 = 'S' then '4P' end turno,
+       (select max(s.cod_seq_folga) keep (dense_rank last order by s.dtseqflgfunc)
+        from globus45.t_esc_sequenciafolgafunc s
+        where s.codintfunc = d.codintfunc and s.dtseqflgfunc <= ${D('day')}) sequencia
 from drivers d
 left join globus45.t_esc_paramfunc p on p.cod_func = d.codintfunc
 order by d.codigoempresa, d.nome`
@@ -109,18 +114,19 @@ export class GlobusDayOffSource {
 
   constructor(private readonly db: GlobusDbService) {}
 
-  async fetch(branchNames: string[], from: string, to: string): Promise<DayOffData> {
+  // from..to: the days read; day: the one the sequence is taken on
+  async fetch(branchNames: string[], from: string, to: string, day: string): Promise<DayOffData> {
     const c = companiesOf(branchNames)
     if (!c.length) return { people: [], daysOff: [], absences: [], attendance: [] }
     const range = { ini: from, fim: to }
     const [people, daysOff, absences, attendance] = await Promise.all([
-      this.db.query<{ EMPRESA: number; CHAPA: string; NOME: string; ADMISSAO: string; TURNO: string | null }>(PEOPLE_SQL(c)),
+      this.db.query<{ EMPRESA: number; CHAPA: string; NOME: string; ADMISSAO: string; TURNO: string | null; SEQUENCIA: number | null }>(PEOPLE_SQL(c), { day }),
       this.db.query<{ CHAPA: string; DIA: string; TIPO: DayOffKind }>(DAYS_SQL(c), range),
       this.db.query<{ CHAPA: string; TIPO: AbsenceRow['kind']; INI: string; FIM: string | null; PREV: string | null }>(ABSENCES_SQL(c), range),
       this.db.query<{ CHAPA: string; DIA: string; PREVISTO: number; LANCADO: number; TRABALHOU: number; FOLGOU: number }>(ATTENDANCE_SQL(c), range),
     ])
     return {
-      people:     people.map(r => ({ code: codeOf(r.CHAPA), branchName: COMPANY_BRANCH[r.EMPRESA], fullName: r.NOME, shiftCode: r.TURNO, hireDate: r.ADMISSAO })),
+      people:     people.map(r => ({ code: codeOf(r.CHAPA), branchName: COMPANY_BRANCH[r.EMPRESA], fullName: r.NOME, shiftCode: r.TURNO, sequence: r.SEQUENCIA, hireDate: r.ADMISSAO })),
       daysOff:    daysOff.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, kind: r.TIPO })),
       absences:   absences.map(r => ({ code: codeOf(r.CHAPA), kind: r.TIPO, start: r.INI, end: r.FIM, expectedReturn: r.PREV })),
       attendance: attendance.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, plannedWork: !!r.PREVISTO, recorded: !!r.LANCADO, worked: !!r.TRABALHOU, givenOff: !!r.FOLGOU })),

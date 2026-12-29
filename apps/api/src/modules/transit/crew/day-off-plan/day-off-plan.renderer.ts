@@ -22,6 +22,8 @@ const NAVY = 'FF1F3A5F', BLUE = 'FF2F6DA8', PALE = 'FFEAF1F8', LINE = 'FFD5DCE4'
 const TONE = {
   green: { fill: 'FFDDF1E3', ink: 'FF1E6B3A' }, amber: { fill: 'FFFDECC8', ink: 'FF8A5A00' }, red: { fill: 'FFF9D9D6', ink: 'FFA3261B' },
   blue:  { fill: 'FFD9E8F6', ink: 'FF1F4E79' }, grey: { fill: 'FFECEFF2', ink: 'FF6B7785' }, violet: { fill: 'FFE8E0F5', ink: 'FF553C8B' },
+  // days out of the period
+  outside: { fill: 'FFC9D0D8', ink: 'FF4A5561' },
 }
 type Tone = keyof typeof TONE
 const CODE_TONE: Record<DayCode, Tone> = { E: 'blue', F: 'green', H: 'amber', T: 'red', D: 'violet', V: 'grey', A: 'grey', N: 'grey' }
@@ -120,11 +122,11 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
   const holidayRow = (i: number) => 6 + i
 
   // ── Planejamento: columns ──
-  const week = daysOf(weekStart, addDays(weekStart, 4))
+  const week = daysOf(weekStart, weekEnd)
   const sunday = addDays(weekStart, -1), saturday = addDays(weekStart, 5)
-  const W0 = 7                           // G..K: the five days typed
-  const ORIG0 = 22                       // V..Z hidden: what Globus had on them
-  const wA = col(W0), wZ = col(W0 + 4), oA = col(ORIG0), oZ = col(ORIG0 + 4)
+  const W0 = 8                           // H..N: the days typed
+  const ORIG0 = 25                       // Y..AE hidden: what Globus had on them
+  const wA = col(W0), wZ = col(W0 + 6), oA = col(ORIG0), oZ = col(ORIG0 + 6)
 
   renderParameters()
   renderMap()
@@ -218,10 +220,11 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
       put(ws, `B${r}`, Number(p.code), { align: 'center', fmt: '0' })
       put(ws, `C${r}`, p.fullName, { size: 9 })
       days.forEach((d, j) => {
-        // an absence stays, whatever is typed over it on Planejamento
+        // an absence stays, whatever is typed over it on Planejamento, and so does the roster's own day off
         const w = week.indexOf(d), code = p.codes[d] ?? null
+        const typed = `INDEX(Planejamento!$${col(W0 + w)}$${FIRST}:$${col(W0 + w)}$${last},MATCH($B${r},Planejamento!$B$${FIRST}:$B$${last},0))`
         put(ws, `${col(DAY0 + j)}${r}`, w < 0 || (code && 'VAN'.includes(code)) ? code
-          : f(`INDEX(Planejamento!$${col(W0 + w)}$${FIRST}:$${col(W0 + w)}$${last},MATCH($B${r},Planejamento!$B$${FIRST}:$B$${last},0))&""`), { align: 'center', size: 9 })
+          : f(code === 'E' || code === 'T' ? `IF(${typed}="F","${code}",${typed}&"")` : `${typed}&""`), { align: 'center', size: 9 })
       })
       const x = `$${A}${r}:$${Z}${r}`, fl = (row: number) => `$${A}$${row}:$${Z}$${row}`
       const away  = `((${x}="V")+(${x}="A")+(${x}="N"))`
@@ -244,7 +247,7 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     })
     runDays.forEach((_, j) => { ws.getColumn(RUN0 + j).hidden = true })
     const grid = `${A}${FIRST}:${Z}${last}`
-    rules(ws, grid, (Object.keys(DAY_CODES) as DayCode[]).map(k => [`${A}${FIRST}="${k}"`, CODE_TONE[k]]))
+    rules(ws, grid, [[`${A}$${R.inPeriod}=0`, 'outside'], ...(Object.keys(DAY_CODES) as DayCode[]).map(k => [`${A}${FIRST}="${k}"`, CODE_TONE[k]] as [string, Tone])])
     ws.autoFilter = `A${HDR}:${col(lastCol)}${last}`
     ws.pageSetup.printArea = `A1:${col(lastCol)}${last}`
     ws.pageSetup.printTitlesRow = `${HDR}:${HDR}`
@@ -252,18 +255,19 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
 
   function renderPlan() {
     const ws = plan
-    const LAST_COL = 20
+    const LAST_COL = 23
+    const outside = (d: Day) => d < period.from || d > period.to
     banner(ws, LAST_COL, `Planejamento de folgas · semana de ${full(weekStart)} a ${full(weekEnd)}`,
-      f(`"Digite F nos dias em amarelo · cota do período cheio: "&${P.quota}&" folgas · cenário: "&IF(${ON},"considera a frequência","só a escala")`))
-    const widths = [9, 11, 38, 8, 11, 11, 8, 8, 8, 8, 8, 8, 10, 8, 10, 13, 10, 34, 34, 9]
+      f(`"Digite F nos dias em amarelo · cota do período cheio: "&${P.quota}&" folgas · cenário: "&IF(${ON},"considera a frequência","só a escala")${week.some(outside) ? '&" · dias em cinza: fora do período, não contam"' : ''}`))
+    const widths = [9, 11, 38, 8, 7, 11, 11, 8, 8, 8, 8, 8, 8, 8, 8, 10, 8, 10, 13, 10, 34, 34, 9]
     widths.forEach((w, i) => { ws.getColumn(i + 1).width = w })
 
     // days given per branch, live
     shorts.forEach((s, i) => {
-      put(ws, `D${3 + i}:F${3 + i}`, `Folgas no dia · ${s}`, { size: 9, bold: true, align: 'right', color: GREY })
+      put(ws, `D${3 + i}:G${3 + i}`, `Folgas no dia · ${s}`, { size: 9, bold: true, align: 'right', color: GREY })
       week.forEach((_, j) => {
         const c = col(W0 + j)
-        put(ws, `${c}${3 + i}`, f(`COUNTIFS($A$${FIRST}:$A$${last},"${s}",${c}$${FIRST}:${c}$${last},"F")`), { align: 'center', bold: true, fmt: '0' })
+        put(ws, `${c}${3 + i}`, f(['E', 'F'].map(k => `COUNTIFS($A$${FIRST}:$A$${last},"${s}",${c}$${FIRST}:${c}$${last},"${k}")`).join('+')), { align: 'center', bold: true, fmt: '0' })
       })
     })
     // hidden row 6: the day is in the period
@@ -272,24 +276,25 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
     ws.getRow(6).hidden = true
     ws.getRow(7).hidden = true
 
-    const heads: string[] = ['Empresa', 'Matrícula', 'Nome', 'Turno', `Folga DOM ${ddmm(sunday)}`, `Folga SÁB ${ddmm(saturday)}`,
+    const heads: string[] = ['Empresa', 'Matrícula', 'Nome', 'Turno', 'Seq', `Folga DOM ${ddmm(sunday)}`, `Folga SÁB ${ddmm(saturday)}`,
       ...week.map(d => `${weekday(d)}\n${ddmm(d)}`), 'Cota', 'Lançadas', 'Novas', 'Pendentes', 'Situação', 'Dias seguidos', 'Alertas', 'Observação', 'Ajuste da cota']
-    heads.forEach((h, i) => put(ws, `${col(i + 1)}${HDR}`, h, { ...HEAD, fill: i >= W0 - 1 && i < W0 + 4 ? 'FF2E8B57' : NAVY }))
+    heads.forEach((h, i) => put(ws, `${col(i + 1)}${HDR}`, h, { ...HEAD, fill: i >= W0 - 1 && i < W0 + 6 ? (outside(week[i - W0 + 1]) ? GREY : 'FF2E8B57') : NAVY }))
     ws.getRow(HDR).height = 32
 
     people.forEach((p, i) => {
       const r = FIRST + i, short = shortOf.get(p.branchName)!, b = shorts.indexOf(short)
-      const at = (k: string) => `INDEX(Mapa!$${k}$${FIRST}:$${k}$${last},$U${r})`
+      const at = (k: string) => `INDEX(Mapa!$${k}$${FIRST}:$${k}$${last},$X${r})`
       const typed = `$${wA}${r}:$${wZ}${r}`, orig = `$${oA}${r}:$${oZ}${r}`
-      const hol = `Mapa!$${dayCol(week[0])}$${holidayRow(b)}:$${dayCol(week[4])}$${holidayRow(b)}`
+      const hol = `Mapa!$${dayCol(week[0])}$${holidayRow(b)}:$${dayCol(week[6])}$${holidayRow(b)}`
       const counts = `$${wA}$6:$${wZ}$6*(1-${hol})`
       const isOff = (c: string) => `IF(OR(${['E', 'F', 'T', 'D'].map(k => `${at(c)}="${k}"`).join(',')}),"Sim","—")`
       put(ws, `A${r}`, short, { align: 'center' })
       put(ws, `B${r}`, Number(p.code), { align: 'center', fmt: '0' })
       put(ws, `C${r}`, p.fullName, { size: 9 })
       put(ws, `D${r}`, p.shiftCode ?? '—', { align: 'center' })
-      put(ws, `E${r}`, f(isOff(dayCol(sunday))), { align: 'center' })
-      put(ws, `F${r}`, f(isOff(dayCol(saturday))), { align: 'center' })
+      put(ws, `E${r}`, p.sequence ?? '—', { align: 'center', fmt: '0' })
+      put(ws, `F${r}`, f(isOff(dayCol(sunday))), { align: 'center' })
+      put(ws, `G${r}`, f(isOff(dayCol(saturday))), { align: 'center' })
       week.forEach((d, j) => {
         const c = `${col(W0 + j)}${r}`, code = p.codes[d] ?? null
         put(ws, c, code, { align: 'center', bold: true, fill: INPUT })
@@ -297,39 +302,40 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
         ws.getCell(c).dataValidation = { type: 'list', allowBlank: true, formulae: ['"F"'], showErrorMessage: true, errorTitle: 'Folga', error: 'Digite F para dar a folga, ou deixe em branco' }
         put(ws, `${col(ORIG0 + j)}${r}`, code)
       })
-      put(ws, `U${r}`, f(`MATCH($B${r},Mapa!$B$${FIRST}:$B$${last},0)`))
-      put(ws, `L${r}`, f(`IF(${at(M.avail)}=0,0,MAX(0,${at(M.quota)}+$T${r}))`), { align: 'center', fmt: '0', bold: true })
-      put(ws, `M${r}`, f(`${at(M.total)}-N${r}`), { align: 'center', fmt: '0' })
-      put(ws, `N${r}`, f(`SUMPRODUCT(((${typed}="F")-(${orig}="F"))*(1-(${orig}="V")-(${orig}="A")-(${orig}="N"))*${counts})`), { align: 'center', fmt: '0' })
-      put(ws, `O${r}`, f(`L${r}-M${r}-N${r}`), { align: 'center', fmt: '0', bold: true })
-      put(ws, `P${r}`, f(`IF(${at(M.avail)}=0,"Sem cota",IF(O${r}<0,"Excedente",IF(O${r}=0,"Concluída",IF(${P.weekEnd}>=${P.to},"Pendente",IF(ROUND(${at(M.until)}-L${r}*${at(M.availUntil)}/${at(M.avail)}+${P.slack},6)<0,"Em atraso","No ritmo")))))`), { align: 'center', size: 9 })
-      put(ws, `Q${r}`, f(at(M.run)), { align: 'center', fmt: '0' })
-      put(ws, `R${r}`, f([
+      put(ws, `X${r}`, f(`MATCH($B${r},Mapa!$B$${FIRST}:$B$${last},0)`))
+      put(ws, `O${r}`, f(`IF(${at(M.avail)}=0,0,MAX(0,${at(M.quota)}+$W${r}))`), { align: 'center', fmt: '0', bold: true })
+      put(ws, `P${r}`, f(`${at(M.total)}-Q${r}`), { align: 'center', fmt: '0' })
+      put(ws, `Q${r}`, f(`SUMPRODUCT(((${typed}="F")-(${orig}="F"))*(1-(${orig}="E")-(${orig}="T")-(${orig}="V")-(${orig}="A")-(${orig}="N"))*${counts})`), { align: 'center', fmt: '0' })
+      put(ws, `R${r}`, f(`O${r}-P${r}-Q${r}`), { align: 'center', fmt: '0', bold: true })
+      put(ws, `S${r}`, f(`IF(${at(M.avail)}=0,"Sem cota",IF(R${r}<0,"Excedente",IF(R${r}=0,"Concluída",IF(${P.weekEnd}>=${P.to},"Pendente",IF(ROUND(${at(M.until)}-O${r}*${at(M.availUntil)}/${at(M.avail)}+${P.slack},6)<0,"Em atraso","No ritmo")))))`), { align: 'center', size: 9 })
+      put(ws, `T${r}`, f(at(M.run)), { align: 'center', fmt: '0' })
+      put(ws, `U${r}`, f([
         `IF(AND(${at(M.avail)}>0,${at(M.avail)}<${P.minDays}),"⚑ só "&${at(M.avail)}&" dia(s) efetivo(s). ","")`,
         `IF(SUMPRODUCT((${typed}="F")*((${orig}="V")+(${orig}="A")+(${orig}="N")))>0,"Folga em dia de ausência. ","")`,
-        `IF(SUMPRODUCT((${typed}="F")*${hol})>0,"Folga em feriado não conta. ","")`,
-        `IF(Q${r}>${P.maxRun},Q${r}&" dias seguidos de trabalho. ","")`,
+        `IF(SUMPRODUCT((${typed}="F")*(1-(${orig}="E")-(${orig}="T"))*${hol})>0,"Folga em feriado não conta. ","")`,
+        `IF(T${r}>${P.maxRun},T${r}&" dias seguidos de trabalho. ","")`,
       ].join('&')), { size: 9, color: TONE.red.ink })
-      put(ws, `S${r}`, p.note || null, { size: 9, color: GREY })
-      put(ws, `T${r}`, null, { align: 'center', fill: INPUT, fmt: '+0;-0;0' })
+      put(ws, `V${r}`, p.note || null, { size: 9, color: GREY })
+      put(ws, `W${r}`, null, { align: 'center', fill: INPUT, fmt: '+0;-0;0' })
     })
     // hidden, but inside the filter: a sort has to move them along with the row
-    for (let c = ORIG0 - 1; c <= ORIG0 + 4; c++) {
+    for (let c = ORIG0 - 1; c <= ORIG0 + 6; c++) {
       put(ws, `${col(c)}${HDR}`, c < ORIG0 ? 'Linha no Mapa' : `Globus ${weekday(week[c - ORIG0])}`, HEAD)
       ws.getColumn(c).hidden = true
     }
 
     const area = (c: string) => `${c}${FIRST}:${c}${last}`
     rules(ws, `${wA}${FIRST}:${wZ}${last}`, [
+      [`${wA}$6=0`, 'outside'],
       [`AND(${wA}${FIRST}="F",${oA}${FIRST}<>"F")`, 'green'], [`${wA}${FIRST}="F"`, 'blue'],
       ...(['E', 'H', 'T', 'D', 'V', 'A', 'N'] as DayCode[]).map(k => [`${wA}${FIRST}="${k}"`, CODE_TONE[k]] as [string, Tone]),
     ])
-    rules(ws, `E${FIRST}:F${last}`, [[`E${FIRST}="Sim"`, 'blue']])
-    rules(ws, area('P'), [
-      [`P${FIRST}="Concluída"`, 'green'], [`P${FIRST}="No ritmo"`, 'blue'], [`P${FIRST}="Em atraso"`, 'red'], [`P${FIRST}="Pendente"`, 'red'],
-      [`P${FIRST}="Excedente"`, 'violet'], [`P${FIRST}="Sem cota"`, 'grey'],
+    rules(ws, `F${FIRST}:G${last}`, [[`F${FIRST}="Sim"`, 'blue']])
+    rules(ws, area('S'), [
+      [`S${FIRST}="Concluída"`, 'green'], [`S${FIRST}="No ritmo"`, 'blue'], [`S${FIRST}="Em atraso"`, 'red'], [`S${FIRST}="Pendente"`, 'red'],
+      [`S${FIRST}="Excedente"`, 'violet'], [`S${FIRST}="Sem cota"`, 'grey'],
     ])
-    rules(ws, area('Q'), [[`Q${FIRST}>${P.maxRun}`, 'red']])
+    rules(ws, area('T'), [[`T${FIRST}>${P.maxRun}`, 'red']])
     ws.autoFilter = `A${HDR}:${oZ}${last}`
     ws.pageSetup.printArea = `A1:${col(LAST_COL)}${last}`
     ws.pageSetup.printTitlesRow = `${HDR}:${HDR}`
@@ -365,12 +371,12 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
 
     headRow('Situação do período', names)
     line('Motoristas no quadro', s => `COUNTIF(${pr('A')},"${s}")`)
-    line('Ausentes o período (férias / afastado)', s => `COUNTIFS(${pr('A')},"${s}",${pr('P')},"Sem cota")`)
-    const quota = line('Folgas devidas (cota)', s => `SUMIFS(${pr('L')},${pr('A')},"${s}")`, { bold: true })
-    const had   = line('Folgas já lançadas', s => `SUMIFS(${pr('M')},${pr('A')},"${s}")`)
-    const fresh = line('Novas folgas nesta planilha', s => `SUMIFS(${pr('N')},${pr('A')},"${s}")`)
-    const extra = line('Folgas acima da cota', s => `-SUMIFS(${pr('O')},${pr('A')},"${s}",${pr('O')},"<0")`)
-    line('Folgas pendentes', s => `SUMIFS(${pr('O')},${pr('A')},"${s}",${pr('O')},">0")`, { bold: true, fill: PALE })
+    line('Ausentes o período (férias / afastado)', s => `COUNTIFS(${pr('A')},"${s}",${pr('S')},"Sem cota")`)
+    const quota = line('Folgas devidas (cota)', s => `SUMIFS(${pr('O')},${pr('A')},"${s}")`, { bold: true })
+    const had   = line('Folgas já lançadas', s => `SUMIFS(${pr('P')},${pr('A')},"${s}")`)
+    const fresh = line('Novas folgas nesta planilha', s => `SUMIFS(${pr('Q')},${pr('A')},"${s}")`)
+    const extra = line('Folgas acima da cota', s => `-SUMIFS(${pr('R')},${pr('A')},"${s}",${pr('R')},"<0")`)
+    line('Folgas pendentes', s => `SUMIFS(${pr('R')},${pr('A')},"${s}",${pr('R')},">0")`, { bold: true, fill: PALE })
     const pct = (c: string) => `IF(${c}${quota}=0,0,(${c}${had}+${c}${fresh}-${c}${extra})/${c}${quota})`
     put(ws, `B${row}`, 'Cota atendida', { indent: 1 })
     for (let c = 3; c <= TOTAL; c++) put(ws, `${col(c)}${row}`, f(pct(col(c))), { align: 'center', fmt: '0.0%', size: 11, bold: true })
@@ -379,9 +385,9 @@ export function renderDayOffPlan(data: DayOffWorkbookData): ExcelJS.Workbook {
 
     headRow('Condutores por situação', names)
     for (const [s, note] of [['Concluída', 'cota completa'], ['No ritmo', 'dentro do previsto'], ['Em atraso', 'abaixo do previsto'], ['Pendente', 'período encerra com falta'], ['Excedente', 'acima da cota']]) {
-      line(`${s} (${note})`, x => `COUNTIFS(${pr('A')},"${x}",${pr('P')},"${s}")`)
+      line(`${s} (${note})`, x => `COUNTIFS(${pr('A')},"${x}",${pr('S')},"${s}")`)
     }
-    line('Com alerta', x => `COUNTIFS(${pr('A')},"${x}",${pr('R')},"?*")`)
+    line('Com alerta', x => `COUNTIFS(${pr('A')},"${x}",${pr('U')},"?*")`)
     row++
 
     // sums over the Mapa's grid: the days off of a branch on some days

@@ -34,7 +34,7 @@ The API writes an `.xlsx` with ExcelJS and LibreOffice converts it (`core/xlsx-c
 | Tab | Content |
 |---|---|
 | Resumo | Per company: quota, given, pending, drivers by situation, weekly progress against the expected, drivers off per day, pending in both scenarios. Prints on one page |
-| Planejamento | A row per driver. The user types `F` on the five yellow days. Filters on Sunday/Saturday off, situation, shift… |
+| Planejamento | A row per driver. The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
 | Mapa | A letter per driver and day, and the counts every other tab uses |
 | Parâmetros | Yellow cells can be changed: quota, holidays, limits, scenario. Also the legend |
 
@@ -43,8 +43,8 @@ Situation, up to the end of the planned week: `Concluída`, `Excedente`, `No rit
 **How it's wired**
 
 - Everything after the Globus data is a formula; no macros.
-- Mapa's five planned days read Planejamento, and all counting is done on Mapa. An absence stays on Mapa whatever is typed over it.
-- The two tabs find each other's rows by matrícula, so both can be sorted. Planejamento's hidden columns (what Globus had on the five days) are inside the filter range for that reason.
+- Mapa's seven planned days read Planejamento, and all counting is done on Mapa. An absence stays on Mapa whatever is typed over it, and so does a roster day off (`E`, `T`) when `F` is typed on it: it isn't a new one.
+- The two tabs find each other's rows by matrícula, so both can be sorted. Planejamento's hidden columns (what Globus had on the week) are inside the filter range for that reason.
 - "Dias seguidos" is the longest run of work reaching the planned week, counted from the Monday before it.
 
 **Limits**

@@ -27,7 +27,7 @@ export class DayOffPlanService {
     const from = before < dto.from ? before : dto.from
     const to   = weekEnd > dto.to ? weekEnd : dto.to
     const [data, holidays] = await Promise.all([
-      this.globus.fetch(branches.map(b => b.name), from, to),
+      this.globus.fetch(branches.map(b => b.name), from, to, dto.weekStart),
       this.prisma.holiday.findMany({
         where: { date: { gte: toDbDate(from), lte: toDbDate(to) }, OR: [{ branchId: null }, { branchId: { in: dto.branchIds } }] },
         orderBy: { date: 'asc' }, include: { branch: { select: { name: true } } },

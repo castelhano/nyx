@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DayOffData } from '../../../integrations/globus/globus-day-off.source'
 import { attendanceUntil, buildPlan, daysOf } from './day-off-plan.calc'
 
-const person = { code: '1', branchName: 'RC', fullName: 'A', shiftCode: '1P', hireDate: '2020-01-01' }
+const person = { code: '1', branchName: 'RC', fullName: 'A', shiftCode: '1P', sequence: 55, hireDate: '2020-01-01' }
 const att = (day: string, x: object) => ({ code: '1', day, plannedWork: false, recorded: true, worked: false, givenOff: false, ...x })
 const plan = (data: Partial<DayOffData>, holidays: string[] = []) =>
   buildPlan({ people: [person], daysOff: [], absences: [], attendance: [], ...data }, daysOf('2027-01-01', '2027-01-10'),
