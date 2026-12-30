@@ -64,6 +64,8 @@ Drivers of companies 7 and 9, December 2026, read on the 28th:
 - 42 days planned as work became a day off. In 35 of them the person had also worked a day off in the month, which suggests compensation `?`; nothing found links the two days.
 - The attendance query also finds 19 worked days on the holiday of 12-08, planned as `27` FERIADO but absent from the day-off tables.
 
+**Certificate over a day off.** HR enters a medical certificate (`F`, code `21`, `GERADORDIGIT = 'RH'`) for a run of days, and it also takes the roster's days off among them: the planned side still says `28`, `27` or `65`, and the day-off tables don't change. Drivers of companies 7 and 9, outside any leave: 15 days in October, 30 in November, 38 in December 2026 (read on the 30th). The user's rule: the day off has to be kept, so each one is a mistake to fix in HR. Code `37` (death certificate) does the same, 4 days in November.
+
 **Limits**
 
 - **It arrives late.** Worked days off were entered 1 to 6 days after the day (one took 9). On the 28th, worked days were nearly complete up to the 23rd and mostly missing from the 24th on. Use it to correct the past; for the future there is only the roster.

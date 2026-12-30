@@ -37,7 +37,7 @@
 |---|---|---|
 | `40` / `33` / `2` | NORMAL / FERIADO TRABALHADO / NORMAL | Worked |
 | `28` / `27` / `65` / `31` / `75` | FOLGA / FERIADO / COMPENSACAO / ABONADO / FOLGA PREMIO | Off |
-| `21` / `37` / `11` / `59` / `12` | Medical certificate / death certificate / absence / justified absence / suspension | Absent |
+| `21` / `37` / `11` / `59` / `12` | Medical certificate (also `7` and `62`, not seen in use) / death certificate / absence / justified absence / suspension | Absent |
 
 `GERADORDIGIT`, meaning inferred from the rows `?`: `IE` = generated from the roster (all planned rows, and days off copied to `F`), `RC` = the usual worked entry, `DG` = typed by hand, `RH` = HR.
 
