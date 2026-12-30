@@ -4,7 +4,7 @@
     "../../packages/schemas",
     "../../packages/types"
   ],
-  "ext": "ts,json",
+  "ext": "ts,tsx,json",
   "ignore": [
     "src/**/*.spec.ts",
     "../../packages/*/dist"
