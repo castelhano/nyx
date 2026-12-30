@@ -5,7 +5,7 @@ import { z } from 'zod'
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
 // which trips carry a block_id: none, only those of a trip group, those plus each way back
-// where the vehicle can't stand (turnback), or all
+// where the vehicle can't stand (turnback), or all. A locked block goes whole in the middle two
 export const gtfsBlockIdModeSchema = z.enum(['none', 'bundled', 'turnback', 'all'])
 export type GtfsBlockIdMode = z.infer<typeof gtfsBlockIdModeSchema>
 
@@ -44,6 +44,8 @@ export interface GtfsPreview {
   report:     GtfsReport
   // trips carrying a block_id
   blockTrips: number
+  // locked blocks sent whole, under one block_id (modes bundled and turnback)
+  lockedBlocks: number[]
 }
 
 export interface GtfsOperatorOption {

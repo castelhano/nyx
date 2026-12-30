@@ -64,7 +64,7 @@ Preview and export share `buildGtfsFeed`, so the report can't diverge from the f
 |---|---|---|
 | `service_id` | `<operator>_<day type>_V<version>` | `RAPIDO_UTIL_V012` |
 | `trip_id`, `trip_short_name` | `<day code>_<route_id>_<block>_<position in the block by departure>` | `U_A20_12_3` |
-| `block_id`, all | `<day code>_<block>` | `U_12` |
+| `block_id`, all / locked block | `<day code>_<block>` | `U_12` |
 | `block_id`, grouped only / + turnbacks | `<day code>_<block>_<n-th block_id in the block>` | `U_12_1` |
 | File | `gtfs-<operator>-<day code><version>.zip` | `gtfs-RAPIDO-U012.zip` |
 
@@ -89,6 +89,8 @@ A trip group runs on one vehicle and one driver, so it must stay together. Each 
 - the stop is at most `GTFS_TURNBACK_MAX_MINUTES` (10). A longer one stays apart and gets a warning.
 
 That's an ida tied to its volta at the centre, and at a neighbourhood end without a stand too. A line that may stand at both ends (308) gets none. On the U plan of 2026-11-16 it covers about 92% of the trips. Links and groups merge: what touches a group joins it.
+
+A locked block (`VehicleBlock.constraints.locked`) goes whole under one `block_id` in `bundled` and `turnback`, across lines and long stops. The lock means the same to both solvers: redistribute the rest, keep these trips on one vehicle. It says nothing about drivers, unlike a trip group. The preview lists the locked blocks sent.
 
 A block of a single trip has nothing to link and gets none. The column is left out when no trip has one.
 
@@ -143,7 +145,7 @@ Goal takes the idle matrix as a separate load: a matrix is created in Goal by ha
 - **Depot as place and depot:** the matrix has no pair between `G1` and `A0318-001`, the same garage under its two codes, since the matrix has no row from a locality to itself. Check whether Goal asks for it.
 - **380 route `1590`:** Goal's support mentioned a missing shape for it. It's Goal's id for `380_2_2`, defined with its trace in the problem the engine received, and every trip of the feed has its shape. Waiting for details.
 - **Routes with the same pair of places and different km:** 031 × 309 and 311 × 311B. The A20 test doesn't cover two routes of one pair in the same feed, so check it on the full load. If one inherits the other's km, give one of them its own locality in nyx.
-- **`block_id` in Goal:** the effect on schedule composition was never tested.
+- **`block_id` in Goal:** only its vehicle solver uses it, not the crew one. With every block tied it couldn't change anything. The effect of tying only the locked blocks is still to be seen.
 - **End-to-end test:** change a line's timetable and another's route, generate, import, and check the other lines stay intact.
 - **Official validator:** last run with `gtfs-validator` 7.1.0, before per-day versions and grouped `block_id`.
 - **`agencyUrl`:** still the test value `https://mtu`, the only error the validator raised.

@@ -57,10 +57,11 @@ export class GtfsExportService {
   async preview(body: unknown): Promise<GtfsPreview> {
     const { feed } = await this.resolve(body)
     return {
-      lines:      feed.lines,
-      report:     feed.report,
-      serviceIds: [...new Set(feed.files.trips?.rows.map(r => r.service_id))],
-      blockTrips: feed.files.trips?.rows.filter(r => r.block_id).length ?? 0,
+      lines:        feed.lines,
+      report:       feed.report,
+      serviceIds:   [...new Set(feed.files.trips?.rows.map(r => r.service_id))],
+      blockTrips:   feed.files.trips?.rows.filter(r => r.block_id).length ?? 0,
+      lockedBlocks: feed.lockedBlocks,
     }
   }
 
@@ -135,7 +136,7 @@ export class GtfsExportService {
     }
 
     if (blockers.length) {
-      return { request, plans: [], fileName, feed: { files: {}, lines: [], report: emptyReport(blockers) } }
+      return { request, plans: [], fileName, feed: { files: {}, lines: [], lockedBlocks: [], report: emptyReport(blockers) } }
     }
 
     const services: GtfsService[] = await Promise.all(plans.map(async ({ dayTypeId, vehiclePlanId, version }) => {

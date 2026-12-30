@@ -13,6 +13,7 @@ export async function loadOperatorTrips(
     select: {
       blockNumber: true,
       branchId:    true,
+      constraints: true,
       blockTrips:  { select: { trip: { select: {
         routeId: true, departureMinutes: true, arrivalMinutes: true, bundleId: true,
         route: { select: {
@@ -36,6 +37,7 @@ export async function loadOperatorTrips(
     otherOperatorTrips,
     blocks: blocks.filter(b => b.branchId === branchId).map(b => ({
       blockNumber: b.blockNumber,
+      locked:      !!(b.constraints as { locked?: boolean } | null)?.locked,
       trips: b.blockTrips.map(({ trip }) => ({
         routeId:          trip.routeId,
         departureMinutes: trip.departureMinutes,

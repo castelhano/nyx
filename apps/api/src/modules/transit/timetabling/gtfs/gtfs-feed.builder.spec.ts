@@ -159,6 +159,41 @@ describe('buildGtfsFeed', () => {
     })
   })
 
+  describe('block_id of a locked block', () => {
+    const trip = (departureMinutes: number, extra = {}) => ({ routeId: 'r1', departureMinutes, arrivalMinutes: departureMinutes + 20, ...extra })
+    const feedOf = (blockIdMode: GtfsFeedInput['blockIdMode'], trips = [trip(600), trip(900, { bundleId: 'a' }), trip(930, { bundleId: 'a' })]) => buildGtfsFeed(input({
+      blockIdMode,
+      services: [{ ...input().services[0], blocks: [
+        { blockNumber: 178, locked: true, trips },
+        { blockNumber: 7, trips: [trip(600), trip(700)] },
+      ] }],
+    }))
+    const ids = (feed: ReturnType<typeof buildGtfsFeed>) => rows(feed, 'trips').map(t => t.block_id)
+
+    it.each(['bundled', 'turnback'] as const)('goes whole under one id, the others untouched (%s)', mode => {
+      const feed = feedOf(mode)
+      expect(ids(feed)).toEqual(['U_178', 'U_178', 'U_178', undefined, undefined])
+      expect(feed.lockedBlocks).toEqual([178])
+    })
+
+    it('ties a long turnback without a warning', () => {
+      const ends = { lineFamilyId: 'L1', fromLocalityId: 'A', toLocalityId: 'A', endsAtTurnback: true }
+      expect(feedOf('turnback', [trip(600, ends), trip(700, ends)]).report.warnings).toEqual([])
+    })
+
+    it('changes nothing in the modes none and all', () => {
+      expect(ids(feedOf('none'))).toEqual([undefined, undefined, undefined, undefined, undefined])
+      expect(ids(feedOf('all'))).toEqual(['U_178', 'U_178', 'U_178', 'U_7', 'U_7'])
+      expect(feedOf('none').lockedBlocks).toEqual([])
+    })
+
+    it('gives none to a block of a single trip', () => {
+      const feed = feedOf('turnback', [trip(600)])
+      expect(ids(feed)).toEqual([undefined, undefined, undefined])
+      expect(feed.lockedBlocks).toEqual([])
+    })
+  })
+
   it('maps directions to 0/1', () => {
     const direction = (d: GtfsRoute['direction']) => rows(buildGtfsFeed(input({ routes: new Map([['r1', route('r1', { direction: d })]]) })), 'trips')[0].direction_id
     expect([direction('OUTBOUND'), direction('INBOUND'), direction('CIRCULAR')]).toEqual(['0', '1', '0'])

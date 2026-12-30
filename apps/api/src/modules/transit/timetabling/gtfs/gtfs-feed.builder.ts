@@ -40,7 +40,8 @@ export interface GtfsService {
   version: number
   // month_window day types: their days in the period (YYYY-MM-DD)
   dates:   string[]
-  blocks:  { blockNumber: number; trips: GtfsBlockTrip[] }[]
+  // locked: the vehicle solver keeps the block whole, and so must Goal's
+  blocks:  { blockNumber: number; locked?: boolean; trips: GtfsBlockTrip[] }[]
   // line code → trips of the line run by other operators in this plan
   otherOperatorTrips: Record<string, number>
 }
@@ -57,6 +58,8 @@ export interface GtfsFeedInput {
 }
 
 export interface GtfsFeed {
+  // locked blocks sent whole, under one block_id
+  lockedBlocks: number[]
   files:  Record<string, GtfsTable>
   lines:  GtfsLineSummary[]
   report: GtfsReport
@@ -123,11 +126,12 @@ export const GTFS_TURNBACK_MAX_MINUTES = 10
 
 // A trip group is a block of its own: two groups on one vehicle don't tie together what runs
 // between them. 'turnback' also ties a trip to the next one where the vehicle can't stand, so
-// Goal doesn't swap the way back for another line's. A block of a single trip has nothing to
-// link. `trips` in departure order.
-function tripBlockIds(mode: GtfsBlockIdMode, blockId: string, trips: GtfsBlockTrip[], onLongTurnback: (prev: GtfsBlockTrip, next: GtfsBlockTrip) => void): (string | undefined)[] {
+// Goal doesn't swap the way back for another line's. A locked block goes whole in both modes.
+// A block of a single trip has nothing to link. `trips` in departure order.
+function tripBlockIds(mode: GtfsBlockIdMode, blockId: string, locked: boolean, trips: GtfsBlockTrip[], onLongTurnback: (prev: GtfsBlockTrip, next: GtfsBlockTrip) => void): (string | undefined)[] {
   if (mode === 'none') return trips.map(() => undefined)
   if (mode === 'all')  return trips.map(() => blockId)
+  if (locked)          return trips.map(() => trips.length > 1 ? blockId : undefined)
 
   const root = trips.map((_, i) => i)
   const find = (i: number): number => root[i] === i ? i : (root[i] = find(root[i]))
@@ -203,6 +207,7 @@ export function buildGtfsFeed(input: GtfsFeedInput): GtfsFeed {
   const usedStops  = new Map<string, NonNullable<GtfsRouteStop['locality']>>()
   const usedShapes = new Map<string, CompiledRoute>()
   const lines      = new Map<string, GtfsLineSummary>()
+  const lockedBlocks: number[] = []
 
   for (const service of input.services) {
     const serviceId = gtfsServiceId(input.operatorAbbr, service.dayType.name, service.version)
@@ -211,10 +216,11 @@ export function buildGtfsFeed(input: GtfsFeedInput): GtfsFeed {
     for (const block of service.blocks) {
       // departure order, not BlockTrip.sequence: a trip moved between blocks goes to the end of it
       const ordered  = [...block.trips].sort((a, b) => a.departureMinutes - b.departureMinutes)
-      const blockIds = tripBlockIds(input.blockIdMode, `${service.dayType.code}_${block.blockNumber}`, ordered, (prev, next) => {
+      const blockIds = tripBlockIds(input.blockIdMode, `${service.dayType.code}_${block.blockNumber}`, !!block.locked, ordered, (prev, next) => {
         report.warnings.push(`Bloco ${block.blockNumber} (${service.dayType.name}): linha ${input.routes.get(prev.routeId)?.line.code} retorna às ${gtfsTime(prev.arrivalMinutes * 60).slice(0, 5)} `
           + `com ${next.departureMinutes - prev.arrivalMinutes} min de parada, acima de ${GTFS_TURNBACK_MAX_MINUTES}: as viagens seguem sem block_id`)
       })
+      if (block.locked && ordered.length > 1 && (input.blockIdMode === 'bundled' || input.blockIdMode === 'turnback')) lockedBlocks.push(block.blockNumber)
 
       ordered.forEach((trip, i) => {
         const route = compile(trip.routeId)
@@ -270,6 +276,7 @@ export function buildGtfsFeed(input: GtfsFeedInput): GtfsFeed {
 
   return {
     report,
+    lockedBlocks: lockedBlocks.sort((a, b) => a - b),
     lines: [...lines.values()].sort((a, b) => a.routeId.localeCompare(b.routeId, undefined, { numeric: true })),
     files: {
       agency: { fields: ['agency_id', 'agency_name', 'agency_url', 'agency_timezone'], rows: [{ agency_id, agency_name, agency_url, agency_timezone }] },

@@ -222,8 +222,8 @@ export function GtfsExportModal({ onClose }: { onClose: () => void }) {
             <label className="font-medium">Enviar block_id</label>
             <Select size="sm" value={blockIdMode} onChange={e => changeParam(() => setBlockIdMode(e.target.value as GtfsBlockIdMode))} wrapperClassName="max-w-xs">
               <option value="none">Nenhum</option>
-              <option value="bundled">Somente agrupados</option>
-              <option value="turnback">Agrupados + retornos</option>
+              <option value="bundled">Agrupados + blocos travados</option>
+              <option value="turnback">Agrupados + retornos + blocos travados</option>
               <option value="all">Todos</option>
             </Select>
           </div>
@@ -240,6 +240,11 @@ export function GtfsExportModal({ onClose }: { onClose: () => void }) {
                     <span className="font-medium">{preview.serviceIds.join(', ')}</span>
                     <span className="text-muted-foreground"> · {totals?.trips} viagens · {totals?.km.toFixed(1)} km · {preview.blockTrips} com block_id</span>
                   </p>
+                  {preview.lockedBlocks.length > 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      Blocos travados, enviados inteiros: {preview.lockedBlocks.join(', ')}
+                    </p>
+                  )}
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="text-xs text-muted-foreground text-left border-b border-border">
