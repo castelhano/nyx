@@ -6,8 +6,9 @@ import { addDays, type Day } from '../../timetabling/plan-validity'
 export const DAY_CODES = {
   E: 'Folga de escala',
   F: 'Folga lançada',
-  H: 'Folga de feriado (não conta)',
+  H: 'Folga de feriado',
   T: 'Folga trabalhada',
+  X: 'Folga de feriado trabalhada',
   D: 'Folga dada na frequência',
   V: 'Férias',
   A: 'Afastado',
@@ -15,7 +16,11 @@ export const DAY_CODES = {
 } as const
 export type DayCode = keyof typeof DAY_CODES
 
-export interface PlanPerson extends DayOffPerson { codes: Record<Day, DayCode>; note: string }
+export interface PlanPerson extends DayOffPerson {
+  codes: Record<Day, DayCode>; note: string
+  // roster days off with a medical certificate in the attendance: HR's mistake, the day off stands
+  certificates: Day[]
+}
 
 export const daysOf = (from: Day, to: Day): Day[] => {
   const out: Day[] = []
@@ -62,27 +67,29 @@ export function buildPlan(data: DayOffData, days: Day[], period: { from: Day; to
       ...touching.map(a => absenceText(a, period.from)),
       ...(p.hireDate > period.from ? [`Admitido em ${ddmm(p.hireDate)}`] : []),
     ].join('; ')
-    return { ...p, codes, note }
+    const certificates = days.filter(d => att.get(d)?.certificate && 'EFH'.includes(codes[d] ?? '-'))
+    return { ...p, codes, note, certificates }
 
     function codeOn(d: Day): DayCode | null {
       if (d < p.hireDate) return 'N'
       const away = abs.filter(a => covers(a, d))
       if (away.length) return away.some(a => a.kind === 'VACATION') ? 'V' : 'A'
       const kind = off.get(d), a = att.get(d)
-      if (kind === 'HOLIDAY') return 'H'
-      const holiday = !!holidays.get(p.branchName)?.has(d)
-      if (kind) return a?.worked && !(kind === 'ENTERED' && holiday) ? 'T' : kind === 'BASE' ? 'E' : 'F'
-      return a?.givenOff && !a.worked && !holiday ? 'D' : null
+      // the workbook's switch may leave these out of the count, worked or not: they need their own letter
+      const holiday = kind === 'HOLIDAY' || (kind === 'ENTERED' && !!holidays.get(p.branchName)?.has(d))
+      if (kind && a?.worked) return holiday ? 'X' : 'T'
+      if (kind) return kind === 'BASE' ? 'E' : kind === 'HOLIDAY' ? 'H' : 'F'
+      return a?.givenOff && !a.worked ? 'D' : null
     }
   })
 }
 
-// Days off still owed in the period as the workbook opens: roster only, 2 a week. Only sorts
-// Planejamento; the figure shown there is the workbook's own formula.
-export function pendingOf(p: PlanPerson, periodDays: Day[], isHoliday: (d: Day) => boolean): number {
-  const codes = periodDays.map(d => [d, p.codes[d]] as const)
-  const available = codes.filter(([, c]) => !c || !'VAN'.includes(c)).length
-  const given = codes.filter(([d, c]) => c === 'E' || c === 'T' || (c === 'F' && !isHoliday(d))).length
+// Days off still owed in the period as the workbook opens: roster only, 2 a week, holidays counting.
+// Sorts Planejamento and drives the suggestions; the figure shown is the workbook's own formula.
+export function pendingOf(p: PlanPerson, periodDays: Day[]): number {
+  const codes = periodDays.map(d => p.codes[d])
+  const available = codes.filter(c => !c || !'VAN'.includes(c)).length
+  const given = codes.filter(c => c && 'EFHTX'.includes(c)).length
   return Math.ceil(available * 2 / 7) - given
 }
 

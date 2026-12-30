@@ -7,16 +7,16 @@ import { suggestDaysOff } from './day-off-plan.suggest'
 const SUN = '2027-01-03', MON = '2027-01-04', TUE = '2027-01-05', WED = '2027-01-06', THU = '2027-01-07', FRI = '2027-01-08', SAT = '2027-01-09', NEXT_SUN = '2027-01-10'
 const WEEK = [MON, TUE, WED, THU, FRI, SAT, NEXT_SUN]
 const person = (code: string, shiftCode: string, off: string[], extra = 0): PlanPerson => ({
-  code, branchName: 'RC', fullName: code, shiftCode, sequence: 55, hireDate: '2020-01-01', note: '',
+  code, branchName: 'RC', fullName: code, shiftCode, sequence: 55, hireDate: '2020-01-01', note: '', certificates: [],
   codes: Object.fromEntries([...off, ...Array.from({ length: extra }, (_, i) => `2027-01-${20 + i}`)].map(d => [d, 'E'])),
 })
 // everyone works every day they aren't off, but for the days listed as left over
-const run = (people: PlanPerson[], left: Record<string, string[]>, generated = WEEK, holidays: string[] = []) => {
+const run = (people: PlanPerson[], left: Record<string, string[]>, generated = WEEK) => {
   const services: ServiceRow[] = people.flatMap(p => generated.filter(d => !p.codes[d] && !left[p.code]?.includes(d))
     .map(day => ({ code: p.code, branchName: 'RC', day, line: '301', start: '04:55', end: '13:00' })))
   // the day is generated even when nobody of the test works
   services.push(...generated.map(day => ({ code: 'x', branchName: 'RC', day, line: '1', start: '', end: '' })))
-  const r = suggestDaysOff({ people, services, weekStart: MON, period: { from: '2027-01-01', to: '2027-01-31' }, holidays: new Map([['RC', new Set(holidays)]]) })
+  const r = suggestDaysOff({ people, services, weekStart: MON, period: { from: '2027-01-01', to: '2027-01-31' } })
   return { ...r, list: r.adjustments.map(a => `${a.day.slice(8)} ${a.person.code}<${a.cover?.code ?? '-'}`), notes: [...new Set(r.adjustments.map(a => a.note))] }
 }
 
@@ -56,9 +56,16 @@ describe('suggestDaysOff', () => {
     expect(r.list).toEqual(['04 A<L', '05 A<L', '06 A<L', '09 B<L'])
   })
 
-  it('skips a holiday, and a block with a day not generated', () => {
+  it('takes the day off of a holiday as one of the block', () => {
+    const a = person('A', '1P', [SUN])
+    a.codes[TUE] = 'H'
+    const r = run([a, person('L', '1P', [])], { L: [MON, TUE, WED] })
+    expect(r.list).toEqual(['04 A<L', '06 A<L'])
+    expect(r.notes).toEqual(['Já tem folga em SEG+TER+QUA'])
+  })
+
+  it('skips a block with a day not generated', () => {
     const people = [person('A', '1P', [SUN]), person('L', '1P', [])], left = { L: [MON, TUE, WED] }
-    expect(run(people, left, WEEK, [TUE]).list).toEqual(['04 A<L', '06 A<L'])
     const r = run(people, left, [MON, WED])
     expect(r.list).toEqual([])
     expect(r.missing).toEqual([{ branchName: 'RC', days: [TUE, THU, FRI, SAT, NEXT_SUN] }])

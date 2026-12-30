@@ -48,7 +48,7 @@ export class DayOffPlanService {
         attendanceUntil: attendanceUntil(data.attendance.filter(a => branchOf.get(a.code) === b.name), data.daysOff, daysOf(from, to)),
       })),
       people,
-      suggestions: suggestDaysOff({ people, services, weekStart: dto.weekStart, period, holidays: byBranch }),
+      suggestions: suggestDaysOff({ people, services, weekStart: dto.weekStart, period }),
       period,
       weekStart:   dto.weekStart,
       holidays:    holidays.map(h => ({ day: dayOf(h.date), name: h.name, branch: h.branch ? short(h.branch.name) : null })),

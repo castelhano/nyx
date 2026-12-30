@@ -23,8 +23,9 @@ The API writes an `.xlsx` with ExcelJS and LibreOffice converts it (`core/xlsx-c
 | Quota | Days × 2 ÷ 7, rounded up. January: 31 → 9 |
 | Absences | Vacation, leave and off-roster days leave the count: 12 days of vacation in January → (31 − 12) × 2 ÷ 7 → 6 |
 | Few days | Fewer than 7 effective days in the period: flagged ⚑, the quota is still worked out |
-| Holidays | From nyx's `Holiday` (all branches + the branch's own). The extra day off of a holiday doesn't count, nor does a day entered on one. A **weekly** day off that falls on a holiday counts. Legal may still review this |
+| Holidays | From nyx's `Holiday` (all branches + the branch's own). Since 2026-12-30, whoever is off on a holiday has it counted as any other day off, the holiday's own extra day (`H`) included. "Folga em feriado conta?" = NÃO on Parâmetros goes back to the first rule: only a **weekly** day off that falls on a holiday counts. The suggestions are always made with holidays counting |
 | Groups | SEG+TER+QUA go to who is off on the Sunday before the week, QUI+SEX to who is off on the week's Saturday. The workbook only tells the two ("Folga DOM", "Folga SÁB"), the user filters on them. Who alternates has both one week and none the next |
+| Certificate on a day off | A roster day off with a medical certificate in the attendance is HR's mistake: the day off stands and keeps counting. Shown in red on Resumo, in Alertas and on a tab of its own for HR to fix. Not looked at on absence days |
 | Attendance | Off by default (roster only). On: a worked day off is taken away, and one given only in the attendance is added |
 
 ---
@@ -41,7 +42,7 @@ The user generates and closes the week's rosters in Globus first. Then `day-off-
 | Shift | Same shift only. A 3P also covers a 1P, with a note |
 | Broken block | Only after the whole ones, with a note: fewer days owed than the block, or not enough people left over |
 | Weekend | What is left over on Saturday and Sunday goes one day each to who got nothing in the week |
-| Limits | One turn per driver in the week, never more than owed, never on a holiday or out of the period |
+| Limits | One turn per driver in the week, never more than owed, never out of the period |
 
 Not looked at: line qualification, rest between days, services with no driver (some are left open on purpose). A block with a day that has no roster yet gets no suggestion, and the workbook says so.
 
@@ -53,6 +54,7 @@ Not looked at: line qualification, rest between days, services with no driver (s
 |---|---|
 | Resumo | Per company: quota, given, pending, drivers by situation, weekly progress against the expected, drivers off per day, pending in both scenarios. Prints on one page |
 | Planejamento | A row per driver, by company and then who is owed the most (as generated; it doesn't re-sort while typing). The suggestions come filled in, in green. The user types `F` on the week's yellow days, Monday to Sunday; days out of the period are grey and don't count. Filters on Sunday/Saturday off, `Seq` (Globus's `COD_SEQ_FOLGA`), situation, shift… |
+| Atestado na folga | Only when there is one: each day off with a certificate over it, on all the days read (from the Monday before the planned week, or the start of the period) |
 | Ajustes | A row per suggestion: who is off, their services, who covers. Consecutive days share a row (`04 a 06 • seg-qua`) while the services and the cover are the same. `Conferência` says "Folga removida" when the `F`s are erased on Planejamento, or which days were (`Removida: 05`); the swap isn't worked out again |
 | Sobra | Left over per day, company and shift, and what each was used for. Free ones are for the user to decide |
 | Mapa | A letter per driver and day, and the counts every other tab uses |
@@ -63,7 +65,7 @@ Situation, up to the end of the planned week: `Concluída`, `Excedente`, `No rit
 **How it's wired**
 
 - Everything after the Globus data is a formula; no macros.
-- Mapa's seven planned days read Planejamento, and all counting is done on Mapa. An absence stays on Mapa whatever is typed over it, and so does a roster day off (`E`, `T`) when `F` is typed on it: it isn't a new one.
+- Mapa's seven planned days read Planejamento, and all counting is done on Mapa. An absence stays on Mapa whatever is typed over it, and so does a roster day off (`E`, `H`, `T`, `X`) when `F` is typed on it: it isn't a new one.
 - The two tabs find each other's rows by matrícula, so both can be sorted. Planejamento's hidden columns (what Globus had on the week) are inside the filter range for that reason.
 - "Dias seguidos" is the longest run of work reaching the planned week, counted from the Monday before it.
 

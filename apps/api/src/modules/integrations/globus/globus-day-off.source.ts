@@ -16,8 +16,8 @@ export interface DayOffPerson {
 export type DayOffKind = 'BASE' | 'HOLIDAY' | 'ENTERED'
 export interface DayOffRow     { code: string; day: string; kind: DayOffKind }
 export interface AbsenceRow    { code: string; kind: 'VACATION' | 'LEAVE' | 'OFF_ROSTER'; start: string; end: string | null; expectedReturn: string | null }
-// what the attendance has for a day. recorded: something was entered, worked or not
-export interface AttendanceRow { code: string; day: string; plannedWork: boolean; recorded: boolean; worked: boolean; givenOff: boolean }
+// what the attendance has for a day. recorded: something was entered, worked or not; certificate: a medical one
+export interface AttendanceRow { code: string; day: string; plannedWork: boolean; recorded: boolean; worked: boolean; givenOff: boolean; certificate: boolean }
 // a driver's piece of work on the daily roster; branchName: the company the line belongs to
 export interface ServiceRow    { code: string; branchName: string; day: string; line: string; start: string; end: string }
 export interface DayOffData    { people: DayOffPerson[]; daysOff: DayOffRow[]; absences: AbsenceRow[]; attendance: AttendanceRow[] }
@@ -104,7 +104,8 @@ select d.chapafunc chapa, ${T('m.dtdigit')} dia,
        max(case when m.tipodigit = 'P' and m.codocorr = 40 then 1 else 0 end) previsto,
        max(case when m.tipodigit = 'F' then 1 else 0 end) lancado,
        max(case when m.tipodigit = 'F' and m.codocorr in (2, 33, 40) then 1 else 0 end) trabalhou,
-       max(case when m.tipodigit = 'F' and m.codocorr = 28 and m.geradordigit <> 'IE' then 1 else 0 end) folgou
+       max(case when m.tipodigit = 'F' and m.codocorr = 28 and m.geradordigit <> 'IE' then 1 else 0 end) folgou,
+       max(case when m.tipodigit = 'F' and m.codocorr in (7, 21, 62) then 1 else 0 end) atestado
 from globus45.frq_digitacaomovimento m
 join drivers d on d.codintfunc = m.codintfunc
 where m.dtdigit between ${D('ini')} and ${D('fim')} and m.statusdigit = 'N' and m.tipodigit in ('P', 'F')
@@ -135,13 +136,13 @@ export class GlobusDayOffSource {
       this.db.query<{ EMPRESA: number; CHAPA: string; NOME: string; ADMISSAO: string; TURNO: string | null; SEQUENCIA: number | null }>(PEOPLE_SQL(c), { day }),
       this.db.query<{ CHAPA: string; DIA: string; TIPO: DayOffKind }>(DAYS_SQL(c), range),
       this.db.query<{ CHAPA: string; TIPO: AbsenceRow['kind']; INI: string; FIM: string | null; PREV: string | null }>(ABSENCES_SQL(c), range),
-      this.db.query<{ CHAPA: string; DIA: string; PREVISTO: number; LANCADO: number; TRABALHOU: number; FOLGOU: number }>(ATTENDANCE_SQL(c), range),
+      this.db.query<{ CHAPA: string; DIA: string; PREVISTO: number; LANCADO: number; TRABALHOU: number; FOLGOU: number; ATESTADO: number }>(ATTENDANCE_SQL(c), range),
     ])
     return {
       people:     people.map(r => ({ code: codeOf(r.CHAPA), branchName: COMPANY_BRANCH[r.EMPRESA], fullName: r.NOME, shiftCode: r.TURNO, sequence: r.SEQUENCIA, hireDate: r.ADMISSAO })),
       daysOff:    daysOff.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, kind: r.TIPO })),
       absences:   absences.map(r => ({ code: codeOf(r.CHAPA), kind: r.TIPO, start: r.INI, end: r.FIM, expectedReturn: r.PREV })),
-      attendance: attendance.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, plannedWork: !!r.PREVISTO, recorded: !!r.LANCADO, worked: !!r.TRABALHOU, givenOff: !!r.FOLGOU })),
+      attendance: attendance.map(r => ({ code: codeOf(r.CHAPA), day: r.DIA, plannedWork: !!r.PREVISTO, recorded: !!r.LANCADO, worked: !!r.TRABALHOU, givenOff: !!r.FOLGOU, certificate: !!r.ATESTADO })),
     }
   }
 

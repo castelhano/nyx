@@ -25,13 +25,11 @@ export interface SuggestInput {
   services: ServiceRow[]
   weekStart: Day
   period: { from: Day; to: Day }
-  // by branch name
-  holidays: Map<string, Set<Day>>
 }
 
 interface Offer { person: PlanPerson; days: Map<Day, PlanPerson | null>; direct: boolean; note: string }
 
-const isOff = (p: PlanPerson, d: Day) => 'EFTD'.includes(p.codes[d] ?? '-')
+const isOff = (p: PlanPerson, d: Day) => 'EFHTXD'.includes(p.codes[d] ?? '-')
 // same shift, or a 3P on a 1P's work
 const canCover = (cover: PlanPerson, person: PlanPerson) =>
   !!cover.shiftCode && (cover.shiftCode === person.shiftCode || (cover.shiftCode === '3P' && person.shiftCode === '1P'))
@@ -42,12 +40,11 @@ export function suggestDaysOff(input: SuggestInput): Suggestions {
   return out
 }
 
-function suggestBranch(branchName: string, { people: all, services, weekStart, period, holidays }: SuggestInput, out: Suggestions) {
+function suggestBranch(branchName: string, { people: all, services, weekStart, period }: SuggestInput, out: Suggestions) {
   const people = all.filter(p => p.branchName === branchName)
   const week = daysOf(weekStart, addDays(weekStart, 6))
   const [mon, tue, wed, thu, fri, sat, sun] = week
   const inPeriod = (d: Day) => d >= period.from && d <= period.to
-  const holiday  = (d: Day) => !!holidays.get(branchName)?.has(d)
 
   const key = (code: string, d: Day) => `${code} ${d}`
   const work = new Map<string, ServiceRow[]>()
@@ -64,7 +61,7 @@ function suggestBranch(branchName: string, { people: all, services, weekStart, p
   const pool = new Map(week.filter(d => generated.has(d)).map(d =>
     [d, new Set(people.filter(p => !p.codes[d] && !work.has(key(p.code, d))))]))
   const initial = new Map([...pool].map(([d, set]) => [d, [...set]]))
-  const pending = new Map(people.map(p => [p, pendingOf(p, daysOf(period.from, period.to), holiday)]))
+  const pending = new Map(people.map(p => [p, pendingOf(p, daysOf(period.from, period.to))]))
   const owed = (p: PlanPerson) => pending.get(p)!
   const done = new Set<PlanPerson>()
   const adjustments: Adjustment[] = []
@@ -75,7 +72,7 @@ function suggestBranch(branchName: string, { people: all, services, weekStart, p
     { name: 'SEG+TER+QUA', days: [mon, tue, wed], fits: (p: PlanPerson) => isOff(p, addDays(mon, -1)) },
     { name: 'QUI+SEX', days: [fri, thu], fits: (p: PlanPerson) => isOff(p, sat) },
   ]
-    .map(b => ({ ...b, days: b.days.filter(d => inPeriod(d) && !holiday(d)) }))
+    .map(b => ({ ...b, days: b.days.filter(inPeriod) }))
     .filter(b => b.days.length && b.days.every(d => generated.has(d)))
 
   for (const b of blocks) {
@@ -87,10 +84,11 @@ function suggestBranch(branchName: string, { people: all, services, weekStart, p
       return offer?.days.size === b.days.length ? offer : null
     })
     give(p => b.fits(p) ? offerOf(p, b.days, Math.min(owed(p), b.days.length),
-      owed(p) < b.days.length ? `Só ${owed(p)} pendente(s), não completa ${b.name}` : `Sem sobra para ${b.name} inteiro`) : null)
+      b.days.some(d => isOff(p, d)) ? `Já tem folga em ${b.name}`
+      : owed(p) < b.days.length ? `Só ${owed(p)} pendente(s), não completa ${b.name}` : `Sem sobra para ${b.name} inteiro`) : null)
   }
   for (const d of [sat, sun]) {
-    if (inPeriod(d) && !holiday(d) && generated.has(d)) give(p => offerOf(p, [d], 1, 'Folga avulsa no fim de semana'))
+    if (inPeriod(d) && generated.has(d)) give(p => offerOf(p, [d], 1, 'Folga avulsa no fim de semana'))
   }
 
   out.adjustments.push(...adjustments.sort((a, b) => a.day.localeCompare(b.day) || a.person.fullName.localeCompare(b.person.fullName)))
