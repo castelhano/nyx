@@ -14,6 +14,7 @@
 
 
 ## Alto
+[ ] Adicionar exportar planejamento (oso com detalhes + oferta e demanda, etc)
 [-] BUG no completar meta: cenario, mandei sugerir redução de 4 carros > desmarquei uma linha e mandei Completar Meta, adicionou 3 novas linhas com redução em todas elas chegando a 6 carros de redução (dois acima do devido..)
 [ ] Ao editar feriado, alt+g parece nao estar ativo para gravar (confirmar)
 [ ] Relatorio linha (horarios corridos)
