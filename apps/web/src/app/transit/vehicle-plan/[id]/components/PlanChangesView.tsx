@@ -1,32 +1,38 @@
 'use client'
 
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { isFleetGoal, isReduceGoal, type GoalKind, type GoalWindowChange } from '@nyx/schemas'
 import { apiFetch } from '@/lib/auth'
 import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { Icons } from '@/lib/icons'
 
 interface ChangeSide { trips: number; fleet: number | null; km: number | null; approvalRef: string | null }
 
+interface Generation {
+  createdAt: string
+  userName:  string
+  trips:     number | null
+  goal:      { kind: GoalKind; amount: number } | null
+  changes:   GoalWindowChange[]
+}
+
+interface LineChange {
+  lineId:     string
+  code:       string
+  name:       string
+  before:     ChangeSide | null
+  after:      ChangeSide | null
+  osoPending: boolean
+  notes:      string | null
+  generation: Generation | null
+}
+
 // VehiclePlanService.getPlanChanges
 interface PlanChangesResponse {
   previous: { id: string; description: string | null; validFrom: string | null; validTo: string | null } | null
-  lines: {
-    lineId:     string
-    code:       string
-    name:       string
-    before:     ChangeSide | null
-    after:      ChangeSide | null
-    osoPending: boolean
-    notes:      string | null
-    generation: {
-      createdAt: string
-      userName:  string
-      trips:     number | null
-      goal:      { kind: GoalKind; amount: number } | null
-      changes:   GoalWindowChange[]
-    } | null
-  }[]
+  lines:    LineChange[]
 }
 
 const fmtDay  = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/')
@@ -75,61 +81,8 @@ export function PlanChangesView({ planId, hasPendingChanges }: { planId: string;
         </p>
 
         {lines.length > 0 && (
-          <div className="bg-card border border-border rounded-xl overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs text-muted-foreground text-left">
-                  <th className="px-5 py-2.5 font-medium">Linha</th>
-                  <th className="px-3 py-2.5 font-medium">OSO</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Viagens</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Frota</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Km</th>
-                  <th className="px-3 py-2.5 font-medium">Meta</th>
-                  <th className="px-5 py-2.5 font-medium">Descrição da OSO</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map(l => (
-                  <tr key={l.lineId} className="border-b border-border/40 last:border-b-0 align-top">
-                    <td className="px-5 py-2.5">
-                      <span className="font-semibold">{l.code}</span>
-                      <span className="block text-xs text-muted-foreground">{l.name}</span>
-                      {!l.before && <span className="block text-xs text-muted-foreground">Incluída neste plano</span>}
-                      {!l.after  && <span className="block text-xs text-muted-foreground">Retirada neste plano</span>}
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      {l.before?.approvalRef !== l.after?.approvalRef && l.before && (
-                        <span className="text-muted-foreground">{l.before.approvalRef ?? '—'}{l.after && ' → '}</span>
-                      )}
-                      {l.after && (l.after.approvalRef ?? '—')}
-                      {l.osoPending && <span className="block text-xs text-amber-700 dark:text-amber-400">Nova OSO pendente</span>}
-                    </td>
-                    <BeforeAfter before={l.before?.trips} after={l.after?.trips} />
-                    <BeforeAfter before={l.before?.fleet} after={l.after?.fleet} />
-                    <BeforeAfter before={l.before?.km}    after={l.after?.km} />
-                    <td className="px-3 py-2.5 text-xs">
-                      {l.generation ? (
-                        <>
-                          <span className="block text-sm">{l.generation.goal ? fmtGoal(l.generation.goal) : 'Gerada sem meta'}</span>
-                          {l.generation.changes.map(c => (
-                            <span key={c.from} className="block tabular-nums">
-                              {fmtHour(c.from)}–{fmtHour(c.to)}: {c.fleetBefore} → {c.fleetAfter} carros
-                            </span>
-                          ))}
-                          <span className="block text-muted-foreground">
-                            {new Date(l.generation.createdAt).toLocaleDateString('pt-BR')} · {l.generation.userName}
-                          </span>
-                          {l.generation.trips != null && l.after && l.generation.trips !== l.after.trips && (
-                            <span className="block text-muted-foreground">Ajustada depois: gerou {l.generation.trips} viagens</span>
-                          )}
-                        </>
-                      ) : <span className="text-muted-foreground">—</span>}
-                    </td>
-                    <td className="px-5 py-2.5 whitespace-pre-line max-w-sm">{l.notes || <span className="text-muted-foreground">—</span>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid gap-3 grid-cols-1 lg:grid-cols-2 items-start">
+            {lines.map(l => <LineCard key={l.lineId} l={l} />)}
           </div>
         )}
       </div>
@@ -141,12 +94,116 @@ function Message({ children, className }: { children: string; className?: string
   return <div className={cn('flex-1 flex items-center justify-center p-10 text-sm text-muted-foreground', className)}>{children}</div>
 }
 
-function BeforeAfter({ before, after }: { before?: number | null; after?: number | null }) {
-  const [b, a] = [before, after].map(v => v == null ? '—' : fmtInt(v))
+function LineCard({ l }: { l: LineChange }) {
+  const { before, after } = l
+  const sameOso = before?.approvalRef === after?.approvalRef
   return (
-    <td className="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
-      {b !== a && <span className="text-muted-foreground">{b} → </span>}
-      <span className="font-medium">{a}</span>
-    </td>
+    <div className="bg-card border border-border rounded-xl px-5 py-4 space-y-3">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0">
+          <p className="truncate" title={l.name}>
+            <span className="font-semibold">{l.code}</span>
+            <span className="ml-2 text-sm text-muted-foreground">{l.name}</span>
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            OSO {before && !(after && sameOso) && <>{before.approvalRef ?? '—'}{after && ' → '}</>}
+            {after && <span className="font-medium text-foreground">{after.approvalRef ?? '—'}</span>}
+          </p>
+        </div>
+        <div className="ml-auto flex items-center gap-2 shrink-0">
+          {!before && <Badge label="Incluída" color="info" />}
+          {!after  && <Badge label="Retirada" />}
+          {l.osoPending && <Badge label="Nova OSO pendente" color="warning" />}
+          {l.generation && <GenerationInfo g={l.generation} trips={after?.trips ?? null} />}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-4">
+        <BeforeAfter label="Viagens" before={before?.trips} after={after?.trips} />
+        <BeforeAfter label="Frota"   before={before?.fleet} after={after?.fleet} />
+        <BeforeAfter label="Km"      before={before?.km}    after={after?.km} />
+      </div>
+
+      {l.notes && <p className="border-t border-border pt-3 text-sm whitespace-pre-line">{l.notes}</p>}
+    </div>
+  )
+}
+
+// How the line was generated (goal, changed bands, who and when), on click
+function GenerationInfo({ g, trips }: { g: Generation; trips: number | null }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onDown(e: MouseEvent) { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    // captured, so Esc closes only this and not the whole summary
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        aria-label="Como a linha foi gerada"
+        title="Como a linha foi gerada"
+        className={cn('block p-1 rounded hover:bg-accent hover:text-accent-foreground', open ? 'bg-accent text-accent-foreground' : 'text-muted-foreground')}
+      >
+        <Icons.Info className="w-4 h-4" />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full mt-1.5 z-20 w-72 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 space-y-3 text-xs">
+          <div>
+            <p className="text-muted-foreground">Meta</p>
+            <p className="mt-0.5 text-sm font-medium">{g.goal ? fmtGoal(g.goal) : 'Gerada sem meta'}</p>
+          </div>
+          {g.changes.length > 0 && (
+            <div>
+              <p className="text-muted-foreground">Carros por faixa</p>
+              <ul className="mt-1 space-y-1 tabular-nums">
+                {g.changes.map(c => (
+                  <li key={c.from} className="flex justify-between">
+                    <span>{fmtHour(c.from)}–{fmtHour(c.to)}</span>
+                    <span>{c.fleetBefore} → <span className="font-medium">{c.fleetAfter}</span></span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="border-t border-border pt-2.5 text-muted-foreground">
+            <p>{new Date(g.createdAt).toLocaleDateString('pt-BR')} · {g.userName}</p>
+            {g.trips != null && trips != null && g.trips !== trips && <p>Ajustada depois: gerou {g.trips} viagens</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// no good/bad color: a cut may be just what the plan is after
+function BeforeAfter({ label, before, after }: { label: string; before?: number | null; after?: number | null }) {
+  const [b, a] = [before, after].map(v => v == null ? '—' : fmtInt(v))
+  const delta  = before && after != null && b !== a ? Math.round((after / before - 1) * 100) : 0
+  return (
+    <div>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-0.5 text-sm tabular-nums">
+        {b !== a && <span className="text-muted-foreground">{b} → </span>}
+        <span className="font-semibold">{a}</span>
+        {delta !== 0 && <span className="ml-1.5 text-xs text-muted-foreground">{delta > 0 ? '+' : '−'}{Math.abs(delta)}%</span>}
+      </p>
+    </div>
   )
 }
