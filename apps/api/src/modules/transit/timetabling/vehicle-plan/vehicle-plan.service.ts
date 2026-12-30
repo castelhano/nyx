@@ -14,7 +14,7 @@ import type { VehicleBlockSummary } from '@nyx/schemas'
 import type { VehiclePlanLineSummary } from '@nyx/schemas'
 import type { CrewPlanSummary } from '@nyx/schemas'
 import type { VehiclePlanDiff } from '@nyx/schemas'
-import type { PreviewLineScoreDto, PlanActivationPreview } from '@nyx/schemas'
+import type { GoalWindowChange, PreviewLineScoreDto, PlanActivationPreview, VehiclePlanGoal } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
 import { controlledBlocks, isUncontrolled, uncontrolledBranchIds, uncontrolledOperators } from '../controlled-operators'
 import { buildAggregateFromPersisted, type BlockAggregate } from './scoring/block-aggregate'
@@ -28,10 +28,14 @@ import { findIntervalIdsAnchoredToTrips } from './block-interval.utils'
 import { findDeadrunIdsAnchoredToTrips } from './block-deadrun.utils'
 import { validateNewBundles } from './trip-bundle.utils'
 import { selectLineCopy } from './line-copy.utils'
+import { planLineChanges, type ChangePlan, type LineGeneration } from './plan-changes.utils'
 import { assertPlanDayTypes, pinnableDayTypeIds } from './plan-day-type.utils'
 import { CrewPlanService } from '../crew-plan/crew-plan.service'
 import { activationEffect, applyEffect, assertRetroactiveAllowed, dayOf, fmtDay, localToday, parseStartDate, toDbDate } from '../plan-validity'
 import { uncoveredRequirementWarnings } from '../../network/line-service-requirement/line-service-requirement.util'
+
+// Job.type of the schedule generators' log (logGeneration)
+const LINE_GENERATION_JOB = 'line-schedule-generation'
 
 // A trip patch touching any attribute kept in sync with the OSO's LineDeparture
 // (docs/proposal/plan_oso_attribute_sync_v1.md).
@@ -153,7 +157,7 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     userId:      string,
   ): Promise<{ id: string }> {
     const job = await this.jobService.createJob({
-      type:        'line-schedule-generation',
+      type:        LINE_GENERATION_JOB,
       domain:      'transit',
       resource:    'vehicle-plan',
       createdById: userId,
@@ -2010,6 +2014,74 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
       draft:  { planId, planStatus: plan.status, ...draft },
       active: activePlan && active ? { planId: activePlan.id, description: activePlan.description, validFrom: activePlan.validFrom, ...active } : null,
     }
+  }
+
+  // The lines this plan changed against the one it replaces: the plan in force while it's a draft,
+  // then the one in force right before it (by validity, so it keeps answering after activation).
+  // Inferred from the two plans; the generation log adds the goal behind each line, when there is one.
+  async getPlanChanges(planId: string) {
+    const plan = await this.prisma.vehiclePlan.findUnique({
+      where:  { id: planId },
+      select: { status: true, scopeId: true, dayTypeId: true, validFrom: true },
+    })
+    if (!plan) throw new NotFoundException('VehiclePlan not found')
+
+    const sameDayType = { id: { not: planId }, scopeId: plan.scopeId, dayTypeId: plan.dayTypeId }
+    const select      = { id: true, description: true, validFrom: true, validTo: true }
+    const previous = plan.status === 'DRAFT'
+      ? await this.prisma.vehiclePlan.findFirst({ where: { ...sameDayType, status: 'ACTIVE' }, select })
+      : plan.validFrom && await this.prisma.vehiclePlan.findFirst({
+          where:   { ...sameDayType, status: { not: 'DRAFT' }, validTo: { lt: plan.validFrom } },
+          orderBy: { validTo: 'desc' },
+          select,
+        })
+    if (!previous) return { previous: null, lines: [] }
+
+    const [current, before, generations] = await Promise.all([
+      this.changePlan(planId), this.changePlan(previous.id), this.lineGenerations(planId),
+    ])
+    return { previous, lines: planLineChanges(current, before, generations) }
+  }
+
+  private async changePlan(planId: string): Promise<ChangePlan> {
+    const [lines, trips] = await Promise.all([
+      this.prisma.vehiclePlanLine.findMany({
+        where:  { vehiclePlanId: planId },
+        select: {
+          lineId: true, isDrifted: true, summary: true,
+          line:         { select: { code: true, name: true } },
+          lineSchedule: { select: { id: true, approvalRef: true, status: true, notes: true } },
+        },
+      }),
+      this.prisma.transitTrip.findMany({
+        where:  { vehiclePlanId: planId, blockTrips: { some: {} } },
+        select: { routeId: true, departureMinutes: true, route: { select: { lineId: true } } },
+      }),
+    ])
+    return { lines, trips: trips.map(t => ({ lineId: t.route.lineId, routeId: t.routeId, departureMinutes: t.departureMinutes })) }
+  }
+
+  // the last generation of each line in this plan, by lineId
+  private async lineGenerations(planId: string): Promise<Map<string, LineGeneration>> {
+    const jobs = await this.prisma.job.findMany({
+      where:   { type: LINE_GENERATION_JOB, input: { path: ['planId'], equals: planId } },
+      orderBy: { createdAt: 'desc' },
+      select:  { createdAt: true, input: true, output: true, createdBy: { select: { name: true } } },
+    })
+    const latest = new Map<string, LineGeneration>()
+    for (const job of jobs) {
+      const { lineId } = job.input as { lineId: string }
+      if (latest.has(lineId)) continue
+      const output = job.output as { goal?: VehiclePlanGoal; changes?: GoalWindowChange[]; summary?: { totalTrips?: number } } | null
+      latest.set(lineId, {
+        createdAt: job.createdAt,
+        userName:  job.createdBy.name,
+        trips:     output?.summary?.totalTrips ?? null,
+        goal:      output?.goal ? { kind: output.goal.kind, amount: output.goal.amount } : null,
+        changes:   output?.changes ?? [],
+      })
+    }
+    return latest
   }
 
   // Side-by-side comparison of 2–3 plans of the same scope+dayType (the list's "Comparar"):

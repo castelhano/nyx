@@ -208,6 +208,13 @@ export class VehiclePlanController extends BaseController<VehiclePlan, CreateVeh
     return this.vehiclePlanService.getPlanComparison(id, branchId || undefined)
   }
 
+  // the lines this plan changed against the one it replaces
+  @Get(':id/changes')
+  async getPlanChanges(@Req() req: { user?: AuthUser }, @Param('id') id: string) {
+    await this.assertAbility(req.user, 'read')
+    return this.vehiclePlanService.getPlanChanges(id)
+  }
+
   @Get(':id/lines/:lineId/comparison')
   getLineComparison(@Param('id') id: string, @Param('lineId') lineId: string) {
     return this.vehiclePlanService.getLineComparison(id, lineId)

@@ -9,7 +9,8 @@ import type { VehiclePlanSummary } from '@nyx/schemas'
 import { apiFetch } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/lib/icons'
-import { useShortcutContext } from '@/lib/keywatch'
+import { useShortcut, useShortcutContext } from '@/lib/keywatch'
+import { PlanChangesView } from './PlanChangesView'
 import { Stat, pctChange, fmtDelta, fmtBand, PLAN_STATUS_LABEL, type Goodness, type PeakBands } from './LineSummaryView'
 
 interface Bucket {
@@ -134,10 +135,19 @@ interface Props {
   hasPendingChanges?: boolean
 }
 
+const TABS = [
+  { key: 'comparativo', label: 'Comparativo' },
+  { key: 'detalhes',    label: 'Detalhes' },
+] as const
+
 export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }: Props) {
   useShortcutContext('summary')
   // '' = every operator
   const [branchId, setBranchId] = useState('')
+  const [tab, setTab] = useState<(typeof TABS)[number]['key']>('comparativo')
+
+  useShortcut('alt+[', () => setTab('comparativo'), { context: 'summary', desc: 'Aba anterior' })
+  useShortcut('alt+]', () => setTab('detalhes'),    { context: 'summary', desc: 'Próxima aba' })
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose() }
@@ -191,7 +201,7 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
             {PLAN_STATUS_LABEL[draft.planStatus].toUpperCase()}
           </span>
         )}
-        {data && (data.branches.length > 1 || branchId) && (
+        {tab === 'comparativo' && data && (data.branches.length > 1 || branchId) && (
           <Select size="sm" aria-label="Empresa" value={branchId} onChange={e => setBranchId(e.target.value)} wrapperClassName="w-56">
             <option value="">Todas as empresas</option>
             {data.branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -206,7 +216,28 @@ export function PlanSummaryView({ planId, onClose, switcher, hasPendingChanges }
         </button>
       </div>
 
-      {error ? (
+      {/* tabs */}
+      <div className="flex items-center gap-1 px-6 border-b border-border shrink-0">
+        {TABS.map(t => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setTab(t.key)}
+            className={cn(
+              'flex items-center gap-2 px-3 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors',
+              tab === t.key
+                ? 'border-ring text-foreground'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'detalhes' ? (
+        <PlanChangesView planId={planId} hasPendingChanges={hasPendingChanges} />
+      ) : error ? (
         <div className="flex-1 flex items-center justify-center p-10 text-sm text-destructive">
           Erro ao carregar resumo do plano
         </div>
