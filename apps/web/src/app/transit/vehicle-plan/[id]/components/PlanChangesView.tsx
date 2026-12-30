@@ -200,7 +200,7 @@ function BeforeAfter({ label, before, after }: { label: string; before?: number 
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-0.5 text-sm tabular-nums">
-        {b !== a && <span className="text-muted-foreground">{b} → </span>}
+        <span className="text-muted-foreground">{b} → </span>
         <span className="font-semibold">{a}</span>
         {delta !== 0 && <span className="ml-1.5 text-xs text-muted-foreground">{delta > 0 ? '+' : '−'}{Math.abs(delta)}%</span>}
       </p>
