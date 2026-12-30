@@ -77,6 +77,15 @@ export function Section({ title, note, children }: { title: string; note?: strin
   )
 }
 
+export function Legend({ color, label, thin }: { color: string; label: string; thin?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <View style={{ width: 9, height: thin ? 2 : 7, backgroundColor: color }} />
+      <Text style={base.caption}>{label}</Text>
+    </View>
+  )
+}
+
 export interface Figure { label: string; value: string; detail?: string }
 
 export function Figures({ items }: { items: Figure[] }) {
@@ -104,7 +113,7 @@ export interface Column<T> {
   value:   (row: T) => string
 }
 
-export function Table<T>({ columns, rows }: { columns: Column<T>[]; rows: T[] }) {
+export function Table<T>({ columns, rows, dense }: { columns: Column<T>[]; rows: T[]; dense?: boolean }) {
   const cell = (c: Column<T>, i: number) =>
     ({ flex: c.flex, textAlign: c.align ?? 'left', paddingRight: i === columns.length - 1 ? 0 : 6 }) as const
   return (
@@ -113,7 +122,7 @@ export function Table<T>({ columns, rows }: { columns: Column<T>[]; rows: T[] })
         {columns.map((c, i) => <Text key={c.label} style={[s.headCell, cell(c, i)]}>{c.label}</Text>)}
       </View>
       {rows.map((row, r) => (
-        <View key={r} style={s.row} wrap={false}>
+        <View key={r} style={dense ? [s.row, { paddingVertical: 2.5 }] : s.row} wrap={false}>
           {columns.map((c, i) => <Text key={c.label} style={[c.mono || c.align === 'right' ? base.mono : {}, cell(c, i), { fontWeight: c.strong ? 600 : 400 }]}>{c.value(row)}</Text>)}
         </View>
       ))}

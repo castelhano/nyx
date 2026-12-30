@@ -58,7 +58,9 @@ export function buildDepartureTables(trips: ScheduledTrip[]): DepartureTables {
   }
 
   const directions = DIRECTIONS.flatMap((direction): DirectionDepartures[] => {
-    const way = trips.filter(t => t.direction === direction).sort((a, b) => a.departureMinutes - b.departureMinutes)
+    const way = trips.filter(t => t.direction === direction)
+      // leaving together, always in the same order
+      .sort((a, b) => a.departureMinutes - b.departureMinutes || a.routeName.localeCompare(b.routeName) || a.arrivalMinutes - b.arrivalMinutes)
     if (way.length === 0) return []
 
     const severalRoutes = new Set(way.map(t => t.routeId)).size > 1

@@ -28,6 +28,7 @@ export const colors = {
   danger:  '#b42318',
   dangerSurface:  '#fde8e6',
   // chart series
+  previous: '#c9ced6',
   supply:  '#a9c5e8',
   demand:  '#d9731a',
 }

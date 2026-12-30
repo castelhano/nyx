@@ -30,6 +30,8 @@ export interface LineFigures {
   approvalRef: string | null
   osoPending:  boolean
   fleet:       number
+  // the fleet by type, largest first
+  vehicles:    { type: string; fleet: number }[]
   km:          number
   oneWay:      boolean
   occupancy:   number | null
@@ -84,12 +86,13 @@ function mainRoute(trips: PlanTrip[]): PlanTrip {
   return trips.reduce((best, t) => (counts.get(key(t))! > counts.get(key(best))! ? t : best))
 }
 
+// null when neither the line nor its variants run in the plan
 export async function loadLineReport(
   prisma:        PrismaService,
-  loadHourly:    (lineId: string) => Promise<HourlySeries>,
+  loadHourly:    (vehiclePlanId: string, lineId: string) => Promise<HourlySeries>,
   vehiclePlanId: string,
   lineId:        string,
-): Promise<LineReportData> {
+): Promise<LineReportData | null> {
   const db = prisma as any
   const [plan, family] = await Promise.all([
     db.vehiclePlan.findUnique({
@@ -138,7 +141,7 @@ export async function loadLineReport(
     operator:         abbrOf.get(b.branchId) ?? b.branch?.name ?? 'Sem operadora',
     vehicleType:      b.vehicleType,
   })))
-  if (trips.length === 0) throw new NotFoundException('A linha não tem viagens neste plano')
+  if (trips.length === 0) return null
 
   const extensionOf = new Map<string, Partial<Record<BandDirection, number>>>(lines.map((l: any) => [l.id, l.metrics?.extensionKm ?? {}]))
   const tripKm      = (t: PlanTrip) => extensionOf.get(t.lineId)?.[t.direction] ?? 0
@@ -146,7 +149,7 @@ export async function loadLineReport(
 
   const running = family.filter(l => trips.some(t => t.lineId === l.id))
   const supplies = await Promise.all(running.map(async l =>
-    toSupplyFigures(await loadHourly(l.id), Math.min(...trips.filter(t => t.lineId === l.id).map(t => t.departureMinutes)))))
+    toSupplyFigures(await loadHourly(vehiclePlanId, l.id), Math.min(...trips.filter(t => t.lineId === l.id).map(t => t.departureMinutes)))))
   const figures = running.map((line, i): LineFigures => {
     const supply   = supplies[i]
     const own      = trips.filter(t => t.lineId === line.id)
@@ -158,6 +161,9 @@ export async function loadLineReport(
       approvalRef: planLine?.lineSchedule?.approvalRef ?? null,
       osoPending:  !planLine?.lineSchedule || planLine.isDrifted,
       fleet:       carsOf(own),
+      vehicles:    [...new Set(own.map(t => t.vehicleType))]
+        .map(type => ({ type: VEHICLE_TYPE_LABELS[type], fleet: carsOf(own.filter(t => t.vehicleType === type)) }))
+        .sort((a, b) => b.fleet - a.fleet || a.type.localeCompare(b.type)),
       km:          sum(own, tripKm),
       oneWay:      isOneWayService(own),
       occupancy:   supply.occupancy,

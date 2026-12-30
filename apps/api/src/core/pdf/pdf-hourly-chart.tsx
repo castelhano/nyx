@@ -1,7 +1,7 @@
 import { G, Line, Polyline, Rect, Svg, Text as SvgText, Circle } from '@react-pdf/renderer'
 import { colors } from './pdf-theme'
 
-// Bars against a line, one column per hour, with the figures of each hour under its column — the
+// Bars (one or more series side by side) against a line, one column per hour, with the figures of each hour under its column — the
 // printed page has no tooltip to read them from.
 
 export interface HourlyChartRow {
@@ -15,7 +15,7 @@ interface Props {
   // of the plot alone, the rows below add to it
   height: number
   hours:  string[]
-  bars:   number[]
+  bars:   { color: string; values: number[] }[]
   line:   number[]
   // top of the axis, shared by charts meant to be compared
   max:    number
@@ -42,7 +42,8 @@ export function HourlyChart({ width, height, hours, bars, line, max, rows }: Pro
   const column = (width - GUTTER) / hours.length
   const center = (i: number) => GUTTER + column * (i + 0.5)
   const y      = (v: number) => TOP + height * (1 - v / top)
-  const bar    = Math.min(column * 0.62, 26)
+  const group  = Math.min(column * (bars.length > 1 ? 0.76 : 0.62), 26)
+  const bar    = group / bars.length
   const rowY   = (r: number) => TOP + height + ROW_HEIGHT * (r + 1)
 
   return (
@@ -53,7 +54,9 @@ export function HourlyChart({ width, height, hours, bars, line, max, rows }: Pro
           <SvgText x={GUTTER - 6} y={y(t) + 2.5} textAnchor="end" fill={colors.muted} style={MONO}>{t.toLocaleString('pt-BR')}</SvgText>
         </G>
       ))}
-      {bars.map((v, i) => (v > 0 ? <Rect key={i} x={center(i) - bar / 2} y={y(v)} width={bar} height={y(0) - y(v)} fill={colors.supply} /> : null))}
+      {bars.map(({ color, values }, b) => values.map((v, i) => (v > 0
+        ? <Rect key={`${b}-${i}`} x={center(i) - group / 2 + bar * b} y={y(v)} width={bar} height={y(0) - y(v)} fill={color} />
+        : null)))}
       <Polyline points={line.map((v, i) => `${center(i)},${y(v)}`).join(' ')} fill="none" stroke={colors.demand} strokeWidth={1.75} />
       {line.map((v, i) => <Circle key={i} cx={center(i)} cy={y(v)} r={2.1} fill={colors.demand} />)}
       {hours.map((h, i) => (

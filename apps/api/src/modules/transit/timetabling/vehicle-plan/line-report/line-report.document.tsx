@@ -3,6 +3,7 @@ import { base } from '../../../../../core/pdf/pdf-theme'
 import { Figures, ReportHeader, ReportPage, Section, Table, Tag, type Column } from '../../../../../core/pdf/pdf-components'
 import { DIRECTION_LABEL, clock, date, number, range } from './line-report.format'
 import { SupplyPage } from './line-report.supply-page'
+import { ComparisonPage } from './line-report.comparison-page'
 import { TripsPage } from './line-report.trips-page'
 import type { BandDirection, OperationBand } from './line-bands'
 import type { DirectionFigures, LineFigures, LineReportData, OperatorFigures } from './line-report.data'
@@ -77,7 +78,14 @@ function LineSections({ line }: { line: LineFigures }) {
   )
 }
 
-export function LineReportDocument({ data, generatedAt }: { data: LineReportData; generatedAt: Date }) {
+interface LineReportProps {
+  data:        LineReportData
+  // the plan in force, for the optional comparison page
+  current:     LineReportData | null
+  generatedAt: Date
+}
+
+export function LineReportDocument({ data, current, generatedAt }: LineReportProps) {
   const trips    = data.operators.reduce((n, o) => n + o.trips, 0)
   const validity = data.validFrom && `Vigência: ${date(data.validFrom)}${data.validTo ? ` a ${date(data.validTo)}` : ''}`
   const variants = data.lines.slice(1).map(l => l.code)
@@ -110,6 +118,8 @@ export function LineReportDocument({ data, generatedAt }: { data: LineReportData
       {data.lines.map(line => <SupplyPage key={line.code} line={line} subtitle={data.dayType} footer={footer} />)}
 
       <TripsPage lines={data.lines} title={data.title} subtitle={data.dayType} footer={footer} />
+
+      {current && <ComparisonPage current={current} proposed={data} footer={footer} />}
     </Document>
   )
 }

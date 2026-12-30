@@ -12,14 +12,15 @@ import { LineReportService } from '../src/modules/transit/timetabling/vehicle-pl
 
 // Writes the line report's PDF to disk so it can be inspected, same spirit as
 // oso-render-debug.ts. Usage:
-//   pnpm line-report:render <outDir> <vehiclePlanId> <lineCode...>
+//   pnpm line-report:render <outDir> <vehiclePlanId> <lineCode...> [--compare]
 
 const prisma = new PrismaService()
 
 async function main() {
-  const [outDir, planId, ...codes] = process.argv.slice(2)
+  const [outDir, planId, ...codes] = process.argv.slice(2).filter(a => a !== '--compare')
+  const compare = process.argv.includes('--compare')
   if (codes.length === 0) {
-    console.error('usage: pnpm line-report:render <outDir> <vehiclePlanId> <lineCode...>')
+    console.error('usage: pnpm line-report:render <outDir> <vehiclePlanId> <lineCode...> [--compare]')
     process.exit(1)
   }
   const crewConfig = new TransitCrewConfigService(prisma)
@@ -30,7 +31,7 @@ async function main() {
   for (const code of codes) {
     const line = await prisma.transitLine.findUniqueOrThrow({ where: { code }, select: { id: true } })
     const path = join(outDir, `plano-${code}.pdf`)
-    await writeFile(path, await service.render(planId, line.id))
+    await writeFile(path, await service.render(planId, line.id, { compare }))
     console.log(`wrote ${path}`)
   }
 }

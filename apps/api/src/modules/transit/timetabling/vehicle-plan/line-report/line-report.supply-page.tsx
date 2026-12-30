@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from '@react-pdf/renderer'
 import { base, colors } from '../../../../../core/pdf/pdf-theme'
-import { Figures, ReportHeader, ReportPage } from '../../../../../core/pdf/pdf-components'
+import { Figures, Legend, ReportHeader, ReportPage } from '../../../../../core/pdf/pdf-components'
 import { HourlyChart, type HourlyChartRow } from '../../../../../core/pdf/pdf-hourly-chart'
 import { DIRECTION_LABEL, number } from './line-report.format'
 import type { LineFigures } from './line-report.data'
@@ -14,7 +14,6 @@ const s = StyleSheet.create({
   chart:  { marginBottom: 9 },
   head:   { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
   name:   { fontSize: 10, fontWeight: 600 },
-  legend: { flexDirection: 'row', alignItems: 'center', gap: 4 },
 })
 
 const FULL     = { color: colors.danger, background: colors.dangerSurface }
@@ -25,15 +24,6 @@ function occupancyCell({ demand, supply }: HourFigures): HourlyChartRow['cells']
   if (supply === 0) return demand > 0 ? { text: 's/ oferta', tint: FULL } : { text: '–' }
   const share = demand / supply
   return { text: `${number(share * 100)}%`, ...(share > 1 ? { tint: FULL } : share > 0.9 ? { tint: CROWDED } : {}) }
-}
-
-function Legend({ color, label, thin }: { color: string; label: string; thin?: boolean }) {
-  return (
-    <View style={s.legend}>
-      <View style={{ width: 9, height: thin ? 2 : 7, backgroundColor: color }} />
-      <Text style={base.caption}>{label}</Text>
-    </View>
-  )
 }
 
 export function SupplyPage({ line, subtitle, footer }: { line: LineFigures; subtitle: string; footer: string }) {
@@ -73,7 +63,7 @@ export function SupplyPage({ line, subtitle, footer }: { line: LineFigures; subt
             width={CHART_WIDTH}
             height={directions.length > 1 ? CHART_HEIGHT.several : CHART_HEIGHT.one}
             hours={hours.map(h => `${String(h.hour).padStart(2, '0')}h`)}
-            bars={hours.map(h => h.supply)}
+            bars={[{ color: colors.supply, values: hours.map(h => h.supply) }]}
             line={kpis ? hours.map(h => h.demand) : []}
             max={max}
             rows={[
