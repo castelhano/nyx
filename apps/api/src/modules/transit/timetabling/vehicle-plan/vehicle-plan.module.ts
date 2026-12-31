@@ -7,6 +7,8 @@ import { VehiclePlanImportController } from './vehicle-plan-import.controller'
 import { VehiclePlanImportService } from './vehicle-plan-import.service'
 import { VehiclePlanExportController } from './vehicle-plan-export.controller'
 import { VehiclePlanExportService } from './vehicle-plan-export.service'
+import { LineReportController } from './line-report/line-report.controller'
+import { LineReportService } from './line-report/line-report.service'
 import { PlanExportController } from './plan-export/plan-export.controller'
 import { PlanExportService } from './plan-export/plan-export.service'
 import { VehiclePlanGoalController } from './goal/vehicle-plan-goal.controller'
@@ -22,8 +24,8 @@ import { CrewPlanModule } from '../crew-plan/crew-plan.module'
 
 @Module({
   imports:     [TransitSettingsModule, JobModule, CaslModule, CrewPlanModule],
-  controllers: [VehiclePlanController, VehicleBlockController, VehiclePlanImportController, VehiclePlanExportController, PlanExportController, VehiclePlanGoalController, VehiclePlanAdherenceController],
-  providers:   [VehiclePlanService, VehicleBlockService, VehiclePlanImportService, VehiclePlanExportService, PlanExportService, VehiclePlanGoalService, VehiclePlanGoalJobsService, GoalContextLoader, VehiclePlanAdherenceService],
+  controllers: [VehiclePlanController, VehicleBlockController, VehiclePlanImportController, VehiclePlanExportController, LineReportController, PlanExportController, VehiclePlanGoalController, VehiclePlanAdherenceController],
+  providers:   [VehiclePlanService, VehicleBlockService, VehiclePlanImportService, VehiclePlanExportService, LineReportService, PlanExportService, VehiclePlanGoalService, VehiclePlanGoalJobsService, GoalContextLoader, VehiclePlanAdherenceService],
   exports:     [VehiclePlanService],
 })
 export class VehiclePlanModule {}

@@ -36,7 +36,7 @@ describe('toSupplyFigures', () => {
       demandFrom:  null,
       kpis:        { totalDailyDemand: 170, totalDailySupply: 320, avgCapacity: 80, renewalIndex: 0 },
     } as unknown as HourlySeries, 300)
-    expect(figures).toMatchObject({ fullHours: 1, uncoveredHours: 1, occupancy: 170 / 320 })
+    expect(figures).toMatchObject({ fullHours: 1, occupancy: 170 / 320 })
     expect(figures.directions.map(d => d.hours.map(h => h.hour))).toEqual([[5, 6, 7], [5, 6, 7]])
   })
 })

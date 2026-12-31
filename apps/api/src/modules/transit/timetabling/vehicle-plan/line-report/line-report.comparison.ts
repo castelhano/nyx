@@ -49,7 +49,7 @@ function indicatorsOf(current: LineFigures | null, proposed: LineFigures | null)
     row('Km/dia',                'count',   l => l.km),
     row('Oferta (lugares/dia)',  'count',   seatsOf),
     row('Ocupação média',        'share',   l => l.occupancy),
-    row('Maior intervalo (min)', 'minutes', longestInterval),
+    row('Maior espera (min)', 'minutes', longestInterval),
     row('Primeira partida',      'clock',   l => Math.min(...l.directions.map(d => d.first))),
     row('Última partida',        'clock',   l => Math.max(...l.directions.map(d => d.last))),
   ]

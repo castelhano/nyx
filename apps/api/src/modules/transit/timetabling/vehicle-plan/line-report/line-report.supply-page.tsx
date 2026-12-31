@@ -27,11 +27,12 @@ function occupancyCell({ demand, supply }: HourFigures): HourlyChartRow['cells']
 }
 
 export function SupplyPage({ line, subtitle, footer }: { line: LineFigures; subtitle: string; footer: string }) {
-  const { kpis, occupancy, fullHours, uncoveredHours, directions, avgCapacity, renewalIndex, demandFrom } = line.supply
+  const { kpis, occupancy, fullHours, directions, avgCapacity, renewalIndex, demandFrom } = line.supply
+  const renewal = number(renewalIndex, Number.isInteger(renewalIndex) ? 0 : 1)
   const max    = Math.max(...directions.flatMap(d => d.hours.flatMap(h => [h.demand, h.supply])))
   const cells  = (hours: HourFigures[], value: (h: HourFigures) => number) => hours.map(h => ({ text: number(value(h)) }))
   const source = [
-    `Oferta: capacidade média de ${avgCapacity} lugares por viagem${renewalIndex > 0 ? `, mais ${number(renewalIndex)}% de renovação` : ''}`,
+    `Oferta: capacidade média de ${avgCapacity} lugares por viagem${renewalIndex > 0 ? `, mais ${renewal}% de renovação` : ''}`,
     ...(demandFrom ? [`demanda de ${demandFrom}`] : []),
     'passageiros por hora de saída',
   ].join('  •  ')
@@ -48,7 +49,7 @@ export function SupplyPage({ line, subtitle, footer }: { line: LineFigures; subt
           { label: 'Oferta',              value: number(kpis.totalDailySupply), detail: 'lugares/dia' },
           { label: 'Ocupação média',      value: occupancy === null ? '–' : `${number(occupancy * 100)}%`, detail: 'demanda / oferta' },
           { label: 'Horas acima de 100%', value: number(fullHours), detail: 'em algum sentido' },
-          { label: 'Horas sem viagem',    value: number(uncoveredHours), detail: 'com demanda, em algum sentido' },
+          { label: 'Índice de renovação', value: `${renewal}%`, detail: 'acréscimo aplicado à oferta' },
         ]} />
       ) : <Text style={{ color: colors.muted, marginBottom: 12 }}>Sem demanda registrada para este tipo de dia.</Text>}
 

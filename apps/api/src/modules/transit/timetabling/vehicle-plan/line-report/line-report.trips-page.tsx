@@ -30,7 +30,7 @@ function DepartureColumn({ rows, dense }: { rows: Departure[]; dense: boolean })
     <View style={{ flex: 1 }}>
       <View style={s.headRow}>
         <Text style={[base.caption, { flex: 1.1 }]}>Partida</Text>
-        <Text style={[base.caption, s.figure]}>Interv.</Text>
+        <Text style={[base.caption, s.figure]}>Freq.</Text>
         <Text style={[base.caption, s.figure]}>Perc.</Text>
         <Text style={[base.caption, { flex: 0.8 }]} />
       </View>
@@ -50,7 +50,7 @@ function directionNote({ origin, departures, minInterval, maxInterval }: Directi
   return [
     ...(origin ? [`de ${origin}`] : []),
     `${departures.length} ${departures.length === 1 ? 'partida' : 'partidas'}`,
-    ...(minInterval === null || maxInterval === null ? [] : [`intervalo de ${range(minInterval, maxInterval, String, ' a ')} min`]),
+    ...(minInterval === null || maxInterval === null ? [] : [`frequência de ${range(minInterval, maxInterval, String, ' a ')} min`]),
   ].join('  •  ')
 }
 
@@ -98,7 +98,7 @@ export function TripsPage({ lines, title, subtitle, footer }: { lines: LineFigur
       </ReportHeader>
       {lines.map(line => <LineDepartures key={line.code} line={line} titled={lines.length > 1} dense={dense} />)}
       <Text style={base.caption}>
-        Interv.: minutos desde a partida anterior{severalOrigins ? ' do mesmo ponto' : ''}  •  Perc.: duração da viagem em minutos
+        Freq.: minutos desde a partida anterior{severalOrigins ? ' do mesmo ponto' : ''}  •  Perc.: duração da viagem em minutos
       </Text>
     </ReportPage>
   )

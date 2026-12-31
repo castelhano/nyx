@@ -67,7 +67,7 @@ const bandColumns: Column<OperationBand>[] = [
   { label: 'Frota',   flex: 1, align: 'right', value: b => number(b.fleet) },
   { label: 'Viagens', flex: 1.2, align: 'right', value: b => number(b.outbound + b.inbound + b.circular) },
   { label: 'Ciclo',   flex: 1, align: 'right', value: b => (b.cycleMinutes === null ? '–' : String(b.cycleMinutes)) },
-  { label: 'Interv.', flex: 1.2, align: 'right', value: b => (b.intervalMinutes === null ? '–' : String(b.intervalMinutes)) },
+  { label: 'Freq.',   flex: 1.2, align: 'right', value: b => (b.intervalMinutes === null ? '–' : String(b.intervalMinutes)) },
 ]
 
 function Bands({ title, line }: { title: string; line: LineFigures | null }) {
@@ -129,7 +129,7 @@ function LineSection({ line, titled }: { line: LineComparison; titled: boolean }
         <Table dense columns={indicatorColumns} rows={indicatorRows(line)} />
       </View>
       <View style={s.block} wrap={false}>
-        <SectionTitle title="Patamares de operação" note="ciclo e intervalo em minutos" />
+        <SectionTitle title="Patamares de operação" note="ciclo e frequência em minutos" />
         <View style={s.halves}>
           <Bands title="Atual" line={line.current} />
           <Bands title="Proposto" line={line.proposed} />

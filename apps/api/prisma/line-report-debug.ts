@@ -31,7 +31,8 @@ async function main() {
   for (const code of codes) {
     const line = await prisma.transitLine.findUniqueOrThrow({ where: { code }, select: { id: true } })
     const path = join(outDir, `plano-${code}.pdf`)
-    await writeFile(path, await service.render(planId, line.id, { compare }))
+    const { file } = await service.render(planId, line.id, { compare })
+    await writeFile(path, file)
     console.log(`wrote ${path}`)
   }
 }

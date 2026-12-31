@@ -17,9 +17,8 @@ export interface SupplyFigures {
   kpis:          HourlySeries['kpis'] | null
   // demand over supply; null without either
   occupancy:     number | null
-  // hours, in some direction, with more demand than places, and with demand but no trip
+  // hours, in some direction, with more demand than places
   fullHours:     number
-  uncoveredHours: number
   avgCapacity:   number
   renewalIndex:  number
   demandFrom:    string | null
@@ -42,7 +41,6 @@ export function toSupplyFigures(series: HourlySeries, firstDeparture: number): S
   return {
     occupancy:      demand > 0 && supply > 0 ? demand / supply : null,
     fullHours:      hoursWhere(h => h.supply > 0 && h.demand > h.supply),
-    uncoveredHours: hoursWhere(h => h.supply === 0 && h.demand > 0),
     kpis:         series.kpis.totalDailyDemand > 0 ? series.kpis : null,
     avgCapacity:  series.kpis.avgCapacity,
     renewalIndex: series.kpis.renewalIndex,

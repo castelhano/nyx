@@ -10,6 +10,7 @@ import { apiFetch } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { Icons } from '@/lib/icons'
 import { Select } from '@/components/ui/select'
+import { LineReportButton } from './LineReportButton'
 import { Badge } from '@/components/ui/badge'
 import { useShortcut, useShortcutContext } from '@/lib/keywatch'
 import type { VehiclePlanGanttData } from '../views/vehicles.view'
@@ -564,10 +565,16 @@ export function LineSummaryView({ planId, lineIds, lines, onClose, switcher, mer
               {PLAN_STATUS_LABEL[data.draft.planStatus].toUpperCase()}
             </span>
           )}
+          <LineReportButton
+            planId={planId}
+            lineId={activeLineId}
+            canCompare={data?.draft.planStatus === 'DRAFT' && data.active !== null}
+            hasPendingChanges={hasPendingChanges}
+          />
           <button
             onClick={onClose}
             title="Voltar ao Gantt"
-            className="ml-auto p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
+            className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-accent-foreground"
           >
             <Icons.X className="w-4 h-4" />
           </button>

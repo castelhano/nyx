@@ -49,7 +49,7 @@ function bandColumns(bands: OperationBand[]): Column<OperationBand>[] {
     ...count('Voltas', b => b.inbound),
     ...count('Viagens', b => b.circular),
     { label: 'Ciclo (min)',     flex: 1.2, align: 'right', value: b => minutes(b.cycleMinutes) },
-    { label: 'Intervalo (min)', flex: 1.2, align: 'right', value: b => minutes(b.intervalMinutes) },
+    { label: 'Frequência (min)', flex: 1.2, align: 'right', value: b => minutes(b.intervalMinutes) },
   ]
 }
 
@@ -65,7 +65,7 @@ function lineNote(line: LineFigures): string {
 function LineSections({ line }: { line: LineFigures }) {
   const cycleNote = line.oneWay
     ? 'ciclo = viagem + retorno sem passageiros; faixa por saídas de cada sentido'
-    : 'ciclo completo; faixa e intervalo pelas saídas de um sentido'
+    : 'ciclo completo; faixa e frequência pelas saídas de um sentido'
   return (
     <>
       <Section title={`${line.code}  ${line.name}`} note={lineNote(line)}>

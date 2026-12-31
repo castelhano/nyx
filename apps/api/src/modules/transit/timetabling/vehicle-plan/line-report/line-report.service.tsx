@@ -13,13 +13,18 @@ export class LineReportService {
   ) {}
 
   // `compare` adds the page against the plan in force — left out when there is none to compare with
-  async render(vehiclePlanId: string, lineId: string, { compare = false } = {}): Promise<Buffer> {
+  async render(vehiclePlanId: string, lineId: string, { compare = false } = {}): Promise<{ file: Buffer; filename: string }> {
     const [data, current] = await Promise.all([
       this.load(vehiclePlanId, lineId),
       compare ? this.loadCurrent(vehiclePlanId, lineId) : null,
     ])
     if (!data) throw new NotFoundException('A linha não tem viagens neste plano')
-    return renderToBuffer(<LineReportDocument data={data} current={current} generatedAt={new Date()} />)
+    // plano-309-sabado.pdf: plain characters only, it goes in a header
+    const name = `plano-${data.lines[0].code}-${data.dayType}`.normalize('NFD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').toLowerCase()
+    return {
+      file:     await renderToBuffer(<LineReportDocument data={data} current={current} generatedAt={new Date()} />),
+      filename: `${name}.pdf`,
+    }
   }
 
   private load(vehiclePlanId: string, lineId: string) {

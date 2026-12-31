@@ -9,7 +9,7 @@ function line(code: string, departures: number[], hours: number[], over: Partial
     directions: [{ direction: 'OUTBOUND', origin: 'A', destination: 'B', extensionKm: 10, trips: departures.length, first: departures[0], last: departures.at(-1)!, minMinutes: 50, maxMinutes: 50, km: 0 }],
     bands: [],
     supply: {
-      kpis: null, occupancy: null, fullHours: 0, uncoveredHours: 0, avgCapacity: 80, renewalIndex: 0, demandFrom: null,
+      kpis: null, occupancy: null, fullHours: 0, avgCapacity: 80, renewalIndex: 0, demandFrom: null,
       directions: [{ direction: 'OUTBOUND', hours: hours.map(hour => ({ hour, demand: 30, supply: 80 })) }],
     },
     departures: buildDepartureTables(departures.map(d => ({
@@ -25,7 +25,7 @@ describe('compareLines', () => {
     const [c] = compareLines(plan(line('309', [300, 330, 360], [5, 6])), plan(line('309', [315, 375], [5, 6], { fleet: 1 })))
     const by = Object.fromEntries(c.indicators.map(i => [i.label, [i.current, i.proposed]]))
     expect(c.unchanged).toBe(false)
-    expect(by).toMatchObject({ Frota: [2, 1], 'Viagens/dia': [3, 2], 'Maior intervalo (min)': [30, 60], 'Primeira partida': [300, 315], 'Última partida': [360, 375] })
+    expect(by).toMatchObject({ Frota: [2, 1], 'Viagens/dia': [3, 2], 'Maior espera (min)': [30, 60], 'Primeira partida': [300, 315], 'Última partida': [360, 375] })
   })
 
   it('tells the lines that stay the same, are new or stop running', () => {
