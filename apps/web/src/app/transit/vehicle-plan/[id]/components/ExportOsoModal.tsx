@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/auth'
 import { extractError } from '@/lib/utils'
 import { useToast } from '@/lib/toast-context'
 import { useShortcutContext } from '@/lib/keywatch'
+import { LinePicker } from '../../components/LinePicker'
 import { cn } from '@/lib/utils'
 
 interface OsoLine {
@@ -22,12 +23,6 @@ interface OsoLine {
   approvalRef: string | null
 }
 
-interface LineGroup {
-  id:      string
-  name:    string
-  lineIds: string[]
-}
-
 interface Props {
   planId:  string
   dayType: { name: string; color: string | null } | null
@@ -40,7 +35,6 @@ export function ExportOsoModal({ planId, dayType, onClose }: Props) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [format, setFormat] = useState<'xlsx' | 'pdf'>('pdf')
   const [exporting, setExporting] = useState(false)
-  const [search, setSearch] = useState('')
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -58,43 +52,6 @@ export function ExportOsoModal({ planId, dayType, onClose }: Props) {
       return res.json()
     },
   })
-
-  const { data: groups = [] } = useQuery<LineGroup[]>({
-    queryKey: ['transit', 'line-group', 'all'],
-    queryFn:  async () => {
-      const res = await apiFetch('/transit/line-group?pageSize=999')
-      if (!res.ok) return []
-      const json = await res.json()
-      return json.data ?? json
-    },
-  })
-
-  // ';' splits the search into several terms ("206;a15") — a line is visible
-  // when its code or name matches any of them
-  const terms        = search.toLowerCase().split(';').map(t => t.trim()).filter(Boolean)
-  const visibleLines = terms.length
-    ? lines.filter(l => terms.some(t => l.code.toLowerCase().includes(t) || l.name.toLowerCase().includes(t)))
-    : lines
-
-  // Enter adds every visible exportable line to the selection
-  function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== 'Enter') return
-    setSelected(prev => new Set([...prev, ...visibleLines.filter(l => l.hasTrips).map(l => l.id)]))
-  }
-
-  function toggle(id: string) {
-    setSelected(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  function applyGroup(lineIds: string[]) {
-    const exportable = new Set(lines.filter(l => l.hasTrips).map(l => l.id))
-    setSelected(new Set(lineIds.filter(id => exportable.has(id))))
-  }
 
   const specialLineIds = lines.filter(l => l.isSpecial && l.hasTrips).map(l => l.id)
   const specialDot     = (className?: string) => (
@@ -142,76 +99,20 @@ export function ExportOsoModal({ planId, dayType, onClose }: Props) {
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
-          <input
-            type="text"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            placeholder="Buscar linha… (ex: 206;a15)"
-            autoFocus
-            className="w-full text-sm rounded-sm border border-input bg-input-bg px-2 py-1 focus:outline-none focus:ring-1 focus:ring-ring"
+          <LinePicker
+            lines={lines.map(l => ({
+              id: l.id, code: l.code, name: l.name, disabled: !l.hasTrips,
+              title: !l.hasTrips ? `${l.name} — sem viagens neste plano` : l.isSpecial ? `${l.name} — OSO de ${dayType?.name}` : l.name,
+              badge: l.isSpecial && l.hasTrips && specialDot('absolute top-1 right-1'),
+            }))}
+            isLoading={isLoading}
+            selected={selected}
+            onChange={setSelected}
+            shortcuts={specialLineIds.length > 0 ? [{
+              id: 'special', name: `${dayType?.name} (${specialLineIds.length})`, title: `Linhas com OSO de ${dayType?.name}`,
+              icon: specialDot(), lineIds: specialLineIds,
+            }] : []}
           />
-
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <div className="flex items-center gap-1">
-              Selecionar:
-              <button onClick={() => setSelected(new Set(visibleLines.filter(l => l.hasTrips).map(l => l.id)))} className="hover:text-foreground underline">
-                Todos
-              </button>
-              <span>·</span>
-              <button onClick={() => setSelected(new Set())} className="hover:text-foreground underline">
-                Nenhum
-              </button>
-            </div>
-            <span>{selected.size} selecionada{selected.size === 1 ? '' : 's'}</span>
-          </div>
-
-          {(groups.length > 0 || specialLineIds.length > 0) && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {specialLineIds.length > 0 && (
-                <button onClick={() => applyGroup(specialLineIds)} title={`Linhas com OSO de ${dayType?.name}`} className="inline-flex items-center gap-1.5 text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground">
-                  {specialDot()}
-                  {dayType?.name} ({specialLineIds.length})
-                </button>
-              )}
-              {groups.map(g => (
-                <button key={g.id} onClick={() => applyGroup(g.lineIds)} className="text-xs rounded-full border border-border px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground">
-                  {g.name}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {isLoading ? (
-            <div className="text-sm text-muted-foreground py-6 text-center">Carregando…</div>
-          ) : visibleLines.length === 0 ? (
-            <div className="text-sm text-muted-foreground py-6 text-center">Nenhuma linha encontrada</div>
-          ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-2">
-              {visibleLines.map(l => {
-                const isSelected = selected.has(l.id)
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    disabled={!l.hasTrips}
-                    onClick={() => toggle(l.id)}
-                    title={!l.hasTrips ? `${l.name} — sem viagens neste plano` : l.isSpecial ? `${l.name} — OSO de ${dayType?.name}` : l.name}
-                    className={cn(
-                      'relative px-2 py-1 rounded-sm border text-sm text-center truncate transition-colors cursor-pointer',
-                      isSelected
-                        ? 'bg-accent text-accent-foreground border-accent'
-                        : 'bg-background text-muted-foreground hover:bg-muted',
-                      !l.hasTrips && 'opacity-40 cursor-not-allowed hover:bg-background',
-                    )}
-                  >
-                    {l.code}
-                    {l.isSpecial && l.hasTrips && specialDot('absolute top-1 right-1')}
-                  </button>
-                )
-              })}
-            </div>
-          )}
         </div>
 
         <div className="flex items-center justify-between gap-2 px-6 py-4 border-t border-border">

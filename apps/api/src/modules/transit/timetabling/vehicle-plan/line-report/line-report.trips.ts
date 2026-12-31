@@ -48,7 +48,7 @@ const DIRECTIONS: BandDirection[] = ['OUTBOUND', 'INBOUND', 'CIRCULAR']
 const STOP_PATTERN_NOTE = { LIMITED: 'Semiexpressa', EXPRESS: 'Expressa' } as const
 
 // A … Z, AA, AB …
-const noteKey = (i: number): string => (i < 26 ? '' : noteKey(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26))
+export const noteKey = (i: number): string => (i < 26 ? '' : noteKey(Math.floor(i / 26) - 1)) + String.fromCharCode(65 + (i % 26))
 
 export function buildDepartureTables(trips: ScheduledTrip[]): DepartureTables {
   const keyOf = new Map<string, string>()

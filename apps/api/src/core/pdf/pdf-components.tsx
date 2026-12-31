@@ -25,16 +25,18 @@ const s = StyleSheet.create({
 interface ReportPageProps {
   orientation?: 'portrait' | 'landscape'
   footer:       string
+  // pages handed out one by one
+  unnumbered?:  boolean
   children:     ReactNode
 }
 
-export function ReportPage({ orientation = 'portrait', footer, children }: ReportPageProps) {
+export function ReportPage({ orientation = 'portrait', footer, unnumbered, children }: ReportPageProps) {
   return (
     <Page size="A4" orientation={orientation} style={base.page}>
       {children}
       <View fixed style={s.footer}>
         <Text style={base.caption}>{footer}</Text>
-        <Text style={base.caption} render={({ pageNumber, totalPages }) => `${pageNumber} de ${totalPages}`} />
+        {!unnumbered && <Text style={base.caption} render={({ pageNumber, totalPages }) => `${pageNumber} de ${totalPages}`} />}
       </View>
     </Page>
   )

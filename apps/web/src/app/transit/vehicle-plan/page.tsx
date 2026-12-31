@@ -18,6 +18,7 @@ import { useToast } from '@/lib/toast-context'
 import { Button } from '@/components/ui/button'
 import { PlanCompareModal } from './components/PlanCompareModal'
 import { GtfsExportModal } from './components/GtfsExportModal'
+import { PassengerTimetableModal } from './components/PassengerTimetableModal'
 
 type Row = Record<string, unknown>
 
@@ -39,6 +40,7 @@ export default function VehiclePlanListPage() {
   const [selected,    setSelected]    = useState<Row[]>([])
   const [compareOpen, setCompareOpen] = useState(false)
   const [gtfsOpen,    setGtfsOpen]    = useState(false)
+  const [timetableOpen, setTimetableOpen] = useState(false)
   const selection = useMemo(() => ({
     max:       3,
     selected,
@@ -68,11 +70,12 @@ export default function VehiclePlanListPage() {
     ...(meta?.permissions?.create !== false
       ? [{ label: 'Novo', icon: Icons.Plus, onClick: () => router.push('/transit/vehicle-plan/new'), primary: true }]
       : []),
-    ...(meta?.permissions?.create !== false
-      ? [{ label: 'Importar', icon: Icons.Upload, onClick: () => { setImportPlanId(null); setImportOpen(true) }, variant: 'ghost' as const }]
-      : []),
     { label: 'GTFS', icon: Icons.Package, onClick: () => setGtfsOpen(true), variant: 'ghost' as const },
     ...(meta?.allowCsv ? [{ label: 'CSV', icon: Icons.Download, onClick: handleDownloadCsv, variant: 'ghost' as const }] : []),
+    { label: 'Horários Corridos', icon: Icons.Clock, onClick: () => setTimetableOpen(true), overflow: true },
+    ...(meta?.permissions?.create !== false
+      ? [{ label: 'Importar', icon: Icons.Upload, onClick: () => { setImportPlanId(null); setImportOpen(true) }, overflow: true }]
+      : []),
   ], [meta?.permissions?.create, meta?.allowCsv])
 
   useShortcut('alt+v', () => router.push('/transit'), {
@@ -167,6 +170,7 @@ export default function VehiclePlanListPage() {
         </div>
       )}
       {gtfsOpen && <GtfsExportModal onClose={() => setGtfsOpen(false)} />}
+      {timetableOpen && <PassengerTimetableModal onClose={() => setTimetableOpen(false)} />}
       {compareOpen && (
         <PlanCompareModal planIds={selected.map(r => String(r.id))} onClose={() => setCompareOpen(false)} />
       )}

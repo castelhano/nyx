@@ -15,9 +15,10 @@ import { PlanCsvModule } from './plan-csv/plan-csv.module'
 import { CrewShiftModule } from './crew-shift/crew-shift.module'
 import { FuGeipotModule } from './fu-geipot/fu-geipot.module'
 import { GtfsExportModule } from './gtfs/gtfs-export.module'
+import { PassengerTimetableModule } from './passenger-timetable/passenger-timetable.module'
 
 @Module({
-  imports: [DayTypeModule, LineScheduleModule, LineDepartureModule, TripModule, VehiclePlanModule, CalendarExceptionModule, IntervalTypeModule, DopModule, CrewPlanModule, VehicleSwapModule, CrewSolverModule, VehicleSolverModule, PlanCsvModule, CrewShiftModule, FuGeipotModule, GtfsExportModule],
+  imports: [DayTypeModule, LineScheduleModule, LineDepartureModule, TripModule, VehiclePlanModule, CalendarExceptionModule, IntervalTypeModule, DopModule, CrewPlanModule, VehicleSwapModule, CrewSolverModule, VehicleSolverModule, PlanCsvModule, CrewShiftModule, FuGeipotModule, GtfsExportModule, PassengerTimetableModule],
   exports: [DayTypeModule, LineScheduleModule, LineDepartureModule, TripModule, VehiclePlanModule, CalendarExceptionModule, IntervalTypeModule, DopModule, CrewPlanModule],
 })
 export class TimetablingModule {}

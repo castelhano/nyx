@@ -1131,7 +1131,7 @@ Code: `apps/api/src/core/import/` (parser, value conversion, engine), `metadata.
 
 ### 4.21 PDF Reports
 
-The system's own reports are React components rendered to PDF in the API with `@react-pdf/renderer` — no browser and no system binary. First one: the [line report](transit/line-report.md).
+The system's own reports are React components rendered to PDF in the API with `@react-pdf/renderer` — no browser and no system binary. Reports: the [line report](transit/line-report.md) and the [passenger timetable](transit/passenger-timetable.md).
 
 Building blocks in `apps/api/src/core/pdf/`, meant to be reused by any report:
 
