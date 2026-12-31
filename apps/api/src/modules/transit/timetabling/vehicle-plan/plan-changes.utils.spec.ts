@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planLineChanges, type ChangePlan, type ChangePlanLine, type LineGeneration } from './plan-changes.utils'
+import { planLineChanges, readGenerationLog, type ChangePlan, type ChangePlanLine, type LineGeneration } from './plan-changes.utils'
 
 const oso  = (id: string, notes: string | null = null) => ({ id, approvalRef: id, status: 'APPROVED', notes })
 const line = (lineId: string, extra: Partial<ChangePlanLine> = {}): ChangePlanLine =>
@@ -41,5 +41,21 @@ describe('planLineChanges', () => {
     expect(changes.map(c => c.code)).toEqual(['99', '410'])
     expect(changes[0].before).toBeNull()
     expect(changes[1].after).toBeNull()
+  })
+})
+
+describe('readGenerationLog', () => {
+  const goal = (splits: number[]) => ({ kind: 'KM_REDUCE', amount: 0.5, splits }) as any
+
+  it('tells the adherence suggestion from a goal asked for', () => {
+    expect(readGenerationLog({ goal: goal([6, 8]), fromAdherence: true })).toMatchObject({ fromAdherence: true, goal: { kind: 'KM_REDUCE', amount: 0.5 } })
+    // analyzed again: the band limits stay, the cuts are the goal's own
+    expect(readGenerationLog({ goal: goal([6, 8]), fromAdherence: false }).fromAdherence).toBe(false)
+  })
+
+  it('reads the logs from before the flag by their band limits', () => {
+    expect(readGenerationLog({ goal: goal([6, 8]) }).fromAdherence).toBe(true)
+    expect(readGenerationLog({ goal: goal([]) }).fromAdherence).toBe(false)
+    expect(readGenerationLog(null)).toEqual({ trips: null, goal: null, fromAdherence: false, changes: [] })
   })
 })

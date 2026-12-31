@@ -147,7 +147,7 @@ export class VehiclePlanGoalService {
     planId: string, body: unknown, userId: string | undefined,
     report: (event: GoalGenerationEvent) => void = () => undefined,
   ): Promise<GoalGenerationResult> {
-    const { goal, levers, interleave } = await this.checkGenerate(planId, body)
+    const { goal, levers, interleave, adherenceLineIds } = await this.checkGenerate(planId, body)
     const stage = (s: GoalGenerationStage) => report({ type: 'stage', stage: s, label: STAGE_LABEL[s] })
     stage('load')
     const plan = (await this.prisma.vehiclePlan.findUnique({ where: { id: planId }, select: { dayTypeId: true, baseDayTypeId: true } }))!
@@ -345,7 +345,7 @@ export class VehiclePlanGoalService {
       logs.push({
         lineId, dayTypeCode: input.dayTypeCode,
         output: {
-          source: 'goal-planning', goal, lineId, lineCode: line.code, dayTypeCode: input.dayTypeCode,
+          source: 'goal-planning', fromAdherence: adherenceLineIds.includes(lineId), goal, lineId, lineCode: line.code, dayTypeCode: input.dayTypeCode,
           params: { opStart, opEnd, firstTripDirection: ends.firstDirection, lastTripDirection: ends.lastDirection, maneuverMargin: DEFAULT_MANEUVER_MARGIN_MINUTES },
           cuts: [...cuts.entries()].map(([bandIndex, cut]) => ({ bandIndex, cut })),
           windows, changes,

@@ -22,7 +22,28 @@ export interface LineGeneration {
   userName:  string
   trips:     number | null
   goal:      Pick<VehiclePlanGoal, 'kind' | 'amount'> | null
+  // the cuts are the adherence's suggestion: the goal only says what they reach
+  fromAdherence: boolean
   changes:   GoalWindowChange[]
+}
+
+// what logGeneration stored — the goal's fields only when it came from the goal screen
+export interface GenerationLog {
+  goal?:          VehiclePlanGoal
+  fromAdherence?: boolean
+  changes?:       GoalWindowChange[]
+  summary?:       { totalTrips?: number }
+}
+
+export function readGenerationLog(output: GenerationLog | null): Pick<LineGeneration, 'trips' | 'goal' | 'fromAdherence' | 'changes'> {
+  const goal = output?.goal
+  return {
+    trips:         output?.summary?.totalTrips ?? null,
+    goal:          goal ? { kind: goal.kind, amount: goal.amount } : null,
+    // logs from before the flag: only the adherence sends band limits (splits)
+    fromAdherence: output?.fromAdherence ?? (goal?.splits ?? []).length > 0,
+    changes:       output?.changes ?? [],
+  }
 }
 
 export interface PlanLineChangeSide { trips: number; fleet: number | null; km: number | null; approvalRef: string | null }

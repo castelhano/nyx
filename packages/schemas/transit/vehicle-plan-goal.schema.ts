@@ -64,6 +64,9 @@ export const vehiclePlanGoalGenerateSchema = z.object({
     bandIndex: z.number().int().min(0),
     cut:       z.number().int().refine(v => v !== 0),
   })).min(1),
+  // lines whose cuts came from the adherence ("Ajustar") — only for the log: their goal was worked out
+  // from the cuts, not asked for
+  adherenceLineIds: z.array(z.uuid()).default([]),
   // trunks the planner confirmed for interleaving (either order) — trunkRoles picks who fits into whom
   interleave: z.array(z.object({ lineId: z.uuid(), partnerLineId: z.uuid() })).default([]),
 })

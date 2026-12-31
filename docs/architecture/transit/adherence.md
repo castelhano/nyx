@@ -121,6 +121,9 @@ Confidence is the worst of two factors:
 - The goal becomes what the levers reach:
   - `FLEET_REDUCE` or `FLEET_INCREASE` when the plan's peak moves;
   - otherwise `KM_REDUCE` or `KM_INCREASE`, the share rounded down to the form's 0.5 step.
+- The generation's log keeps which lines came from here (`adherenceLineIds` → `fromAdherence`), and the
+  plan summary's **Detalhes** shows "Sugestão da Aderência" as their origin. Logs from before the flag are
+  told by the goal's `splits`.
 - A banner says the levers came from the adherence. Analyzing again goes back to the goal's own
   suggestion.
 

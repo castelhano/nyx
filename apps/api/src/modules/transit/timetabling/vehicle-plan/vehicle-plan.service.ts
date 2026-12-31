@@ -14,7 +14,7 @@ import type { VehicleBlockSummary } from '@nyx/schemas'
 import type { VehiclePlanLineSummary } from '@nyx/schemas'
 import type { CrewPlanSummary } from '@nyx/schemas'
 import type { VehiclePlanDiff } from '@nyx/schemas'
-import type { GoalWindowChange, PreviewLineScoreDto, PlanActivationPreview, VehiclePlanGoal } from '@nyx/schemas'
+import type { PreviewLineScoreDto, PlanActivationPreview } from '@nyx/schemas'
 import type { AuthUser } from '@nyx/types'
 import { controlledBlocks, isUncontrolled, uncontrolledBranchIds, uncontrolledOperators } from '../controlled-operators'
 import { buildAggregateFromPersisted, type BlockAggregate } from './scoring/block-aggregate'
@@ -28,7 +28,7 @@ import { findIntervalIdsAnchoredToTrips } from './block-interval.utils'
 import { findDeadrunIdsAnchoredToTrips } from './block-deadrun.utils'
 import { validateNewBundles } from './trip-bundle.utils'
 import { selectLineCopy } from './line-copy.utils'
-import { planLineChanges, type ChangePlan, type LineGeneration } from './plan-changes.utils'
+import { planLineChanges, readGenerationLog, type ChangePlan, type GenerationLog, type LineGeneration } from './plan-changes.utils'
 import { assertPlanDayTypes, pinnableDayTypeIds } from './plan-day-type.utils'
 import { CrewPlanService } from '../crew-plan/crew-plan.service'
 import { activationEffect, applyEffect, assertRetroactiveAllowed, dayOf, fmtDay, localToday, parseStartDate, toDbDate } from '../plan-validity'
@@ -2072,13 +2072,10 @@ export class VehiclePlanService extends BaseService<VehiclePlan, CreateVehiclePl
     for (const job of jobs) {
       const { lineId } = job.input as { lineId: string }
       if (latest.has(lineId)) continue
-      const output = job.output as { goal?: VehiclePlanGoal; changes?: GoalWindowChange[]; summary?: { totalTrips?: number } } | null
       latest.set(lineId, {
         createdAt: job.createdAt,
         userName:  job.createdBy.name,
-        trips:     output?.summary?.totalTrips ?? null,
-        goal:      output?.goal ? { kind: output.goal.kind, amount: output.goal.amount } : null,
-        changes:   output?.changes ?? [],
+        ...readGenerationLog(job.output as GenerationLog | null),
       })
     }
     return latest

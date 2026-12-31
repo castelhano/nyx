@@ -15,6 +15,7 @@ interface Generation {
   userName:  string
   trips:     number | null
   goal:      { kind: GoalKind; amount: number } | null
+  fromAdherence: boolean
   changes:   GoalWindowChange[]
 }
 
@@ -166,8 +167,12 @@ function GenerationInfo({ g, trips }: { g: Generation; trips: number | null }) {
       {open && (
         <div className="absolute right-0 top-full mt-1.5 z-20 w-72 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 space-y-3 text-xs">
           <div>
-            <p className="text-muted-foreground">Meta</p>
-            <p className="mt-0.5 text-sm font-medium">{g.goal ? fmtGoal(g.goal) : 'Gerada sem meta'}</p>
+            <p className="text-muted-foreground">{g.fromAdherence ? 'Origem' : 'Meta'}</p>
+            <p className="mt-0.5 text-sm font-medium">
+              {g.fromAdherence ? 'Sugestão da Aderência' : g.goal ? fmtGoal(g.goal) : 'Gerada sem meta'}
+            </p>
+            {/* worked out from the suggestion's cuts, over every line adjusted together */}
+            {g.fromAdherence && g.goal && <p className="mt-0.5 text-muted-foreground">Meta calculada: {fmtGoal(g.goal)}</p>}
           </div>
           {g.changes.length > 0 && (
             <div>

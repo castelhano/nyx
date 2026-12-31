@@ -353,6 +353,8 @@ export default function VehiclePlanGoalPage() {
         method: 'POST',
         body:   JSON.stringify({
           jobId, goal: analysis.goal, levers: activeLevers,
+          // not the ones "Completar meta" or the user added
+          adherenceLineIds: fromAdherence ? [...new Set(analysis.levers.map(l => l.lineId))] : [],
           interleave: confirmedTrunks.map(r => ({ lineId: r.trunk.lineId, partnerLineId: r.trunk.partnerLineId })),
         }),
       })
