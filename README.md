@@ -17,7 +17,7 @@ nyx/
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) >= 22.12 — required by Prisma 7
+- [Node.js](https://nodejs.org/) >= 22.12 — required by Prisma 7 and by the PDF reports (`require()` of ES modules)
 - [pnpm](https://pnpm.io/) >= 10 — install with `npm install -g pnpm`
 - [Docker](https://docs.docker.com/get-docker/) — runs the local PostgreSQL & OSRM instances
 - [LibreOffice](https://www.libreoffice.org/) (`soffice` binary) — required for OSO PDF export (see below)
@@ -324,6 +324,9 @@ The OSO export (`POST /transit/vehicle-plan/:id/oso/export` with `format: "pdf"`
 an npm package** — it must be installed on every machine that runs the API, dev or production.
 Without it, the `.xlsx` export path still works fine; only `format: "pdf"` fails.
 
+The system's own PDF reports (the line report) don't use it: they are rendered in the API with
+`@react-pdf/renderer`, an npm package.
+
 Install on Debian/Ubuntu:
 
 ```bash
@@ -360,6 +363,7 @@ Run these from `apps/api/` or prefix with `pnpm --filter @nyx/api`.
 | `pnpm db:export-transit` | Export the transit cadastro tables to `prisma/fixtures/transit.json` |
 | `pnpm db:import-transit` | Import `prisma/fixtures/transit.json` back into the database |
 | `pnpm db:reset`          | Destructive: wipe the database, reapply migrations, and restore all seed data + the transit fixture |
+| `pnpm line-report:render <outDir> <vehiclePlanId> <lineCode...> [--compare]` | Write the line report's PDF to disk, to inspect it |
 | `pnpm build`             | Compile the API to `dist/` (needs the shared packages built; the root `pnpm build` does it) |
 | `pnpm start`             | Run the compiled API (`node dist/main.js`) |
 

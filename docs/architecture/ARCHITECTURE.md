@@ -40,6 +40,7 @@ nyx/
 │   │       │   ├── settings-registry.ts        # Settings-specific registry — populated by BaseSettingsService
 │   │       │   ├── domain-registry.ts          # Global registry + @Domain decorator
 │   │       │   ├── pagination.interceptor.ts
+│   │       │   ├── pdf/                        # PDF report building blocks (react-pdf) — see §4.21
 │   │       │   └── exception.filter.ts
 │   │       ├── auth/               # Cross-cutting: JWT, Guards, CASL
 │   │       │   ├── auth.module.ts
@@ -152,6 +153,7 @@ nyx/
 | **Passport.js / @nestjs/jwt** | Authentication — JWT strategy and route guards |
 | **CASL 7** | Ability-based authorization — `can('update', 'Company')` |
 | **argon2** | Password hashing for all user credentials |
+| **@react-pdf/renderer 4** | PDF reports, written as React components (`react` is an API dependency only for this) — see §4.21 |
 
 ### Frontend
 
@@ -1126,6 +1128,26 @@ Computed, virtual and avatar fields are never imported.
 - `afterImport()` runs once after a real write (e.g. Locality rebuilds the OSRM matrix).
 
 Code: `apps/api/src/core/import/` (parser, value conversion, engine), `metadata.builder.ts` (`buildImportColumns`), `apps/web/src/core/ImportModal.tsx`.
+
+### 4.21 PDF Reports
+
+The system's own reports are React components rendered to PDF in the API with `@react-pdf/renderer` — no browser and no system binary. First one: the [line report](transit/line-report.md).
+
+Building blocks in `apps/api/src/core/pdf/`, meant to be reused by any report:
+
+| File | Has |
+|---|---|
+| `pdf-theme.ts` | colors, page margin, base text styles; registers the fonts |
+| `pdf-components.tsx` | `ReportPage` (A4, either orientation, footer with page numbers), `ReportHeader`, `Section`, `Figures`, `Table`, `Tag`, `Legend` |
+| `pdf-hourly-chart.tsx` | `HourlyChart` — bars against a line, with the figures of each hour underneath |
+
+A report has a loader (plain data), a document (`.tsx`) and a service calling `renderToBuffer()`; the controller sends the buffer.
+
+- **Fonts:** Inter for text, JetBrains Mono for figures and times in tables. react-pdf reads `.woff` and `.ttf`, **not `.woff2`**: keep `@fontsource/*` on v5, as v6 ships only `.woff2`. The files are the latin subset — a missing glyph (`→`) prints wrong.
+- **Charts** are drawn by hand with react-pdf's SVG primitives; Recharts is web only.
+- **ESM:** react-pdf is ESM-only and the API is CommonJS. It loads through Node's `require(esm)`, hence `module: Node20` in `apps/api/tsconfig.json` and Node ≥ 22.12. `jsx: react-jsx` is set there too.
+
+LibreOffice is still what converts **spreadsheets** (`core/xlsx-convert.util.ts`): the OSO's PDF, whose layout is the managing body's workbook, and the day-off `.ods`.
 
 ---
 
