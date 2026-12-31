@@ -294,6 +294,8 @@ function Reconciled({ auto, item }: { auto: number; item: ReviewListItem }) {
   const autoPct = (auto / total) * 100
   const decPct  = ((item.decided + item.discarded) / total) * 100
   const done    = Math.min(100, autoPct + decPct)
+  // rounded like the Automático column, but never 100% with boardings still to decide
+  const shown   = Math.min(item.pending > 0 ? 99 : 100, Math.round(done))
   return (
     <div
       className="flex items-center gap-2"
@@ -304,7 +306,7 @@ function Reconciled({ auto, item }: { auto: number; item: ReviewListItem }) {
         <div className="h-full bg-sky-500 dark:bg-sky-600/60" style={{ width: `${decPct}%` }} />
       </div>
       <span className={cn('text-xs tabular-nums w-10 text-right', done >= 99.5 ? 'text-emerald-600 dark:text-emerald-500/80' : 'text-muted-foreground')}>
-        {Math.floor(done)}%
+        {shown}%
       </span>
     </div>
   )
